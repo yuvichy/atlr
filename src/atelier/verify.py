@@ -1,6 +1,5 @@
 """Guard AI-extracted deadlines: keep `real` only when the quote is on the page."""
 
-import calendar
 import re
 from dataclasses import replace
 from datetime import date
@@ -13,17 +12,43 @@ def _normalize(text: str) -> str:
     return " ".join(text.split()).casefold()
 
 
+_MONTHS = (
+    ("january", "jan"),
+    ("february", "feb"),
+    ("march", "mar"),
+    ("april", "apr"),
+    ("may",),
+    ("june", "jun"),
+    ("july", "jul"),
+    ("august", "aug"),
+    ("september", "sept", "sep"),
+    ("october", "oct"),
+    ("november", "nov"),
+    ("december", "dec"),
+)
+_YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
+_ORD = r"(?:st|nd|rd|th)?"
+
+
 def _quote_mentions_date(quote: str, deadline: date) -> bool:
-    """True if the (normalized) quote has the day number or the month name/abbreviation."""
-    day = re.compile(rf"(?<!\d)0?{deadline.day}(?:st|nd|rd|th)?(?!\d)")
-    if day.search(quote):
-        return True
-    full = calendar.month_name[deadline.month].casefold()
-    abbr = calendar.month_abbr[deadline.month].casefold()
-    month = re.compile(
-        rf"\b(?:{full}|{abbr}|sept)\b" if deadline.month == 9 else rf"\b(?:{full}|{abbr})\b"
+    """True if the normalized quote states this exact day and month (and year, if any).
+
+    Accepts "<month> <day>", "<day> [of] <month>", m/d, d/m, m-d, d-m and ISO.
+    A bare day, a bare month, or a different day/month does not count.
+    """
+    years = _YEAR.findall(quote)
+    if any(int(y) != deadline.year for y in years):
+        return False
+    day = rf"0?{deadline.day}"
+    month = "|".join(re.escape(name) for name in _MONTHS[deadline.month - 1])
+    num_month = f"0?{deadline.month}"
+    patterns = (
+        rf"\b(?:{month})\b\.?,?\s*(?:the\s+)?{day}{_ORD}(?!\d)",
+        rf"(?<!\d){day}{_ORD}\s*(?:of\s+)?,?\s*(?:{month})\b",
+        rf"(?<!\d){num_month}[/-]{day}(?!\d)",
+        rf"(?<!\d){day}[/-]{num_month}(?!\d)",
     )
-    return month.search(quote) is not None
+    return any(re.search(p, quote) for p in patterns)
 
 
 def verify_deadline(item: Opportunity, page_text: str) -> Opportunity:

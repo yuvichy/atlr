@@ -26,29 +26,33 @@ _MONTHS = (
     ("november", "nov"),
     ("december", "dec"),
 )
-_YEAR = re.compile(r"(?<!\d)(?:19|20)\d{2}(?!\d)")
 _ORD = r"(?:st|nd|rd|th)?"
 
 
 def _quote_mentions_date(quote: str, deadline: date) -> bool:
-    """True if the normalized quote states this exact day and month (and year, if any).
+    """True if the normalized quote states this exact day and month.
 
     Accepts "<month> <day>", "<day> [of] <month>", m/d, d/m, m-d, d-m and ISO.
-    A bare day, a bare month, or a different day/month does not count.
+    A bare day, a bare month, or a different day/month does not count. A year
+    attached to the date (right after it, or leading an ISO date) must equal
+    the deadline's year; other years in the quote (term, cycle) are ignored.
     """
-    years = _YEAR.findall(quote)
-    if any(int(y) != deadline.year for y in years):
-        return False
     day = rf"0?{deadline.day}"
     month = "|".join(re.escape(name) for name in _MONTHS[deadline.month - 1])
     num_month = f"0?{deadline.month}"
+    tail = r"(?:(?:,\s*|\s+|[/-])((?:19|20)\d{2})(?!\d))?"
     patterns = (
-        rf"\b(?:{month})\b\.?,?\s*(?:the\s+)?{day}{_ORD}(?!\d)",
-        rf"(?<!\d){day}{_ORD}\s*(?:of\s+)?,?\s*(?:{month})\b",
-        rf"(?<!\d){num_month}[/-]{day}(?!\d)",
-        rf"(?<!\d){day}[/-]{num_month}(?!\d)",
+        rf"\b(?:{month})\b\.?,?\s*(?:the\s+)?{day}{_ORD}(?!\d){tail}",
+        rf"(?<!\d){day}{_ORD}\s*(?:of\s+)?,?\s*(?:{month})\b{tail}",
+        rf"(?<!\d)(?<!\d[/-]){num_month}[/-]{day}(?!\d){tail}",
+        rf"(?<!\d)(?<!\d[/-]){day}[/-]{num_month}(?!\d){tail}",
+        rf"(?<!\d)((?:19|20)\d{{2}})-{num_month}-{day}(?!\d)",
     )
-    return any(re.search(p, quote) for p in patterns)
+    return any(
+        m.group(1) in (None, str(deadline.year))
+        for pattern in patterns
+        for m in re.finditer(pattern, quote)
+    )
 
 
 def verify_deadline(item: Opportunity, page_text: str) -> Opportunity:

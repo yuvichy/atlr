@@ -20,9 +20,9 @@ WORKS_BONUS_CAP = 0.1
 
 
 def _term_in(term: str, text: str) -> bool:
-    """True if every word of term starts a word in text (case-insensitive)."""
+    """True if every word of term appears as a whole word (optional plural) in text (case-insensitive)."""
     words = term.lower().split()
-    return bool(words) and all(re.search(rf"\b{re.escape(w)}", text) for w in words)
+    return bool(words) and all(re.search(rf"\b{re.escape(w)}(?:s|es)?\b", text) for w in words)
 
 
 def _matched_terms(terms: tuple[str, ...], text: str) -> list[str]:

@@ -8,17 +8,34 @@ from atelier.models import DeadlineKind, Opportunity, Status
 PLACEHOLDER_DAYS = 14
 
 
+_KIND_RANK = {
+    DeadlineKind.REAL: 3,
+    DeadlineKind.UNCONFIRMED: 2,
+    DeadlineKind.PLACEHOLDER: 1,
+    DeadlineKind.NONE: 0,
+}
+
+
+def _deadline_source(base: Opportunity, dup: Opportunity) -> Opportunity:
+    """Pick the copy whose deadline, kind and quote win: higher kind, then earlier."""
+    rb, rd = _KIND_RANK[base.deadline_kind], _KIND_RANK[dup.deadline_kind]
+    if rd != rb:
+        return dup if rd > rb else base
+    if base.deadline is not None and dup.deadline is not None:
+        return dup if dup.deadline < base.deadline else base
+    return base
+
+
 def _merge_pair(base: Opportunity, dup: Opportunity) -> Opportunity:
     urls = tuple(dict.fromkeys((*base.source_urls, *dup.source_urls)))
-    deadline, kind = base.deadline, base.deadline_kind
-    if deadline is None and dup.deadline is not None:
-        deadline, kind = dup.deadline, dup.deadline_kind
+    src = _deadline_source(base, dup)
     status = Status.DISMISSED if Status.DISMISSED in (base.status, dup.status) else base.status
     return replace(
         base,
         source_urls=urls,
-        deadline=deadline,
-        deadline_kind=kind,
+        deadline=src.deadline,
+        deadline_kind=src.deadline_kind,
+        evidence_quote=src.evidence_quote,
         first_seen=min(base.first_seen, dup.first_seen),
         last_checked=max(base.last_checked, dup.last_checked),
         score=max(base.score, dup.score),
@@ -39,6 +56,7 @@ def apply_placeholders(items: list[Opportunity], today: date) -> list[Opportunit
     """Give undated items a rolling placeholder deadline of today + 14 days."""
     out: list[Opportunity] = []
     for item in items:
+        # kind NONE with a non-None deadline is inconsistent; left untouched.
         is_undated = item.deadline_kind == DeadlineKind.NONE and item.deadline is None
         if is_undated or item.deadline_kind == DeadlineKind.PLACEHOLDER:
             item = replace(

@@ -1,0 +1,37 @@
+.venv/
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.env
+.env.*
+!.env.example
+.DS_Store
+data/*
+!data/.gitkeep
+wandb/
+*.ckpt
+*.pt
+.superpowers/
+local/
+private-data/
+data/
+site/data.json
+site/data.js
+.coverage
+app/macos/build/
+dist/
+.tmp/
+
+# personal config copies (see *.example.toml)
+fit.toml
+grants.toml
+recommend.toml
+
+# the user's own data (registry, catalogue, acceptance list, rosters, approvals) lives in a
+# separate private repository; see docs/your-data.md
+private-data/
+/sources.toml
+/opportunities.toml
+/known.toml
+/approvals.toml
+/rosters/

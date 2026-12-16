@@ -13,8 +13,11 @@ from atelier.models import DeadlineKind, Opportunity, OppType, SourceFailure, St
 
 BASE_URL = "https://api.openalex.org"
 USER_AGENT = "research-atelier/0.1"
-# OpenAlex institution id for the University of Chicago (looked up via /institutions).
-UCHICAGO_ID = "I40347166"
+# OpenAlex institution ids (verified via /institutions on 2026-12-16): University of Chicago,
+# UChicago Medical Center, UChicago Medicine Comprehensive Cancer Center. Many medical authors
+# list only the latter two, so all are matched (coverage over precision).
+UCHICAGO_INSTITUTION_IDS: tuple[str, ...] = ("I40347166", "I4210087865", "I4390039251")
+DEFAULT_SINCE_YEARS = 3
 # Cursor-paging cap per topic: bounds request volume against the free daily budget.
 MAX_PAGES = 5
 PER_PAGE = 50
@@ -52,10 +55,13 @@ def _str(obj: dict[str, Any], key: str, what: str) -> str:
     return value
 
 
-def _fetch_page(client: httpx.Client, topic: str, cursor: str) -> dict[str, Any]:
+def _fetch_page(client: httpx.Client, topic: str, cursor: str, since: date) -> dict[str, Any]:
     clean = " ".join(topic.replace(",", " ").replace('"', " ").split())
     params = {
-        "filter": f'authorships.institutions.id:{UCHICAGO_ID},title_and_abstract.search:"{clean}"',
+        "filter": (
+            f"authorships.institutions.id:{'|'.join(UCHICAGO_INSTITUTION_IDS)},"
+            f'title_and_abstract.search:"{clean}",from_publication_date:{since.isoformat()}'
+        ),
         "select": _SELECT,
         "sort": "publication_date:desc",
         "per-page": str(PER_PAGE),
@@ -74,18 +80,31 @@ def _fetch_page(client: httpx.Client, topic: str, cursor: str) -> dict[str, Any]
     return _as_dict(body, "body")
 
 
-def _works(client: httpx.Client, topic: str) -> list[dict[str, Any]]:
+def _since(today: date, years: int) -> date:
+    try:
+        return today.replace(year=today.year - years)
+    except ValueError:  # Feb 29 in a non-leap target year
+        return today.replace(year=today.year - years, day=28)
+
+
+def _works(
+    client: httpx.Client, topic: str, since: date, warnings: list[str] | None
+) -> list[dict[str, Any]]:
     works: list[dict[str, Any]] = []
     cursor = "*"
     for _ in range(MAX_PAGES):
-        body = _fetch_page(client, topic, cursor)
+        body = _fetch_page(client, topic, cursor, since)
         for item in _as_list(body.get("results"), "results"):
             works.append(_as_dict(item, "work"))
         meta = _as_dict(body.get("meta"), "meta")
         nxt = meta.get("next_cursor")
         if not isinstance(nxt, str) or not nxt:
-            break
+            return works
         cursor = nxt
+    if warnings is not None:
+        count = meta.get("count")
+        total = str(count) if isinstance(count, int) else "unknown"
+        warnings.append(f"OpenAlex topic '{topic}': truncated at {len(works)} of {total} works")
     return works
 
 
@@ -97,11 +116,24 @@ class _Author:
         self.works: dict[str, tuple[str, str]] = {}  # work id -> (date, title)
 
 
-def collect_labs(client: httpx.Client, topics: tuple[str, ...], today: date) -> list[Opportunity]:
-    """One LAB opportunity per UChicago-affiliated author with works on the topics."""
+def collect_labs(
+    client: httpx.Client,
+    topics: tuple[str, ...],
+    today: date,
+    *,
+    since_years: int = DEFAULT_SINCE_YEARS,
+    warnings: list[str] | None = None,
+) -> list[Opportunity]:
+    """One LAB opportunity per UChicago-affiliated author with works on the topics.
+
+    Only works from the last ``since_years`` years are considered. Affiliation is per work
+    (as listed on a retrieved work), so it may be stale. If paging hits MAX_PAGES with more
+    results available, a message is appended to ``warnings`` (when given).
+    """
+    since = _since(today, since_years)
     authors: dict[str, _Author] = {}
     for topic in topics:
-        for work in _works(client, topic):
+        for work in _works(client, topic, since, warnings):
             wid = _str(work, "id", "work")
             title = _str(work, "display_name", "work")
             when = work.get("publication_date")
@@ -110,7 +142,7 @@ def collect_labs(client: httpx.Client, topics: tuple[str, ...], today: date) -> 
                 ship = _as_dict(ship, "authorship")
                 insts = _as_list(ship.get("institutions"), "institutions")
                 ids = {_as_dict(i, "institution").get("id") for i in insts}
-                if f"https://openalex.org/{UCHICAGO_ID}" not in ids:
+                if not ids & {f"https://openalex.org/{i}" for i in UCHICAGO_INSTITUTION_IDS}:
                     continue
                 person = _as_dict(ship.get("author"), "author")
                 url = _str(person, "id", "author")

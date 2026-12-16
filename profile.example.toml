@@ -1,0 +1,93 @@
+# Copy to local/profile.toml and edit. Add aliases: matching is whole-word
+# (with an optional plural), so "math" will not match "Mathematics".
+class_year = 0  # your class year (1-4)
+citizenship = "unspecified"
+pay = "any"
+# An invented example: list the fields you want, in plain words, with the spellings that
+# department and lab pages use ("mathematics" and "math", "computer science" and "cs").
+include_fields = ["geology", "earth science", "linguistics", "economics", "history", "mathematics", "statistics"]
+# Fields to rank lower (still shown, marked "maybe"). Invented example.
+exclude_fields = ["astronomy"]
+# Search phrases for the OpenAlex lab collector, kept separate from the ranking aliases above.
+# Use a few specific phrases (each one costs up to 5 OpenAlex requests per run against a small
+# free budget, or up to 20 with an API key in local/openalex_key, see README); never acronyms
+# such as "ai", "cs" or "ml".
+openalex_topics = ["sediment transport", "historical linguistics", "labor economics"]
+
+# How the fit score is computed (optional; these are the defaults, see README "Adjusting the fit").
+# Every score is between 0 and 1. Delete the table to use the defaults.
+[fit]
+method = "keywords"        # the only method for now; statement-based "ai" scoring comes later
+base_match = 0.5           # an item matching one interest
+full_match_terms = 3       # this many matching interests give the full 1.0
+works_bonus_per_hit = 0.03 # people only: bonus per recent paper that matches an interest
+works_bonus_cap = 0.1      # ...at most this much in total
+no_match_score = 0.1       # nothing matches
+general_score = 0.5        # open to all fields, nothing topical matches
+excluded_score = 0.05      # only exclude_fields match (shown as "maybe")
+
+# Optional weight per include_fields term (default 1; 2 counts double; 0 switches it off).
+# [fit.term_weights]
+# "robotics" = 2
+# "statistics" = 0.5
+
+# Faculty check for people found only through OpenAlex (not on any collected UChicago people
+# page). They are shown only if OpenAlex lists UChicago as a last known institution AND they
+# have at least `min_uchicago_works` UChicago-affiliated works on your topics and an OpenAlex
+# h-index of at least `min_h_index` (0 turns that floor off; 5 keeps junior faculty, 15
+# keeps mostly senior people); those are labelled "unverified" and sorted last. Set show_unverified = false to hide them too. Hidden
+# people are kept in data/openalex_unmatched.json.
+[faculty_check]
+min_uchicago_works = 3
+show_unverified = true
+min_h_index = 5
+
+# Faculty status: people whose primary appointment is at another institution (named in
+# their profile and matching other_institutions, or listed only on an outside directory
+# below), adjunct/courtesy/affiliated, emeritus or retired, visiting, trainees and staff
+# (postdoc, associate fellow, teaching fellow, visiting scholar, assistant scientist,
+# manager) or on a non-tenure-line title (lecturer, instructor, research associate,
+# clinical, staff scientist, research professional) are marked and sorted in a group below
+# core UChicago faculty. People who have left (their profile says they joined or moved to
+# another institution, their lab site is at another university, or every UChicago profile
+# page is gone) are "moved". A future start date marks "incoming" (ranked with core).
+# Joint appointees of Argonne or Fermilab (UChicago-operated) stay core with a note.
+# partner_directories: partner-institute faculty (TTIC), ranked with core and badged.
+# associate_directories: rosters of associates, affiliates, fellows and staff; someone
+# listed only there is a trainee (or adjunct when their title is a professorship).
+# other_institutions (regular expressions) defaults to a built-in list of other
+# universities, colleges, institutes of technology, TTIC, other national labs and a few
+# companies; UChicago units never count as elsewhere. enabled = false marks no one (except
+# unverified OpenAlex people).
+[faculty_status]
+enabled = true
+outside_directories = {}
+joint_directories = {}
+partner_directories = ["TTIC"]
+associate_directories = [
+  "Kavli Institute for Cosmological Physics associates",
+  "Statistics affiliates and visiting scholars",
+  "Astronomy and Astrophysics research faculty and associates",
+  "PME CASE members",
+  "James Franck Institute research staff",
+  "Physics research scientists",
+  "Computer Science affiliated faculty",
+]
+
+# Researchers only: show people with a research signal (OpenAlex works in the last
+# `recent_years`, a lab link, an active NSF/NIH grant, or research wording on their profile
+# page). People whose every check answered with no signal move to
+# data/non_research_faculty.json; anyone you track or starred always stays, and people we
+# could not check are never moved. only_active = false shows everyone. `search` looks up a
+# lab link with a web search when the profile page has none (marked "unverified (found by
+# search)"). `budget` caps the profile pages and searches read per run.
+[researchers]
+only_active = true
+min_recent_works = 2
+recent_years = 3
+lab_page_counts = true
+grant_counts = true
+profile_text_counts = true
+search = true
+budget = 400
+max_age_days = 60

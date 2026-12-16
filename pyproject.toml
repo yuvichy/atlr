@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "httpx>=0.29.0",
+    "selectolax>=1.0.2",
 ]
 
 [build-system]

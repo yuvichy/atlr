@@ -4,6 +4,7 @@ The optional ``[fit]`` table makes the fit score adjustable (see ``FitConfig`` a
 "Adjusting the fit"); without it the defaults reproduce the original keyword scoring exactly.
 """
 
+import math
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -71,9 +72,11 @@ def _openalex_topics(value: object) -> tuple[str, ...]:
 
 
 def _number(value: object) -> float | None:
+    """A finite number (TOML also allows ``inf`` and ``nan``), else None."""
     if isinstance(value, bool) or not isinstance(value, int | float):
         return None
-    return float(value)
+    number = float(value)
+    return number if math.isfinite(number) else None
 
 
 def _term_weights(value: object, include: tuple[str, ...]) -> dict[str, float]:
@@ -84,7 +87,7 @@ def _term_weights(value: object, include: tuple[str, ...]) -> dict[str, float]:
     for term, raw in value.items():
         weight = _number(raw)
         if weight is None or weight < 0:
-            raise ValueError(f"[fit] term_weights: {term!r} needs a number of at least 0")
+            raise ValueError(f"[fit] term_weights: {term!r} needs a finite number of at least 0")
         if term.lower() not in terms:
             raise ValueError(f"[fit] term_weights: {term!r} is not in include_fields")
         weights[term.lower()] = weight

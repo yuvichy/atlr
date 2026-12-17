@@ -16,9 +16,14 @@ The runner is any ``Callable[[str], str]``; ``default_runner`` is the sandboxed 
 Runner failures raise ``RunnerError``, which both entry points turn into a warning and [].
 """
 
+import contextlib
 import json
+import os
 import re
 import secrets
+import signal
+import subprocess
+import tempfile
 from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
@@ -54,6 +59,115 @@ Runner = Callable[[str], str]
 
 class RunnerError(Exception):
     """The AI runner failed (missing binary, timeout, non-zero exit, bad envelope)."""
+
+
+# ---- the sandboxed claude runner --------------------------------------------------------
+#
+# Flags verified with ``claude --help`` (Claude Code 2.1.345) on 2026-12-16; see NOTES.md.
+# ``--tools`` limits the built-in tools that exist at all; ``--allowedTools`` pre-approves the
+# two web tools; ``--disallowedTools`` denies the rest by name as a second layer;
+# ``--permission-mode dontAsk`` with ``--permission-prompts none`` denies anything that would
+# prompt; ``--restricted`` ignores user/project/local settings (so no settings file can widen
+# the tool set or add hooks) and ``--strict-mcp-config`` with no config loads no MCP servers.
+# The CLI has no max-turns flag; the hard timeout bounds the run instead.
+
+DEFAULT_TIMEOUT = 300.0
+ALLOWED_TOOLS = ("WebSearch", "WebFetch")
+DISALLOWED_TOOLS = (
+    "Bash",
+    "Edit",
+    "Write",
+    "MultiEdit",
+    "NotebookEdit",
+    "Read",
+    "Glob",
+    "Grep",
+    "Agent",
+    "Task",
+)
+
+
+def runner_command(executable: str = "claude") -> list[str]:
+    """argv for one sandboxed print-mode call; the prompt is sent on stdin (it never shows in
+    the process list)."""
+    return [
+        executable,
+        "-p",
+        "--output-format",
+        "json",
+        "--tools",
+        ",".join(ALLOWED_TOOLS),
+        "--allowedTools",
+        ",".join(ALLOWED_TOOLS),
+        "--disallowedTools",
+        ",".join(DISALLOWED_TOOLS),
+        "--permission-mode",
+        "dontAsk",
+        "--permission-prompts",
+        "none",
+        "--restricted",
+        "--strict-mcp-config",
+        "--disable-slash-commands",
+        "--no-session-persistence",
+    ]
+
+
+def _run(args: list[str], *, cwd: str, input: str, timeout: float) -> tuple[int, str]:
+    """Run ``args`` in its own process group; on timeout the whole group is killed (so a
+    grandchild holding the pipes cannot stretch the limit) and TimeoutExpired is raised."""
+    proc = subprocess.Popen(
+        args,
+        cwd=cwd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        start_new_session=True,
+    )
+    try:
+        stdout, _ = proc.communicate(input, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        with contextlib.suppress(ProcessLookupError):  # already gone
+            os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        raise
+    return proc.returncode, stdout
+
+
+def unwrap_envelope(stdout: str) -> str:
+    """The model's result text from the ``--output-format json`` envelope
+    (``{"type": "result", "subtype": "success", "is_error": false, "result": "..."}``)."""
+    try:
+        envelope = json.loads(stdout)
+    except ValueError:
+        raise RunnerError("claude output was not a JSON envelope") from None
+    if not isinstance(envelope, dict) or not isinstance(envelope.get("result"), str):
+        raise RunnerError("claude envelope has no result text")
+    if envelope.get("is_error") or envelope.get("subtype", "success") != "success":
+        raise RunnerError(f"claude reported an error ({envelope.get('subtype', 'unknown')})")
+    result: str = envelope["result"]
+    return result
+
+
+def default_runner(
+    prompt: str, *, timeout: float = DEFAULT_TIMEOUT, executable: str = "claude"
+) -> str:
+    """Run the local ``claude`` CLI (the user's subscription; no API key) on ``prompt`` with
+    only WebSearch and WebFetch, in a fresh empty temporary directory, with a hard timeout.
+    Returns the model's text; raises RunnerError on a missing binary, timeout, non-zero exit
+    or bad envelope."""
+    with tempfile.TemporaryDirectory(prefix="atelier-ai-") as cwd:
+        try:
+            code, stdout = _run(runner_command(executable), cwd=cwd, input=prompt, timeout=timeout)
+        except FileNotFoundError:
+            raise RunnerError(f"claude CLI not found ({executable})") from None
+        except subprocess.TimeoutExpired:
+            raise RunnerError(f"claude timed out after {timeout:g}s") from None
+        except OSError as exc:
+            raise RunnerError(f"claude could not start ({type(exc).__name__})") from None
+    if code != 0:
+        raise RunnerError(f"claude exited with status {code}")
+    return unwrap_envelope(stdout)
 
 
 # ---- prompt pieces -----------------------------------------------------------------------

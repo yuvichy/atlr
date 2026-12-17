@@ -1,0 +1,397 @@
+"""Faculty sweep: every person on every faculty directory, plus coverage rows.
+
+Directories are the ``kind = "lab"`` entries of ``sources.toml``. Each is read through the polite
+``Fetcher`` (robots.txt on every hop, delay between requests, generic User-Agent), either with a
+``selector_hint`` or with an ``adapter`` for people feeds that are not HTML cards:
+
+* ``"card :: name :: link"``: one person per card; the name's whitespace is collapsed and the link
+  is resolved against the page URL. A card whose link is missing, a fragment (``#``), not
+  http(s) (``mailto:``), or the listing page itself becomes a name-only person.
+* ``"card :: name"``: a names-only list (e.g. a catalog ``<li>Name, Department</li>``): the name
+  is the text before the first comma. The name selector may match the card itself.
+* ``adapter = "cqe_json"``: the Chicago Quantum Exchange people feed (see ``_cqe_people``).
+
+Name-only people have no contact page; their id is the name scoped by the canonical listing URL
+(models.py id contract). The same person on several directories is one record whose
+``departments`` lists every directory: records join when their canonical profile URLs are equal
+or their normalized names (``normalized_name``) are equal, except that a name listed with two
+different profile URLs on one directory means two people and is never merged by name.
+
+Every lab directory gets one ``Coverage`` row (ok, failed, empty or skipped); manual or gated
+non-directory sources get a "skipped" row too, so the coverage panel lists everything that has
+to be checked by hand. One directory failing never stops the others.
+"""
+
+import json
+import re
+import unicodedata
+from dataclasses import dataclass, replace
+from datetime import date
+from typing import Any
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+from selectolax.lexbor import LexborHTMLParser, LexborNode, SelectolaxError
+
+from atelier.collectors.fetch import DEFAULT_DELAY, Fetcher
+from atelier.collectors.public import Source
+from atelier.models import (
+    Coverage,
+    CoverageStatus,
+    Opportunity,
+    OppType,
+    SourceFailure,
+    canonical_url,
+    make_id,
+    make_opportunity,
+    opportunity_id,
+)
+from atelier.normalize import RECENT_WORKS_CAP
+
+# ---- names -------------------------------------------------------------------------------
+
+_TITLES = frozenset({"prof", "professor", "dr", "mr", "mrs", "ms"})
+_SUFFIXES = frozenset({"jr", "sr", "phd", "md"})
+
+
+def normalized_name(name: str) -> str:
+    """The matching key for a person's name. Rule (applied identically everywhere):
+
+    1. drop parenthesised parts ("Robert (Bobby) Example" -> "Robert Example");
+    2. strip accents (NFKD) and casefold;
+    3. every run of non-alphanumeric characters (punctuation, hyphens) becomes one space;
+    4. drop leading titles (prof, professor, dr, mr, mrs, ms) and trailing suffixes
+       (jr, sr, phd, md);
+    5. drop single-letter tokens except the first and last (middle initials).
+
+    Matching on this key is exact; there is no fuzzy matching, so nicknames ("Ed" vs "Edward")
+    and reordered names do not match.
+    """
+    text = re.sub(r"\([^)]*\)", " ", name)
+    folded = unicodedata.normalize("NFKD", text)
+    plain = "".join(c for c in folded if not unicodedata.combining(c)).casefold()
+    tokens = re.sub(r"[^a-z0-9]+", " ", plain).split()
+    while tokens and tokens[0] in _TITLES:
+        tokens.pop(0)
+    while tokens and tokens[-1] in _SUFFIXES:
+        tokens.pop()
+    if len(tokens) > 2:
+        tokens = [tokens[0], *(t for t in tokens[1:-1] if len(t) > 1), tokens[-1]]
+    return " ".join(tokens)
+
+
+def _collapse(text: str) -> str:
+    return " ".join(text.split())
+
+
+# ---- people from one directory -----------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class _Card:
+    name: str
+    url: str | None  # absolute profile link; None for name-only people
+    source: Source
+    department: str
+    extra_fields: tuple[str, ...] = ()
+
+
+def _link(page_url: str, href: str | None) -> str | None:
+    """Absolute profile URL, or None when the link does not identify a person page."""
+    href = (href or "").strip()
+    if not href or href.startswith("#"):
+        return None
+    target = urljoin(page_url, href)
+    if urlsplit(target).scheme not in ("http", "https"):
+        return None
+    if canonical_url(target.split("#")[0]) == canonical_url(page_url):
+        return None
+    return target
+
+
+def _html_cards(source: Source, page_url: str, html: str) -> list[_Card]:
+    parts = [p.strip() for p in (source.selector_hint or "").split("::")]
+    if len(parts) not in (2, 3) or not all(parts):
+        raise SourceFailure(f"malformed selector_hint {source.selector_hint!r}")
+    card_sel, name_sel = parts[0], parts[1]
+    link_sel = parts[2] if len(parts) == 3 else None
+    try:
+        nodes = LexborHTMLParser(html).css(card_sel)
+        cards: list[_Card] = []
+        for node in nodes:
+            name_node = node.css_first(name_sel)  # lexbor: the card itself may match
+            name = _collapse(name_node.text()) if name_node is not None else ""
+            if link_sel is None:
+                name = name.split(",")[0].strip()
+            if not name:
+                continue
+            link_node = node.css_first(link_sel) if link_sel is not None else None
+            href = _href(link_node)
+            cards.append(_Card(name, _link(page_url, href), source, source.name))
+    except SelectolaxError as exc:
+        raise SourceFailure(f"invalid selector in {source.selector_hint!r}: {exc}") from exc
+    return cards
+
+
+def _href(node: LexborNode | None) -> str | None:
+    return node.attributes.get("href") if node is not None else None
+
+
+# Chicago Quantum Exchange feed: {"items": [{"name", "group", "positions", "link": {"href"},
+# "tags": [...]}, ...]}. Only UChicago people are kept: the UChicago group, or any group whose
+# positions mention UChicago (joint appointees listed under Argonne or Fermilab).
+_CQE_UCHICAGO_GROUP = "The University of Chicago"
+_UCHICAGO = re.compile(r"\bUChicago\b|University of Chicago", re.IGNORECASE)
+_JOINT_LABS = (
+    ("Argonne", re.compile(r"\bArgonne\b", re.IGNORECASE)),
+    ("Fermilab", re.compile(r"\bFermilab\b|\bFermi National\b", re.IGNORECASE)),
+)
+
+
+def _feed_fail(msg: str) -> SourceFailure:
+    return SourceFailure(f"unexpected feed shape: {msg}")
+
+
+def _opt_str(person: dict[str, Any], key: str) -> str:
+    value = person.get(key)
+    if value is None:
+        return ""
+    if not isinstance(value, str):
+        raise _feed_fail(f"{key} is not a string")
+    return value
+
+
+def _cqe_people(source: Source, text: str) -> list[_Card]:
+    """UChicago people from the CQE feed. A joint Argonne/Fermilab appointment (named in the
+    positions or implied by the group) is recorded in the department, e.g.
+    "Chicago Quantum Exchange (Argonne)". Any change of shape raises SourceFailure."""
+    try:
+        body = json.loads(text)
+    except ValueError as exc:
+        raise _feed_fail("not JSON") from exc
+    items = body.get("items") if isinstance(body, dict) else None
+    if not isinstance(items, list):
+        raise _feed_fail("no items list")
+    cards: list[_Card] = []
+    for person in items:
+        if not isinstance(person, dict):
+            raise _feed_fail("item is not an object")
+        name = _collapse(_opt_str(person, "name"))
+        if not name:
+            raise _feed_fail("item without a name")
+        group, positions = _opt_str(person, "group"), _opt_str(person, "positions")
+        link = person.get("link")
+        if link is not None and not isinstance(link, dict):
+            raise _feed_fail("link is not an object")
+        href = _opt_str(link, "href") if link is not None else ""
+        tags = person.get("tags", [])
+        if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+            raise _feed_fail("tags is not a list of strings")
+        if group != _CQE_UCHICAGO_GROUP and not _UCHICAGO.search(positions):
+            continue
+        labs = [lab for lab, pattern in _JOINT_LABS if pattern.search(f"{group} {positions}")]
+        department = f"{source.name} ({', '.join(labs)})" if labs else source.name
+        cards.append(
+            _Card(name, _link(source.url, href), source, department, tuple(t for t in tags if t))
+        )
+    return cards
+
+
+def _dedup(cards: list[_Card]) -> list[_Card]:
+    """One card per person within a directory: same canonical link, or same name without one."""
+    seen: set[str] = set()
+    out: list[_Card] = []
+    for card in cards:
+        key = f"url:{canonical_url(card.url)}" if card.url else f"name:{normalized_name(card.name)}"
+        if key not in seen:
+            seen.add(key)
+            out.append(card)
+    return out
+
+
+_SKIP_NOTES = {
+    "gated": "needs a login; check by hand",
+    "manual": "automated reading not allowed; check by hand",
+    "no_selector": "no selector or adapter configured; check by hand",
+}
+
+
+def _skip_reason(source: Source) -> str | None:
+    if source.gated:
+        return "gated"
+    if source.automation != "auto":
+        return "manual"
+    if source.kind is OppType.LAB and source.selector_hint is None and source.adapter is None:
+        return "no_selector"
+    return None
+
+
+def _sweep_source(source: Source, fetcher: Fetcher) -> tuple[list[_Card], Coverage]:
+    urls = (source.url, *source.pages)
+    cards: list[_Card] = []
+    errors: list[str] = []
+    for url in urls:
+        try:
+            text = fetcher.text(source.name, url)
+            if source.adapter == "cqe_json":
+                cards.extend(_cqe_people(source, text))
+            else:
+                cards.extend(_html_cards(source, url, text))
+        except SourceFailure as exc:
+            errors.append(str(exc))
+    cards = _dedup(cards)
+    status: CoverageStatus
+    if errors:
+        status, note = "failed", "; ".join(errors)
+    elif not cards:
+        status, note = "empty", "no person cards matched"
+    else:
+        status, note = "ok", f"swept {len(urls)} pages" if len(urls) > 1 else ""
+    return cards, Coverage(source.name, source.url, status, len(cards), note)
+
+
+# ---- merging across directories ----------------------------------------------------------
+
+
+def _groups(cards: list[_Card]) -> list[list[_Card]]:
+    """Union-find: same canonical link, or same normalized name unless one directory lists that
+    name with two different links (two people). Groups are ordered by first card."""
+    parent = list(range(len(cards)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    def unite(i: int, j: int) -> None:
+        ri, rj = find(i), find(j)
+        parent[max(ri, rj)] = min(ri, rj)
+
+    by_url: dict[str, int] = {}
+    by_name: dict[str, list[int]] = {}
+    for i, card in enumerate(cards):
+        if card.url:
+            unite(by_url.setdefault(canonical_url(card.url), i), i)
+        by_name.setdefault(normalized_name(card.name), []).append(i)
+    for members in by_name.values():
+        links: dict[str, set[str]] = {}
+        for i in members:
+            url = cards[i].url
+            if url:
+                links.setdefault(cards[i].source.name, set()).add(canonical_url(url))
+        if all(len(urls) == 1 for urls in links.values()):
+            for i in members[1:]:
+                unite(members[0], i)
+    grouped: dict[int, list[_Card]] = {}
+    for i, card in enumerate(cards):
+        grouped.setdefault(find(i), []).append(card)
+    return list(grouped.values())
+
+
+def _union(values: list[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(values))
+
+
+def _record(group: list[_Card], today: date) -> Opportunity:
+    """One LAB record: the first linked card gives the name, contact page and id."""
+    primary = next((c for c in group if c.url), group[0])
+    urls: dict[str, str] = {}
+    for card in group:
+        if card.url:
+            urls.setdefault(canonical_url(card.url), card.url)
+    if primary.url:
+        record_id = make_id(primary.name, key_url=primary.url)
+        source_urls = tuple(urls.values())
+    else:
+        scope = canonical_url(primary.source.url)
+        record_id = opportunity_id(OppType.LAB, primary.name, scope=scope)
+        source_urls = (primary.source.url,)
+    item = make_opportunity(
+        id=record_id,
+        type=OppType.LAB,
+        title=primary.name,
+        today=today,
+        source_urls=source_urls,
+        fields=_union([f for c in group for f in (*c.source.fields, *c.extra_fields)]),
+        contact_name=primary.name,
+        contact_url=primary.url,
+        sources=_union([c.source.name for c in group]),
+        origin="directory",
+    )
+    return replace(item, in_directory=True, departments=_union([c.department for c in group]))
+
+
+def collect_faculty(
+    client: httpx.Client,
+    sources: list[Source],
+    today: date,
+    *,
+    delay: float = DEFAULT_DELAY,
+) -> tuple[list[Opportunity], list[Coverage]]:
+    """Sweep every lab directory into one LAB record per person, with coverage rows.
+
+    Records: ``contact_name``, ``contact_url`` (profile link), ``departments`` (every directory
+    the person is on), the directories' ``fields``, ``in_directory=True``,
+    ``origin="directory"``; ids follow the models.py contract (canonical profile URL, else the
+    name scoped by the listing). Coverage: one row per lab directory in registry order (ok with
+    its people count; failed with the reason, keeping people from pages that did load; empty;
+    skipped for manual, gated or selector-less directories, which are never requested), then a
+    skipped row for each manual or gated non-directory source.
+    """
+    fetcher = Fetcher(client, delay)
+    cards: list[_Card] = []
+    coverage: list[Coverage] = []
+    extra: list[Coverage] = []
+    for source in sources:
+        reason = _skip_reason(source)
+        if source.kind is not OppType.LAB:
+            if reason is not None:
+                extra.append(Coverage(source.name, source.url, "skipped", 0, _note(source, reason)))
+            continue
+        if reason is not None:
+            coverage.append(Coverage(source.name, source.url, "skipped", 0, _note(source, reason)))
+            continue
+        found, row = _sweep_source(source, fetcher)
+        cards.extend(found)
+        coverage.append(row)
+    return [_record(g, today) for g in _groups(cards)], coverage + extra
+
+
+def _note(source: Source, reason: str) -> str:
+    return source.note or _SKIP_NOTES[reason]
+
+
+# ---- linking publications ----------------------------------------------------------------
+
+
+def link_publications(
+    directory: list[Opportunity], openalex: list[Opportunity]
+) -> list[Opportunity]:
+    """Attach OpenAlex authors to directory people by exact normalized name.
+
+    An author whose name matches exactly one directory person is merged into that person
+    (recent works, fields, sources and the OpenAlex URL are added; the directory id, name and
+    contact stay). A name shared by two or more directory people is ambiguous: nothing is
+    merged and both people and the author are kept. Unmatched and ambiguous authors are
+    returned after the directory, with ``in_directory=False`` ("found via publications").
+    """
+    people = list(directory)
+    index: dict[str, list[int]] = {}
+    for i, person in enumerate(people):
+        index.setdefault(normalized_name(person.title), []).append(i)
+    unlinked: list[Opportunity] = []
+    for author in openalex:
+        matches = index.get(normalized_name(author.title), [])
+        if len(matches) != 1:
+            unlinked.append(replace(author, in_directory=False))
+            continue
+        person = people[matches[0]]
+        people[matches[0]] = replace(
+            person,
+            recent_works=_union([*person.recent_works, *author.recent_works])[:RECENT_WORKS_CAP],
+            fields=_union([*person.fields, *author.fields]),
+            source_urls=_union([*person.source_urls, *author.source_urls]),
+            sources=_union([*person.sources, *author.sources]),
+        )
+    return people + unlinked

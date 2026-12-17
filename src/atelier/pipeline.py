@@ -72,6 +72,7 @@ from atelier.collectors.profiles import (
     profile_people,
     save_profiles,
 )
+from atelier.collectors.profiles import LABEL as PROFILES_LABEL
 from atelier.collectors.public import Source, collect_public, enrich_contacts, load_sources
 from atelier.enrich.connections import apply_connections
 from atelier.enrich.digest import digest_people
@@ -106,6 +107,14 @@ AI_SOURCE = "AI discovery"
 DSI_HOST = "datascience.uchicago.edu"
 MAX_CONSECUTIVE_AI_FAILURES = 2
 _BACKFILL = re.compile(re.escape(BACKFILL_WARNING).replace(r"\{n\}", r"\d+"))
+
+
+def _stale_after_backfill(warning: str) -> bool:
+    """Saved run warnings a profile backfill supersedes: the "not yet profiled" count and the
+    run's own profile-step warnings (e.g. batches lost to a usage limit); the backfill
+    reports its own."""
+    return bool(_BACKFILL.fullmatch(warning)) or warning.startswith(PROFILES_LABEL)
+
 
 FULL_STEPS = (
     "collect: faculty directories",
@@ -954,6 +963,6 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
         today=today,
         now=env.now,
         failed=failed,
-        drop=lambda w: bool(_BACKFILL.fullmatch(w)),
+        drop=_stale_after_backfill,
     )
     return index

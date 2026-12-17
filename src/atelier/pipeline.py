@@ -18,7 +18,11 @@ write the site):
 3. ``carry_over`` (with ``unavailable`` = configured sources that failed, were skipped or were
    not run this run, so their items are kept rather than dropped);
 4. ``apply_placeholders``, 5. ``rank``, 6. ``apply_status``;
-7. ``save_state``, ``save_profiles``, ``write_site``; then inbox messages are marked seen and
+7. the weekly link check (``atelier.links``: only due links, own budget, cached in
+   ``data/links.json``; skipped when ``Env.links`` is None);
+8. ``save_state``, ``save_profiles``, ``write_site``; the state keeps the collectors' URLs and
+   the site gets the cached link results applied (``apply_links``: redirects replaced, broken
+   contact and lab pages dropped or replaced, ``link_status`` marks); then inbox messages are marked seen and
    the run is recorded in ``data/last_run.json`` (with the site's coverage, failures,
    check-by-hand list and warnings, which the light refresh reuses). The full-run date is
    advanced only when the sweep substantially succeeded (``_sweep_succeeded``: at least one
@@ -26,7 +30,8 @@ write the site):
 
 The light refresh re-reads only the public program pages (``collect_public``: no OpenAlex, no
 directories, no AI), updates the deadlines of items it finds again, adds new ones, recomputes
-placeholders and status and regenerates the site.
+placeholders and status, runs the link check (so links are re-checked about weekly between
+full runs) and regenerates the site. A profile backfill applies cached link results only.
 
 If ``claude`` is missing or not signed in, the AI step is recorded as the failed source
 ``AI discovery`` and the run goes on without it.
@@ -82,6 +87,7 @@ from atelier.enrich.connections import apply_connections
 from atelier.enrich.digest import digest_people
 from atelier.enrich.grants import collect_grants
 from atelier.enrich.prestige import apply_prestige
+from atelier.links import LinkCache, apply_links, check_links, load_links, save_links
 from atelier.models import (
     Coverage,
     Opportunity,
@@ -121,6 +127,11 @@ def _stale_after_backfill(warning: str) -> bool:
     return bool(_BACKFILL.fullmatch(warning)) or warning.startswith(PROFILES_LABEL)
 
 
+def _stale_link_summary(warning: str) -> bool:
+    """A saved link-check summary; a light refresh runs its own check and reports that."""
+    return warning.startswith("Link check: ")
+
+
 FULL_STEPS = (
     "collect: faculty directories",
     "collect: OpenAlex labs",
@@ -143,6 +154,7 @@ FULL_STEPS = (
     "placeholders",
     "rank",
     "status",
+    "check links",
     "save state and profiles",
     "write site",
 )
@@ -152,6 +164,7 @@ LIGHT_STEPS = (
     "placeholders",
     "rank",
     "status",
+    "check links",
     "save state",
     "write site",
 )
@@ -176,6 +189,7 @@ class Paths:
     known: Path
     last_run: Path
     lock: Path
+    links: Path
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -192,13 +206,16 @@ class Paths:
             known=root / "known.toml",
             last_run=root / "data" / "last_run.json",
             lock=root / "data" / "run.lock",
+            links=root / "data" / "links.json",
         )
 
 
 @dataclass
 class Env:
     """The outside world. ``client`` fetches pages and grant APIs (generic User-Agent),
-    ``openalex`` talks to OpenAlex; ``runner`` is the AI step (None: disabled, ``--no-ai``)."""
+    ``openalex`` talks to OpenAlex; ``runner`` is the AI step (None: disabled, ``--no-ai``);
+    ``links`` is the link checker's client (None: no link check, cached results still apply);
+    ``clock`` is a monotonic clock (link-check spacing and time budget)."""
 
     today: date
     now: datetime
@@ -208,6 +225,8 @@ class Env:
     delay: float = DEFAULT_DELAY
     sleep: Callable[[float], None] = time.sleep
     log: Callable[[str], None] = print
+    links: httpx.Client | None = None
+    clock: Callable[[], float] = time.monotonic
 
 
 # ---- AI runner guard -------------------------------------------------------------------------
@@ -452,6 +471,35 @@ def _known_urls(items: Iterable[Opportunity]) -> set[str]:
         for i in items
         for u in (*i.source_urls, *([i.contact_url] if i.contact_url else []))
     }
+
+
+def _check_links(
+    paths: Paths, env: Env, items: list[Opportunity], failed: list[str], warnings: list[str]
+) -> None:
+    """The weekly link check (``atelier.links``): only due links, within its own budget,
+    guarded like every step; results are cached in ``data/links.json``."""
+    client = env.links
+    if client is None:
+        return
+    cache = load_links(paths.links, today=env.today, warnings=warnings)
+    found, ok = _guard(
+        "Link check",
+        lambda: check_links(
+            client, items, cache, env.today, warnings=warnings, sleep=env.sleep, clock=env.clock
+        ),
+        cache,
+        failed,
+        warnings,
+    )
+    if ok:
+        save_links(paths.links, found)
+
+
+def _site_items(paths: Paths, items: list[Opportunity], today: date) -> list[Opportunity]:
+    """The items as the site shows them: cached link results applied (``apply_links``). A
+    corrupt cache is moved aside by ``load_links``; its warning is not repeated here."""
+    cache: LinkCache = load_links(paths.links, today=today, warnings=[])
+    return apply_links(items, cache)
 
 
 @dataclass
@@ -865,16 +913,18 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     items = rank(items, profile)
     run.step(FULL_STEPS[20])
     items = apply_status(items, today)
-
     run.step(FULL_STEPS[21])
+    _check_links(paths, env, items, run.failed, run.warnings)
+
+    run.step(FULL_STEPS[22])
     save_state(paths.state, items)
     save_profiles(paths.profiles, cache)
-    run.step(FULL_STEPS[22])
+    run.step(FULL_STEPS[23])
     needs_check = [
         (s.name, s.url) for s in sources if s.kind is not OppType.LAB and s.name in run.unread
     ]
     index = write_site(
-        items,
+        _site_items(paths, items, today),
         coverage=run.coverage,
         failed=run.failed,
         needs_check=needs_check,
@@ -917,7 +967,7 @@ def regenerate_site(
     all_failed = list(last.failed)
     _add(all_failed, *failed)
     index = write_site(
-        items,
+        _site_items(paths, items, today),
         coverage=last.coverage,
         failed=all_failed,
         needs_check=last.needs_check,
@@ -976,8 +1026,10 @@ def run_light(paths: Paths, env: Env) -> Path:
     env.log(LIGHT_STEPS[4])
     items = apply_status(items, today)
     env.log(LIGHT_STEPS[5])
-    save_state(paths.state, items)
+    _check_links(paths, env, items, failed, warnings)
     env.log(LIGHT_STEPS[6])
+    save_state(paths.state, items)
+    env.log(LIGHT_STEPS[7])
     saved: list[str] = []
     last = load_last_run(paths.last_run, today=today, warnings=saved)
     when = f"last full sweep {last.full.isoformat()}" if last and last.full else "no full run yet"
@@ -986,7 +1038,13 @@ def run_light(paths: Paths, env: Env) -> Path:
         "faculty, OpenAlex and AI results are from the last full run"
     )
     index, last_run = regenerate_site(
-        paths, items, saved + warnings, today=today, now=env.now, failed=failed
+        paths,
+        items,
+        saved + warnings,
+        today=today,
+        now=env.now,
+        failed=failed,
+        drop=_stale_link_summary,
     )
     save_last_run(paths.last_run, replace(last_run, light=today))
     return index

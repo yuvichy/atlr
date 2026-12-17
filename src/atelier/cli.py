@@ -37,6 +37,7 @@ from atelier.collectors.discovery import default_runner
 from atelier.collectors.fetch import USER_AGENT
 from atelier.collectors.openalex import make_client as openalex_client
 from atelier.install import InstallConfig, Launchctl, install, uninstall
+from atelier.links import make_link_client
 from atelier.models import Status
 from atelier.normalize import apply_status
 from atelier.pipeline import (
@@ -64,7 +65,8 @@ _ID = re.compile(r"[0-9a-f]{16}")
 
 
 def real_env(args: argparse.Namespace) -> Env:
-    """Real HTTP clients (generic User-Agent; page GETs cached for the run) and the sandboxed
+    """Real HTTP clients (generic User-Agent, TLS with the bundled intermediates; page GETs
+    cached for the run; a separate link-check client) and the sandboxed
     ``claude`` runner (absolute path from ``--claude`` or PATH), unless ``--no-ai``."""
     runner = None
     if not getattr(args, "no_ai", False):
@@ -77,7 +79,14 @@ def real_env(args: argparse.Namespace) -> Env:
         transport=CachingTransport(httpx.HTTPTransport(verify=ssl_context())),
     )
     now = datetime.now().astimezone()
-    return Env(today=now.date(), now=now, client=client, openalex=openalex_client(), runner=runner)
+    return Env(
+        today=now.date(),
+        now=now,
+        client=client,
+        openalex=openalex_client(),
+        runner=runner,
+        links=make_link_client(),
+    )
 
 
 def run_launchctl(args: list[str]) -> int:

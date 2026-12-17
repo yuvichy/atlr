@@ -24,15 +24,20 @@ Programs (FUNDING and POSITION items):
 
 * amount: the largest dollar figure in the verified ``evidence_quote`` (decimals and k, M,
   thousand or million suffixes understood), as a percentile among programs with an amount.
-* scope, checked in this order: campus 0.4 when the quote or title restricts eligibility to
-  UChicago ("UChicago students", "College undergraduates", "open only to ... UChicago");
+* scope, checked in this order: campus 0.4 when the quote or title restricts eligibility with a
+  phrase naming UChicago ("UChicago students", "College students at UChicago", "open only to
+  ... UChicago", "current UChicago undergraduates");
   national 1.0 on a positive national cue ("nationwide", "nationally competitive", "national
   competition", "students from any U.S. institution"; the bare word "national" does not count,
-  since it also names Argonne National Laboratory, Fermilab, NSF and NIH); campus 0.4 when it
-  merely names UChicago or every source page is on uchicago.edu; else unknown 0.
+  since it also names Argonne National Laboratory, Fermilab, NSF and NIH); campus 0.4 on a
+  campus cue that does not name UChicago ("the College", capitalised "College students"; lower-
+  case "college students" is generic and ignored), a bare UChicago mention, or when every source
+  page is on uchicago.edu; else unknown 0.
 * selectivity: 1.0 when the verified quote states a selection cue (an acceptance rate, "N% of
-  applicants", "N fellows are selected", "N awards", "selective", "competitive selection",
-  "highly competitive"), else 0. Pay phrasing ("competitive salary/stipend/pay") never counts.
+  applicants", "N fellows are selected", "N awards" next to a selection word such as "awarded",
+  "selected", "competitive" or "out of", "selective", "competitive selection", "highly
+  competitive"), else 0. Pay phrasing ("competitive salary", "competitive hourly pay") never
+  counts.
 
 Every component appears in ``prestige_parts`` as (component, contribution, human-readable
 value), e.g. ("h-index", 0.2273, "h-index 42 (91st pct)"); a component without data contributes
@@ -84,22 +89,33 @@ _NATIONAL = re.compile(
     r"|any (?:accredited )?(?:u\.s\. )?(?:college or university|institution of higher education))\b",
     re.IGNORECASE,
 )
-# Explicit campus-only eligibility: wins over any national cue.
-_CAMPUS_ONLY = re.compile(
-    r"\b(?:(?:uchicago|university of chicago)(?: college)? (?:students|undergraduates|undergrads)"
-    r"|college (?:students|undergraduates)"
-    r"|open only to [^.;]{0,30}\b(?:uchicago|university of chicago|college)\b"
-    r"|(?:current|enrolled) (?:uchicago|university of chicago|college) "
-    r"(?:students|undergraduates))\b",
+_UC = r"(?:uchicago|university of chicago)"
+# Campus eligibility that names UChicago: wins over any national cue.
+_CAMPUS_UCHICAGO = re.compile(
+    rf"\b(?:{_UC}(?: college)? (?:students|undergraduates|undergrads)"
+    rf"|college (?:students|undergraduates) (?:at|of|in) (?:the )?{_UC}"
+    rf"|open only to [^.;]{{0,30}}\b{_UC}"
+    rf"|(?:current|enrolled) {_UC}(?: college)? (?:students|undergraduates))\b",
     re.IGNORECASE,
 )
-_CAMPUS_MENTION = re.compile(r"\b(?:uchicago|university of chicago)\b", re.IGNORECASE)
-_PAY = r"(?! (?:salary|salaries|stipends?|pay|compensation|wages?|benefits|rates?|package))"
+# "The College" (capital C, UChicago's own name for its undergraduate division): a campus cue
+# that does not name UChicago, so an explicit national cue beats it. Lower-case "college
+# students" is generic and never a campus cue.
+_CAMPUS_COLLEGE = re.compile(
+    r"\b(?:[Tt]he College(?:'s)?\b|College (?:[Ss]tudents|[Uu]ndergraduates)\b)"
+)
+_CAMPUS_MENTION = re.compile(rf"\b{_UC}\b", re.IGNORECASE)
+# Pay phrasing, allowing one qualifier word ("competitive hourly pay", "annual stipend").
+_PAY = (
+    r"(?!(?:\s+[\w-]+)?\s+(?:salary|salaries|stipends?|pay|compensation|wages?|benefits"
+    r"|rates?|package)\b)"
+)
 _SELECTIVE = re.compile(
     r"acceptance rate[^.;]{0,40}|\d+(?:\.\d+)?\s?% of applicants[^.;]{0,30}"
     r"|\b\d+ (?:students|fellows|scholars|awards|applicants|participants)\b[^.;]{0,40}?"
     r"\b(?:selected|chosen|awarded|admitted|accepted)\b"
-    r"|\b\d+ (?:awards|fellowships|scholarships)\b"
+    r"|\b\d+ (?:awards|fellowships|scholarships)\b[^.;]{0,40}?\b(?:competitive|out of)\b"
+    r"|\b(?:selected|competitive|out of)\b[^.;]{0,40}?\b\d+ (?:awards|fellowships|scholarships)\b"
     rf"|\b(?:highly |very |extremely )?selective\b{_PAY}"
     r"|\bcompetitive (?:selection|application|admissions?|process|review)\b"
     rf"|\b(?:highly|very|extremely) competitive\b{_PAY}",
@@ -157,7 +173,7 @@ def program_amount(item: Opportunity) -> int | None:
 def program_scope(item: Opportunity) -> str | None:
     """ "national", "campus" or None (see the module docstring)."""
     text = f"{item.title} {item.evidence_quote or ''}"
-    if _CAMPUS_ONLY.search(text):
+    if _CAMPUS_UCHICAGO.search(text):
         return "campus"
     if _NATIONAL.search(text):
         return "national"
@@ -165,7 +181,7 @@ def program_scope(item: Opportunity) -> str | None:
     on_campus = bool(hosts) and all(
         h == "uchicago.edu" or h.endswith(".uchicago.edu") for h in hosts
     )
-    if _CAMPUS_MENTION.search(text) or on_campus:
+    if _CAMPUS_COLLEGE.search(text) or _CAMPUS_MENTION.search(text) or on_campus:
         return "campus"
     return None
 

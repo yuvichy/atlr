@@ -316,7 +316,10 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
         srv = make_server(paths.site, store, port=args.port)
     except OSError as exc:
         return _err(f"could not listen on 127.0.0.1:{args.port}: {exc}")
-    print(f"serving {paths.site} at http://127.0.0.1:{srv.server_address[1]}/ (Ctrl-C stops)")
+    print(
+        f"serving {paths.site} at http://127.0.0.1:{srv.server_address[1]}/ (Ctrl-C stops)",
+        flush=True,
+    )
     hooks.serve(srv)
     return 0
 

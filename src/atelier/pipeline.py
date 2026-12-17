@@ -1,0 +1,916 @@
+"""The run pipeline behind ``atelier run`` / ``atelier profile``.
+
+Everything that touches the outside world is passed in through ``Env`` (HTTP clients, the AI
+runner, today's date, the clock, sleep and a step logger) and every file through ``Paths``, so
+tests run the whole pipeline against fakes.
+
+Full run, in this order (``FULL_STEPS``; each collector is isolated, so one failing source
+becomes a failed source and a warning while the run continues):
+
+1. collect: faculty directories (``collect_faculty``), OpenAlex labs (``collect_labs``), link
+   publications, contacts for OpenAlex-only people (``enrich_contacts``), public pages
+   (``collect_public``), the listserv inbox (``read_inbox`` + ``extract_from_page``), AI
+   extraction of hint-less pages and AI discovery (with the CCRF pages as places);
+2. ``merge_duplicates``, ``rank``, ``profile_people``, enrichment (OpenAlex author stats,
+   NSF/NIH grants, connections, digest, prestige; rebuilt every run), ``rank`` again;
+3. ``carry_over`` (with ``unavailable`` = configured sources that failed, were skipped or were
+   not run this run, so their items are kept rather than dropped);
+4. ``apply_placeholders``, 5. ``rank``, 6. ``apply_status``;
+7. ``save_state``, ``save_profiles``, ``write_site``; then inbox messages are marked seen and
+   the run is recorded in ``data/last_run.json`` (with the site's coverage, failures,
+   check-by-hand list and warnings, which the light refresh reuses).
+
+The light refresh re-reads only the public program pages (``collect_public``: no OpenAlex, no
+directories, no AI), updates the deadlines of items it finds again, adds new ones, recomputes
+placeholders and status and regenerates the site.
+
+If ``claude`` is missing or not signed in, the AI step is recorded as the failed source
+``AI discovery`` and the run goes on without it.
+"""
+
+import fcntl
+import json
+import os
+import re
+import time
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field, replace
+from datetime import date, datetime
+from pathlib import Path
+from typing import TypeVar
+from urllib.parse import urlsplit
+
+import httpx
+
+from atelier.collectors.discovery import (
+    CCRF_HOST,
+    DISCOVERY,
+    Runner,
+    RunnerError,
+    ccrf_sources,
+    discover,
+    extract_from_page,
+)
+from atelier.collectors.faculty import collect_faculty, link_publications
+from atelier.collectors.fetch import DEFAULT_DELAY, Fetcher, page_text
+from atelier.collectors.inbox import InboxMessage, inbox_source, mark_seen, read_inbox
+from atelier.collectors.openalex import (
+    AuthorStats,
+    apply_author_stats,
+    author_stats,
+    author_urls,
+    collect_labs,
+    source_name,
+)
+from atelier.collectors.profiles import (
+    BACKFILL_WARNING,
+    ProfileCache,
+    load_profiles,
+    profile_people,
+    save_profiles,
+)
+from atelier.collectors.public import Source, collect_public, enrich_contacts, load_sources
+from atelier.enrich.connections import apply_connections
+from atelier.enrich.digest import digest_people
+from atelier.enrich.grants import collect_grants
+from atelier.enrich.prestige import apply_prestige
+from atelier.models import (
+    Coverage,
+    Opportunity,
+    OppType,
+    SourceFailure,
+    Status,
+    canonical_url,
+)
+from atelier.normalize import apply_placeholders, apply_status, merge_duplicates
+from atelier.profile import Profile, load_profile
+from atelier.rank import rank
+from atelier.server import corrupt_tracking_files
+from atelier.site import write_site
+from atelier.state import (
+    STATE_VERSION,
+    atomic_write_json,
+    back_up_corrupt,
+    carry_over,
+    load_dismissed,
+    load_state,
+    save_state,
+)
+
+ROOT = Path(__file__).resolve().parents[2]
+FULL_INTERVAL_DAYS = 14
+AI_SOURCE = "AI discovery"
+DSI_HOST = "datascience.uchicago.edu"
+MAX_CONSECUTIVE_AI_FAILURES = 2
+_BACKFILL = re.compile(re.escape(BACKFILL_WARNING).replace(r"\{n\}", r"\d+"))
+
+FULL_STEPS = (
+    "collect: faculty directories",
+    "collect: OpenAlex labs",
+    "collect: link publications",
+    "collect: contacts for OpenAlex-only people",
+    "collect: public pages",
+    "collect: listserv inbox",
+    "collect: AI extraction of hint-less pages",
+    "collect: AI discovery",
+    "merge duplicates",
+    "rank",
+    "profiles",
+    "enrich: OpenAlex author stats",
+    "enrich: NSF/NIH grants",
+    "enrich: connections",
+    "enrich: digest",
+    "enrich: prestige",
+    "rank (with profiles and enrichment)",
+    "carry over",
+    "placeholders",
+    "rank",
+    "status",
+    "save state and profiles",
+    "write site",
+)
+LIGHT_STEPS = (
+    "light: re-check program pages",
+    "light: update deadlines",
+    "placeholders",
+    "rank",
+    "status",
+    "save state",
+    "write site",
+)
+
+T = TypeVar("T")
+_Public = tuple[list[Opportunity], list[str], list[tuple[str, str]]]
+
+
+# ---- configuration --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class Paths:
+    sources: Path
+    profile: Path
+    state: Path
+    profiles: Path
+    dismissed: Path
+    inbox: Path
+    tracking: Path
+    site: Path
+    known: Path
+    last_run: Path
+    lock: Path
+
+    @classmethod
+    def under(cls, root: Path) -> "Paths":
+        """The standard layout: personal files in ``local/``, generated data in ``data/``."""
+        return cls(
+            sources=root / "sources.toml",
+            profile=root / "local" / "profile.toml",
+            state=root / "data" / "state.json",
+            profiles=root / "data" / "profiles.json",
+            dismissed=root / "local" / "dismissed.json",
+            inbox=root / "local" / "inbox",
+            tracking=root / "local" / "tracking.json",
+            site=root / "site",
+            known=root / "known.toml",
+            last_run=root / "data" / "last_run.json",
+            lock=root / "data" / "run.lock",
+        )
+
+
+@dataclass
+class Env:
+    """The outside world. ``client`` fetches pages and grant APIs (generic User-Agent),
+    ``openalex`` talks to OpenAlex; ``runner`` is the AI step (None: disabled, ``--no-ai``)."""
+
+    today: date
+    now: datetime
+    client: httpx.Client
+    openalex: httpx.Client
+    runner: Runner | None
+    delay: float = DEFAULT_DELAY
+    sleep: Callable[[float], None] = time.sleep
+    log: Callable[[str], None] = print
+
+
+# ---- AI runner guard -------------------------------------------------------------------------
+
+
+class GuardedRunner:
+    """Wraps the AI runner. After ``MAX_CONSECUTIVE_AI_FAILURES`` failures in a row, or a
+    missing ``claude`` binary, the AI step is unavailable for the rest of the run: every further
+    call raises at once (so a signed-out ``claude`` costs two quick failures, not one per
+    batch). ``None`` gives a disabled runner (``--no-ai``)."""
+
+    def __init__(self, inner: Runner | None) -> None:
+        self._inner = inner
+        self.enabled = inner is not None
+        self.reason: str | None = None if inner is not None else "disabled (--no-ai)"
+        self.failures = 0
+        self.successes = 0
+        self._streak = 0
+
+    @property
+    def available(self) -> bool:
+        return self.reason is None
+
+    def __call__(self, prompt: str) -> str:
+        if self._inner is None or self.reason is not None:
+            raise RunnerError(f"AI unavailable: {self.reason}")
+        try:
+            out = self._inner(prompt)
+        except RunnerError as exc:
+            self.failures += 1
+            self._streak += 1
+            if "not found" in str(exc) or self._streak >= MAX_CONSECUTIVE_AI_FAILURES:
+                self.reason = str(exc)
+            raise
+        self._streak = 0
+        self.successes += 1
+        return out
+
+
+# ---- HTTP cache ------------------------------------------------------------------------------
+
+_DROP_HEADERS = ("content-encoding", "content-length", "transfer-encoding")
+
+
+class CachingTransport(httpx.BaseTransport):
+    """Serves repeated GETs of the same URL from memory for one run (200 responses only), so
+    the contact lookup and the profile step do not fetch directory and faculty pages twice."""
+
+    def __init__(self, inner: httpx.BaseTransport) -> None:
+        self._inner = inner
+        self._cache: dict[str, tuple[int, list[tuple[str, str]], bytes]] = {}
+
+    def handle_request(self, request: httpx.Request) -> httpx.Response:
+        key = str(request.url)
+        if request.method == "GET" and key in self._cache:
+            status, headers, content = self._cache[key]
+            return httpx.Response(status, headers=headers, content=content, request=request)
+        response = self._inner.handle_request(request)
+        if request.method != "GET" or response.status_code != 200:
+            return response
+        content = response.read()
+        headers = [(k, v) for k, v in response.headers.items() if k.lower() not in _DROP_HEADERS]
+        self._cache[key] = (response.status_code, headers, content)
+        return httpx.Response(
+            response.status_code, headers=headers, content=content, request=request
+        )
+
+    def close(self) -> None:
+        self._inner.close()
+
+
+# ---- last run record --------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class LastRun:
+    """When the last full run and light refresh succeeded, and the site sections of the last
+    full run (kept so a light refresh or a profile backfill can regenerate the whole site)."""
+
+    full: date | None = None
+    light: date | None = None
+    coverage: list[Coverage] = field(default_factory=list)
+    failed: list[str] = field(default_factory=list)
+    needs_check: list[tuple[str, str]] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+def _opt_date(value: object) -> date | None:
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError("date is not a string")
+    return date.fromisoformat(value)
+
+
+def _strings(value: object) -> list[str]:
+    if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+        raise TypeError("not a list of strings")
+    return list(value)
+
+
+def _pair(raw: object) -> tuple[str, str]:
+    values = _strings(raw)
+    if len(values) != 2:
+        raise ValueError("needs_check entry is not [name, url]")
+    return values[0], values[1]
+
+
+def _coverage(raw: object) -> Coverage:
+    if not isinstance(raw, dict):
+        raise TypeError("coverage row is not an object")
+    row = Coverage(raw["unit"], raw["url"], raw["status"], raw["people"], raw["note"])
+    texts = (row.unit, row.url, row.note)
+    if not all(isinstance(t, str) for t in texts) or not isinstance(row.people, int):
+        raise TypeError("malformed coverage row")
+    if row.status not in ("ok", "failed", "empty", "skipped"):
+        raise ValueError("unknown coverage status")
+    return row
+
+
+def load_last_run(path: Path, *, today: date, warnings: list[str]) -> LastRun | None:
+    """The record, None if missing; a corrupt file is moved aside with a warning (None)."""
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or data.get("version") != STATE_VERSION:
+            raise ValueError("unsupported last-run shape or version")
+        pairs = data.get("needs_check", [])
+        if not isinstance(pairs, list):
+            raise TypeError("needs_check is not a list")
+        return LastRun(
+            full=_opt_date(data.get("full")),
+            light=_opt_date(data.get("light")),
+            coverage=[_coverage(c) for c in data.get("coverage", [])],
+            failed=_strings(data.get("failed", [])),
+            needs_check=[_pair(p) for p in pairs],
+            warnings=_strings(data.get("warnings", [])),
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        back_up_corrupt(path, today, warnings)
+        return None
+
+
+def save_last_run(path: Path, last: LastRun) -> None:
+    atomic_write_json(
+        path,
+        {
+            "version": STATE_VERSION,
+            "full": last.full.isoformat() if last.full else None,
+            "light": last.light.isoformat() if last.light else None,
+            "coverage": [asdict(c) for c in last.coverage],
+            "failed": last.failed,
+            "needs_check": [list(p) for p in last.needs_check],
+            "warnings": last.warnings,
+        },
+    )
+
+
+def is_due(last: LastRun | None, today: date) -> bool:
+    """A full run is due when none has succeeded for ``FULL_INTERVAL_DAYS`` days (or the
+    recorded date is in the future, which means the clock or the file is wrong)."""
+    if last is None or last.full is None or last.full > today:
+        return True
+    return (today - last.full).days >= FULL_INTERVAL_DAYS
+
+
+# ---- lock -------------------------------------------------------------------------------------
+
+
+class LockBusy(RuntimeError):
+    """Another run holds the lock."""
+
+
+@contextmanager
+def run_lock(path: Path) -> Iterator[None]:
+    """An exclusive, non-blocking ``flock`` on ``path`` (released when the process ends, so a
+    crashed run never leaves a stale lock)."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise LockBusy(f"another atelier run is in progress (lock: {path})") from None
+        os.ftruncate(fd, 0)
+        os.write(fd, f"{os.getpid()}\n".encode())
+        yield
+    finally:
+        os.close(fd)
+
+
+# ---- helpers ----------------------------------------------------------------------------------
+
+
+def blocked_hosts(sources: Iterable[Source]) -> frozenset[str]:
+    """Hosts the profile step must never fetch: hosts of manual or gated sources that no
+    automatic source uses (bot checks, logins), plus the CCRF and Data Science Institute hosts."""
+    sources = list(sources)
+
+    def host(s: Source) -> str:
+        return (urlsplit(s.url).hostname or "").lower()
+
+    auto = {host(s) for s in sources if s.automation == "auto" and not s.gated}
+    manual = {host(s) for s in sources if s.automation != "auto" or s.gated}
+    return frozenset((manual - auto) | {CCRF_HOST, DSI_HOST})
+
+
+def _listing_urls(sources: Iterable[Source]) -> frozenset[str]:
+    return frozenset(u for s in sources for u in (s.url, *s.pages))
+
+
+def _guard[T](
+    name: str, fn: Callable[[], T], fallback: T, failed: list[str], warnings: list[str]
+) -> tuple[T, bool]:
+    """Run one step; any exception becomes the failed source ``name`` plus a warning."""
+    try:
+        return fn(), True
+    except Exception as exc:  # noqa: BLE001 - one broken step must never stop the run
+        failed.append(name)
+        warnings.append(f"{name} failed: {type(exc).__name__}: {exc}")
+        return fallback, False
+
+
+def _add(target: list[str], *names: str) -> None:
+    for name in names:
+        if name not in target:
+            target.append(name)
+
+
+def _tracking_warnings(paths: Paths, warnings: list[str]) -> None:
+    for aside in corrupt_tracking_files(paths.tracking):
+        warnings.append(
+            f"Your tracking file was unreadable and was moved to {aside}; restore it by hand "
+            "or import an export, then delete that file."
+        )
+
+
+def _known_urls(items: Iterable[Opportunity]) -> set[str]:
+    return {
+        canonical_url(u)
+        for i in items
+        for u in (*i.source_urls, *([i.contact_url] if i.contact_url else []))
+    }
+
+
+@dataclass
+class _Run:
+    """What one full run has gathered so far."""
+
+    paths: Paths
+    env: Env
+    sources: list[Source]
+    profile: Profile
+    ai: GuardedRunner
+    fetcher: Fetcher
+    warnings: list[str] = field(default_factory=list)
+    failed: list[str] = field(default_factory=list)
+    unread: set[str] = field(default_factory=set)  # non-directory sources not read
+    unavailable: set[str] = field(default_factory=set)
+    coverage: list[Coverage] = field(default_factory=list)
+    items: list[Opportunity] = field(default_factory=list)
+    coauthors: dict[str, set[str]] = field(default_factory=dict)
+    seen: list[InboxMessage] = field(default_factory=list)
+    rate_limited: bool = False
+
+    def step(self, name: str) -> None:
+        self.env.log(name)
+
+    def page(self, name: str, url: str) -> str:
+        return self.fetcher.text(name, url)
+
+
+# ---- collection -------------------------------------------------------------------------------
+
+
+def _collect_people(run: _Run) -> None:
+    env, today = run.env, run.env.today
+    run.step(FULL_STEPS[0])
+    no_people: tuple[list[Opportunity], list[Coverage]] = ([], [])
+    (directory, coverage), _ = _guard(
+        "Faculty directories",
+        lambda: collect_faculty(env.client, run.sources, today, delay=env.delay),
+        no_people,
+        run.failed,
+        run.warnings,
+    )
+    run.coverage = coverage
+    for row in coverage:
+        if row.status == "failed":
+            _add(run.failed, row.unit)
+        elif row.status == "empty":
+            run.warnings.append(f"{row.unit}: directory listed no people (empty); check by hand")
+        if row.status != "ok":
+            run.unavailable.add(row.unit)
+
+    run.step(FULL_STEPS[1])
+    topics = run.profile.openalex_topics
+    oa_failed: list[str] = []
+    no_labs: list[Opportunity] = []
+    labs, ok = _guard(
+        "OpenAlex",
+        lambda: collect_labs(
+            env.openalex,
+            topics,
+            today,
+            warnings=run.warnings,
+            failed=oa_failed,
+            coauthors=run.coauthors,
+        ),
+        no_labs,
+        [],
+        run.warnings,
+    )
+    if not ok:
+        oa_failed = [source_name(t) for t in topics]
+    _add(run.failed, *oa_failed)
+    run.unavailable.update(oa_failed)
+    run.rate_limited = any("HTTP 429" in w for w in run.warnings)
+
+    run.step(FULL_STEPS[2])
+    people = link_publications(directory, labs)
+
+    run.step(FULL_STEPS[3])
+    linked = [p for p in people if p.in_directory]
+    only = [p for p in people if not p.in_directory]
+    only, _ = _guard(
+        "Contact lookup",
+        lambda: enrich_contacts(env.client, only, run.sources, delay=env.delay),
+        only,
+        run.failed,
+        run.warnings,
+    )
+    run.items = linked + only
+
+
+def _collect_public(run: _Run) -> list[Source]:
+    """Public pages; returns the hint-less sources left to the AI step."""
+    run.step(FULL_STEPS[4])
+    pages = [s for s in run.sources if s.kind is not OppType.LAB]
+    nothing: _Public = ([], [], [])
+    (public, failed, skipped), ok = _guard(
+        "Public pages",
+        lambda: collect_public(run.env.client, run.sources, run.env.today, delay=run.env.delay),
+        nothing,
+        run.failed,
+        run.warnings,
+    )
+    if not ok:
+        run.unread.update(s.name for s in pages)
+    run.items += public
+    _add(run.failed, *failed)
+    run.unread.update(failed)
+    reasons = dict(skipped)
+    run.unread.update(name for name, why in reasons.items() if why != "needs_ai")
+    return [s for s in pages if reasons.get(s.name) == "needs_ai"]
+
+
+def _collect_inbox(run: _Run, previous: list[Opportunity]) -> None:
+    run.step(FULL_STEPS[5])
+    # Messages are extracted once (then marked seen), so their items never come back from a
+    # later run: listserv sources always count as unavailable and their items are carried.
+    run.unavailable.update(
+        s for p in previous for s in p.sources if s == "listserv" or s.startswith("listserv: ")
+    )
+    if not run.ai.available:
+        return
+    errors: list[str] = []
+    messages = read_inbox(run.paths.inbox, errors=errors)
+    run.warnings += [f"listserv inbox: {e}" for e in errors]
+    for msg in messages:
+        before = run.ai.failures
+        run.items += extract_from_page(
+            run.ai, msg.text, inbox_source(msg), run.env.today, warnings=run.warnings
+        )
+        if run.ai.failures == before:
+            run.seen.append(msg)
+
+
+def _collect_ai(run: _Run, hintless: list[Source]) -> None:
+    run.step(FULL_STEPS[6])
+    for source in hintless:
+        if not run.ai.available:
+            run.unread.add(source.name)
+            continue
+        try:
+            text = page_text(run.page(source.name, source.url))
+        except SourceFailure as exc:
+            run.warnings.append(f"{source.name}: could not fetch the page for AI extraction: {exc}")
+            _add(run.failed, source.name)
+            run.unread.add(source.name)
+            continue
+        before = run.ai.failures
+        run.items += extract_from_page(run.ai, text, source, run.env.today, warnings=run.warnings)
+        if run.ai.failures > before:
+            run.unread.add(source.name)
+
+    run.step(FULL_STEPS[7])
+    if not run.ai.available:
+        run.unavailable.add(DISCOVERY)
+        return
+    before = run.ai.failures
+    run.items += discover(
+        run.ai,
+        run.profile,
+        _known_urls(run.items),
+        run.env.today,
+        fetch=lambda url: run.page(DISCOVERY, url),
+        warnings=run.warnings,
+        places=[s.url for s in ccrf_sources(run.sources)],
+    )
+    if run.ai.failures > before:
+        run.unavailable.add(DISCOVERY)
+        _add(run.failed, AI_SOURCE)
+
+
+def _ai_unavailable(run: _Run) -> None:
+    if run.ai.reason is None or not run.ai.enabled:
+        return
+    _add(run.failed, AI_SOURCE)
+    run.warnings.append(
+        f"AI step unavailable ({run.ai.reason}); listserv extraction, discovery, profiles and "
+        "digest were skipped for the rest of this run. Check that `claude` is installed and "
+        "signed in."
+    )
+
+
+# ---- full run --------------------------------------------------------------------------------
+
+
+def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
+    env, today = run.env, run.env.today
+    run.step(FULL_STEPS[11])
+    if run.rate_limited:
+        run.warnings.append(
+            "OpenAlex: rate limit or daily budget hit earlier this run; author stats skipped "
+            "(citations and h-index show no data)"
+        )
+    else:
+        urls = [u for i in run.items for u in author_urls(i)]
+        no_stats: AuthorStats = {}
+        stats, _ = _guard(
+            "OpenAlex author stats",
+            lambda: author_stats(env.openalex, urls, warnings=run.warnings),
+            no_stats,
+            run.failed,
+            run.warnings,
+        )
+        run.items = apply_author_stats(run.items, stats)
+
+    run.step(FULL_STEPS[12])
+    items = run.items
+    run.items, _ = _guard(
+        "NSF/NIH grants",
+        lambda: collect_grants(env.client, items, today, warnings=run.warnings, sleep=env.sleep),
+        items,
+        run.failed,
+        run.warnings,
+    )
+
+    run.step(FULL_STEPS[13])
+    # Connections read item status (upcoming talks, open programs): compute it first; the
+    # final status is recomputed after carry-over.
+    run.items = apply_connections(apply_status(run.items, today), coauthors=run.coauthors)
+
+    run.step(FULL_STEPS[14])
+    run.items, cache = digest_people(
+        run.ai,
+        run.items,
+        cache,
+        today,
+        profile=run.profile,
+        budget=budget if run.ai.available else 0,
+        warnings=run.warnings,
+    )
+
+    run.step(FULL_STEPS[15])
+    run.items = apply_prestige(run.items)
+    return cache
+
+
+def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
+    """The full pipeline; returns the path of the site's ``index.html``."""
+    today = env.today
+    sources = load_sources(paths.sources)
+    profile = load_profile(paths.profile)
+    run = _Run(
+        paths=paths,
+        env=env,
+        sources=sources,
+        profile=profile,
+        ai=GuardedRunner(env.runner),
+        fetcher=Fetcher(env.client, env.delay, sleep=env.sleep),
+    )
+    previous = load_state(paths.state, today=today, warnings=run.warnings)
+    dismissed = load_dismissed(paths.dismissed, today=today, warnings=run.warnings)
+    _tracking_warnings(paths, run.warnings)
+    if not run.ai.available:
+        run.warnings.append(
+            "AI steps skipped (--no-ai): listserv inbox, hint-less pages, discovery, new "
+            "profiles and digests"
+        )
+
+    _collect_people(run)
+    hintless = _collect_public(run)
+    _collect_inbox(run, previous)
+    _collect_ai(run, hintless)
+
+    run.step(FULL_STEPS[8])
+    listing = _listing_urls(sources)
+    run.items = merge_duplicates(run.items, listing_urls=listing)
+    run.step(FULL_STEPS[9])
+    run.items = rank(run.items, profile)
+
+    run.step(FULL_STEPS[10])
+    cache = load_profiles(paths.profiles, warnings=run.warnings, today=today)
+    run.items, cache = profile_people(
+        run.ai,
+        lambda url: run.page("ai-profiles", url),
+        run.items,
+        cache,
+        today,
+        profile=profile,
+        budget=profile_budget if run.ai.available else 0,
+        blocked_hosts=blocked_hosts(sources),
+        warnings=run.warnings,
+    )
+    cache = _enrich(run, cache, profile_budget)
+    run.step(FULL_STEPS[16])
+    run.items = rank(run.items, profile)
+    _ai_unavailable(run)
+
+    run.step(FULL_STEPS[17])
+    unavailable = run.unavailable | run.unread | set(run.failed)
+    items = carry_over(
+        previous,
+        run.items,
+        today,
+        dismissed=dismissed,
+        unavailable=unavailable,
+        listing_urls=listing,
+    )
+    run.step(FULL_STEPS[18])
+    items = apply_placeholders(items, today)
+    run.step(FULL_STEPS[19])
+    items = rank(items, profile)
+    run.step(FULL_STEPS[20])
+    items = apply_status(items, today)
+
+    run.step(FULL_STEPS[21])
+    save_state(paths.state, items)
+    save_profiles(paths.profiles, cache)
+    run.step(FULL_STEPS[22])
+    needs_check = [
+        (s.name, s.url) for s in sources if s.kind is not OppType.LAB and s.name in run.unread
+    ]
+    index = write_site(
+        items,
+        coverage=run.coverage,
+        failed=run.failed,
+        needs_check=needs_check,
+        warnings=run.warnings,
+        out_dir=paths.site,
+        now=env.now,
+    )
+    mark_seen(paths.inbox, run.seen)
+    save_last_run(
+        paths.last_run,
+        LastRun(
+            full=today,
+            coverage=run.coverage,
+            failed=run.failed,
+            needs_check=needs_check,
+            warnings=run.warnings,
+        ),
+    )
+    return index
+
+
+# ---- light refresh, backfill, regenerate -----------------------------------------------------
+
+
+def regenerate_site(
+    paths: Paths,
+    items: list[Opportunity],
+    warnings: list[str],
+    *,
+    today: date,
+    now: datetime,
+    failed: Iterable[str] = (),
+    drop: Callable[[str], bool] = lambda _w: False,
+) -> tuple[Path, LastRun]:
+    """Write the site from ``items`` with the last full run's coverage, failures and
+    check-by-hand list (``drop`` removes stale saved warnings), plus ``warnings``."""
+    saved: list[str] = []
+    last = load_last_run(paths.last_run, today=today, warnings=saved) or LastRun()
+    all_failed = list(last.failed)
+    _add(all_failed, *failed)
+    index = write_site(
+        items,
+        coverage=last.coverage,
+        failed=all_failed,
+        needs_check=last.needs_check,
+        warnings=[w for w in last.warnings if not drop(w)] + saved + warnings,
+        out_dir=paths.site,
+        now=now,
+    )
+    return index, last
+
+
+def run_light(paths: Paths, env: Env) -> Path:
+    """Re-check the public program pages, update deadlines, regenerate the site."""
+    today = env.today
+    warnings: list[str] = []
+    failed: list[str] = []
+    sources = load_sources(paths.sources)
+    profile = load_profile(paths.profile)
+    previous = load_state(paths.state, today=today, warnings=warnings)
+    dismissed = load_dismissed(paths.dismissed, today=today, warnings=warnings)
+    _tracking_warnings(paths, warnings)
+
+    env.log(LIGHT_STEPS[0])
+    nothing: _Public = ([], [], [])
+    (fresh, pub_failed, _), _ = _guard(
+        "Public pages",
+        lambda: collect_public(env.client, sources, today, delay=env.delay),
+        nothing,
+        failed,
+        warnings,
+    )
+    _add(failed, *pub_failed)
+
+    env.log(LIGHT_STEPS[1])
+    found = {f.id: f for f in merge_duplicates(fresh, listing_urls=_listing_urls(sources))}
+    items: list[Opportunity] = []
+    for item in previous:
+        again = found.pop(item.id, None)
+        if again is not None:
+            item = replace(
+                item,
+                deadline=again.deadline,
+                deadline_kind=again.deadline_kind,
+                evidence_quote=again.evidence_quote,
+                last_checked=today,
+                stale=False,
+            )
+        if item.id in dismissed:
+            item = replace(item, status=Status.DISMISSED)
+        items.append(item)
+    items += [replace(f, new=True) for f in found.values()]
+
+    env.log(LIGHT_STEPS[2])
+    items = apply_placeholders(items, today)
+    env.log(LIGHT_STEPS[3])
+    items = rank(items, profile)
+    env.log(LIGHT_STEPS[4])
+    items = apply_status(items, today)
+    env.log(LIGHT_STEPS[5])
+    save_state(paths.state, items)
+    env.log(LIGHT_STEPS[6])
+    saved: list[str] = []
+    last = load_last_run(paths.last_run, today=today, warnings=saved)
+    when = f"last full sweep {last.full.isoformat()}" if last and last.full else "no full run yet"
+    warnings.append(
+        f"Light refresh on {today.isoformat()}: program-page deadlines re-checked ({when}); "
+        "faculty, OpenAlex and AI results are from the last full run"
+    )
+    index, last_run = regenerate_site(
+        paths, items, saved + warnings, today=today, now=env.now, failed=failed
+    )
+    save_last_run(paths.last_run, replace(last_run, light=today))
+    return index
+
+
+def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
+    """Backfill deep profiles (no other collection), then regenerate the site."""
+    today = env.today
+    ai = GuardedRunner(env.runner)
+    if not ai.available:
+        raise ValueError("`atelier profile` needs the AI step (it cannot run with --no-ai)")
+    warnings: list[str] = []
+    sources = load_sources(paths.sources)
+    profile = load_profile(paths.profile)
+    items = load_state(paths.state, today=today, warnings=warnings)
+    cache = load_profiles(paths.profiles, warnings=warnings, today=today)
+    fetcher = Fetcher(env.client, env.delay, sleep=env.sleep)
+    env.log("profiles")
+    items, cache = profile_people(
+        ai,
+        lambda url: fetcher.text("ai-profiles", url),
+        items,
+        cache,
+        today,
+        profile=profile,
+        budget=budget,
+        blocked_hosts=blocked_hosts(sources),
+        warnings=warnings,
+    )
+    env.log("enrich: prestige")
+    items = apply_prestige(items)
+    env.log("rank")
+    items = rank(items, profile)
+    env.log("save state and profiles")
+    save_state(paths.state, items)
+    save_profiles(paths.profiles, cache)
+    failed: list[str] = []
+    if ai.failures and not ai.successes:
+        failed.append(AI_SOURCE)
+        warnings.append(
+            f"AI step unavailable ({ai.reason or 'every call failed'}); no profiles made"
+        )
+    env.log("write site")
+    index, _ = regenerate_site(
+        paths,
+        items,
+        warnings,
+        today=today,
+        now=env.now,
+        failed=failed,
+        drop=lambda w: bool(_BACKFILL.fullmatch(w)),
+    )
+    return index

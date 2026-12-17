@@ -41,13 +41,46 @@ CoverageStatus = Literal["ok", "failed", "empty", "skipped"]
 
 
 @dataclass(frozen=True)
+class Quote:
+    """Text found literally on the page at ``url`` (verified by us before it is kept)."""
+
+    text: str
+    url: str
+
+
+@dataclass(frozen=True)
+class Grant:
+    """One active public award (NSF or NIH) with the person as PI at the University of
+    Chicago. ``amount`` is whole US dollars (None when the API gives none); ``end`` is the
+    award's end date (never before the day it was fetched)."""
+
+    source: str
+    title: str
+    amount: int | None
+    end: date
+    url: str
+
+
+@dataclass(frozen=True)
+class DigestItem:
+    """One line of the AI "What's relevant for you" list; ``url`` is always one of the
+    candidate URLs the model was given."""
+
+    text: str
+    url: str
+
+
+@dataclass(frozen=True)
 class LabProfile:
     """Deep profile of a professor's lab (filled by the AI profile step, re-checked about every
     60 days). Quotes carry the URL of the page they appear on literally; ``undergrad_policy``
     is "no" only when the lab explicitly says it will not take undergraduates and "welcomes" only
     when it says it takes them; any other mention of undergraduates keeps its
     ``undergrad_quote`` with "not_mentioned".
-    ``email`` is the verified public address (cached so later runs keep it)."""
+    ``email`` is the verified public address (cached so later runs keep it).
+    ``title`` (the person's academic title) and ``awards`` are verified quotes, host-ruled like
+    ``own_words``. ``digest`` is the cached AI digest, valid while ``digest_key`` equals the hash
+    of the current candidate set and ``digest_checked`` is younger than the profile max-age."""
 
     lab_url: str | None
     summary: str | None
@@ -61,6 +94,35 @@ class LabProfile:
     strict_rule_url: str | None
     checked: date
     email: str | None = None
+    title: Quote | None = None
+    awards: tuple[Quote, ...] = ()
+    digest: tuple[DigestItem, ...] = ()
+    digest_key: str | None = None
+    digest_checked: date | None = None
+
+
+@dataclass(frozen=True)
+class Enrichment:
+    """Research enrichment of one item (Task 10d). Everything is optional: an item without
+    enrichment still renders. ``similar``/``collaborators`` are faculty ids, ``talks`` event
+    ids, ``funding_routes`` program ids. ``grants_checked`` is True when the grant APIs were
+    queried for the person (so an empty ``grants`` means "none found", not "no data").
+    ``prestige`` is on a 0-1 scale and equals the sum of the contributions in
+    ``prestige_parts`` (component, contribution, human-readable value)."""
+
+    title: str | None = None
+    h_index: int | None = None
+    citations: int | None = None
+    grants: tuple[Grant, ...] = ()
+    awards: tuple[Quote, ...] = ()
+    similar: tuple[str, ...] = ()
+    collaborators: tuple[str, ...] = ()
+    talks: tuple[str, ...] = ()
+    funding_routes: tuple[str, ...] = ()
+    digest: tuple[DigestItem, ...] = ()
+    prestige: float | None = None
+    prestige_parts: tuple[tuple[str, float, str], ...] = ()
+    grants_checked: bool = False
 
 
 @dataclass(frozen=True)
@@ -82,7 +144,8 @@ class Opportunity:
     ``sources`` names the registry sources or collectors that produced the item; ``origin``
     says how it was extracted (one of ORIGINS); ``general`` marks items open to all fields.
     ``departments`` lists the faculty directories (units) a person appears on; ``profile`` is
-    the person's deep lab profile, if one has been made.
+    the person's deep lab profile, if one has been made; ``extras`` the research enrichment
+    (prestige, grants, connections, digest), if any.
     """
 
     id: str
@@ -115,6 +178,7 @@ class Opportunity:
     general: bool = False
     departments: tuple[str, ...] = ()
     profile: LabProfile | None = None
+    extras: Enrichment | None = None
 
 
 # ---- id contract ------------------------------------------------------------------------

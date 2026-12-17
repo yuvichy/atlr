@@ -7,7 +7,7 @@ import json
 import os
 import tempfile
 from collections import Counter
-from dataclasses import fields, replace
+from dataclasses import fields, is_dataclass, replace
 from datetime import date
 from enum import Enum
 from pathlib import Path
@@ -16,9 +16,13 @@ from typing import Any
 from atelier.models import (
     UNDERGRAD_POLICIES,
     DeadlineKind,
+    DigestItem,
+    Enrichment,
+    Grant,
     LabProfile,
     Opportunity,
     OppType,
+    Quote,
     Status,
     canonical_url,
     make_opportunity,
@@ -47,61 +51,188 @@ _ENUM_FIELDS: dict[str, type[Enum]] = {
 # ---- serialisation ----------------------------------------------------------------------
 
 
-def _plain(obj: Opportunity | LabProfile) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for f in fields(obj):
-        value = getattr(obj, f.name)
-        if isinstance(value, LabProfile):
-            value = _plain(value)
-        elif isinstance(value, Enum):
-            value = value.value
-        elif isinstance(value, date):
-            value = value.isoformat()
-        elif isinstance(value, tuple):
-            value = list(value)
-        out[f.name] = value
-    return out
+def _plain(value: Any) -> Any:
+    """JSON-ready copy: dataclasses as objects of their fields, enums by value, dates ISO,
+    tuples as lists (recursively)."""
+    if is_dataclass(value) and not isinstance(value, type):
+        return {f.name: _plain(getattr(value, f.name)) for f in fields(value)}
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, (tuple, list)):
+        return [_plain(v) for v in value]
+    return value
 
 
 def _to_json(item: Opportunity) -> dict[str, Any]:
-    return _plain(item)
+    out: dict[str, Any] = _plain(item)
+    return out
 
 
-# Added after profiles were first stored: missing in older files, read as None.
-_OPTIONAL_PROFILE_FIELDS = frozenset({"email"})
-_PROFILE_TEXT_FIELDS = tuple(
-    f.name for f in fields(LabProfile) if f.name not in ("tags", "undergrad_policy", "checked")
+# ---- strict readers (raise KeyError/ValueError/TypeError on malformed data) --------------
+
+
+def _opt_text(value: object, what: str) -> str | None:
+    if value is not None and not isinstance(value, str):
+        raise TypeError(f"{what} is not a string")
+    return value
+
+
+def _text(value: object, what: str) -> str:
+    if not isinstance(value, str):
+        raise TypeError(f"{what} is not a string")
+    return value
+
+
+def _opt_int(value: object, what: str) -> int | None:
+    if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
+        raise TypeError(f"{what} is not an integer")
+    return value
+
+
+def _number(value: object, what: str) -> float:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        raise TypeError(f"{what} is not a number")
+    return float(value)
+
+
+def _obj(value: object, what: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise TypeError(f"{what} is not an object")
+    return value
+
+
+def _list(value: object, what: str) -> list[Any]:
+    if not isinstance(value, list):
+        raise TypeError(f"{what} is not a list")
+    return value
+
+
+def _str_tuple(value: object, what: str) -> tuple[str, ...]:
+    return tuple(_text(v, what) for v in _list(value, what))
+
+
+def _quote(raw: object) -> Quote:
+    obj = _obj(raw, "quote")
+    return Quote(_text(obj["text"], "quote text"), _text(obj["url"], "quote url"))
+
+
+def _digest_item(raw: object) -> DigestItem:
+    obj = _obj(raw, "digest item")
+    return DigestItem(_text(obj["text"], "digest text"), _text(obj["url"], "digest url"))
+
+
+def _grant(raw: object) -> Grant:
+    obj = _obj(raw, "grant")
+    return Grant(
+        source=_text(obj["source"], "grant source"),
+        title=_text(obj["title"], "grant title"),
+        amount=_opt_int(obj["amount"], "grant amount"),
+        end=date.fromisoformat(_text(obj["end"], "grant end")),
+        url=_text(obj["url"], "grant url"),
+    )
+
+
+def _part(raw: object) -> tuple[str, float, str]:
+    entry = _list(raw, "prestige part")
+    if len(entry) != 3:
+        raise ValueError("prestige part is not [component, contribution, value]")
+    return (
+        _text(entry[0], "prestige component"),
+        _number(entry[1], "prestige contribution"),
+        _text(entry[2], "prestige value"),
+    )
+
+
+# Added after profiles were first stored: missing in older files, read as their defaults.
+_OPTIONAL_PROFILE_FIELDS = frozenset(
+    {"email", "title", "awards", "digest", "digest_key", "digest_checked"}
+)
+_PROFILE_TEXT_FIELDS = (
+    "lab_url",
+    "summary",
+    "own_words",
+    "own_words_url",
+    "undergrad_quote",
+    "undergrad_quote_url",
+    "strict_rule_quote",
+    "strict_rule_url",
+    "email",
+    "digest_key",
 )
 
 
 def profile_to_json(profile: LabProfile) -> dict[str, Any]:
-    """The JSON object for one profile (dates ISO, tuples as lists)."""
-    return _plain(profile)
+    """The JSON object for one profile (dates ISO, tuples as lists, quotes as objects)."""
+    out: dict[str, Any] = _plain(profile)
+    return out
 
 
 def profile_from_json(raw: object) -> LabProfile | None:
     """The profile stored in ``raw`` (None for null). Raises KeyError/ValueError/TypeError on a
     malformed profile: a missing key, a text field that is neither a string nor null, tags that
-    are not a list of strings, an unknown undergrad_policy or a bad date."""
+    are not a list of strings, an unknown undergrad_policy, a bad date or a malformed quote or
+    digest item. Fields added later (email, title, awards, digest*) may be missing."""
     if raw is None:
         return None
-    if not isinstance(raw, dict):
-        raise TypeError("profile is not an object")
+    obj = _obj(raw, "profile")
+    defaults = {f.name: _plain(f.default) for f in fields(LabProfile)}
     values: dict[str, Any] = {
-        f.name: raw.get(f.name) if f.name in _OPTIONAL_PROFILE_FIELDS else raw[f.name]
+        f.name: obj.get(f.name, defaults[f.name])
+        if f.name in _OPTIONAL_PROFILE_FIELDS
+        else obj[f.name]
         for f in fields(LabProfile)
     }
     for name in _PROFILE_TEXT_FIELDS:
-        if values[name] is not None and not isinstance(values[name], str):
-            raise TypeError(f"profile {name} is not a string")
+        _opt_text(values[name], f"profile {name}")
     if values["undergrad_policy"] not in UNDERGRAD_POLICIES:
         raise ValueError(f"unknown undergrad_policy {values['undergrad_policy']!r}")
-    tags = values["tags"]
-    if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
-        raise TypeError("profile tags are not a list of strings")
-    values["tags"] = tuple(tags)
+    values["tags"] = _str_tuple(values["tags"], "profile tags")
     values["checked"] = date.fromisoformat(values["checked"])
+    values["title"] = None if values["title"] is None else _quote(values["title"])
+    values["awards"] = tuple(_quote(q) for q in _list(values["awards"], "profile awards"))
+    values["digest"] = tuple(_digest_item(d) for d in _list(values["digest"], "profile digest"))
+    if values["digest_checked"] is not None:
+        values["digest_checked"] = date.fromisoformat(values["digest_checked"])
     return LabProfile(**values)
+
+
+def extras_to_json(extras: Enrichment) -> dict[str, Any]:
+    """The JSON object for one enrichment (dates ISO, tuples as lists)."""
+    out: dict[str, Any] = _plain(extras)
+    return out
+
+
+def extras_from_json(raw: object) -> Enrichment | None:
+    """The enrichment stored in ``raw`` (None for null). Missing keys take their defaults (so
+    files written before a field existed load); a value of the wrong type raises
+    KeyError/ValueError/TypeError."""
+    if raw is None:
+        return None
+    obj = _obj(raw, "extras")
+    base = Enrichment()
+    grants_checked = obj.get("grants_checked", False)
+    if not isinstance(grants_checked, bool):
+        raise TypeError("extras grants_checked is not a boolean")
+    prestige = obj.get("prestige")
+    return Enrichment(
+        title=_opt_text(obj.get("title"), "extras title"),
+        h_index=_opt_int(obj.get("h_index"), "extras h_index"),
+        citations=_opt_int(obj.get("citations"), "extras citations"),
+        grants=tuple(_grant(g) for g in _list(obj.get("grants", []), "extras grants")),
+        awards=tuple(_quote(q) for q in _list(obj.get("awards", []), "extras awards")),
+        similar=_str_tuple(obj.get("similar", []), "extras similar"),
+        collaborators=_str_tuple(obj.get("collaborators", []), "extras collaborators"),
+        talks=_str_tuple(obj.get("talks", []), "extras talks"),
+        funding_routes=_str_tuple(obj.get("funding_routes", []), "extras funding_routes"),
+        digest=tuple(_digest_item(d) for d in _list(obj.get("digest", []), "extras digest")),
+        prestige=base.prestige if prestige is None else _number(prestige, "extras prestige"),
+        prestige_parts=tuple(
+            _part(p) for p in _list(obj.get("prestige_parts", []), "extras prestige_parts")
+        ),
+        grants_checked=grants_checked,
+    )
 
 
 def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
@@ -126,6 +257,8 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
             value = tuple(value)
         elif f.name == "profile":
             value = profile_from_json(value)
+        elif f.name == "extras":
+            value = extras_from_json(value)
         changes[f.name] = value
     return replace(base, **changes)
 

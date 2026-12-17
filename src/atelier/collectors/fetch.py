@@ -1,0 +1,190 @@
+"""Polite fetching shared by every collector, and the one page-text extraction.
+
+Requests are polite: robots.txt is fetched once per host and honored, requests are spaced by a
+configurable delay, and the User-Agent is generic (no email or personal details).
+
+robots.txt is enforced by an in-house matcher (no ``robotparser``): ``*`` and ``$`` wildcards,
+longest-match precedence with Allow winning ties, groups for ``research-atelier`` overriding the
+``*`` group. Redirects are followed manually (max 5) with a robots check on every hop, including
+other hosts. A missing robots.txt (4xx) allows everything; an unreachable one or a 5xx disallows
+everything. Limitations: no percent-encoding normalization, no Crawl-delay support (we use our
+own delay), and only the longest-match rule decides (no per-line ordering).
+
+``page_text`` is the single HTML-to-text extraction: the AI extraction step and ``verify`` must
+both use it, or evidence quotes that span inline tags will not match.
+"""
+
+import logging
+import re
+import time
+from collections.abc import Callable
+from urllib.parse import urljoin, urlsplit
+
+import httpx
+from selectolax.lexbor import LexborHTMLParser
+
+from atelier.models import SourceFailure
+
+USER_AGENT = "research-atelier/0.1"
+DEFAULT_DELAY = 1.0
+MAX_REDIRECTS = 5
+_NON_TEXT_TAGS = ["script", "style", "noscript", "template"]
+# Elements that break a line when rendered: they get spaces around them so words in adjacent
+# blocks do not run together, while inline tags (<b>, <em>, <a>) add no space at all.
+_BLOCK_TAGS = (
+    "address,article,aside,blockquote,br,dd,div,dl,dt,figcaption,figure,footer,form,"
+    "h1,h2,h3,h4,h5,h6,header,hr,li,main,nav,ol,p,pre,section,table,td,th,tr,ul"
+)
+
+log = logging.getLogger(__name__)
+
+
+def page_text(html: str) -> str:
+    """Visible body text: scripts and styles removed, blocks separated by a space, inline
+    markup joined as rendered, and all whitespace runs collapsed."""
+    tree = LexborHTMLParser(html)
+    tree.strip_tags(_NON_TEXT_TAGS, recursive=True)
+    for node in tree.css(_BLOCK_TAGS):
+        node.insert_before(" ")
+        node.insert_after(" ")
+    body = tree.body  # lexbor always creates one; typed optional
+    return " ".join((body.text() if body is not None else "").split())
+
+
+def make_client() -> httpx.Client:
+    """HTTP client with a generic User-Agent and no personal details."""
+    return httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30.0, follow_redirects=True)
+
+
+class RobotsDisallowed(SourceFailure):
+    """The URL (or a redirect hop) is disallowed by robots.txt; it was not fetched."""
+
+
+class _Robots:
+    """robots.txt rules for our User-Agent: ``*`` and ``$`` wildcards, longest match wins,
+    Allow beats Disallow on a tie. Groups naming our product token override the ``*`` group."""
+
+    def __init__(self, rules: list[tuple[bool, str, re.Pattern[str]]]) -> None:
+        self._rules = rules
+
+    @classmethod
+    def deny_all(cls) -> "_Robots":
+        return cls.parse("User-agent: *\nDisallow: /")
+
+    @classmethod
+    def parse(cls, text: str) -> "_Robots":
+        groups: list[tuple[list[str], list[tuple[bool, str]]]] = []
+        agents: list[str] = []
+        rules: list[tuple[bool, str]] = []
+        in_rules = False
+        for raw in text.splitlines():
+            field, sep, value = raw.split("#", 1)[0].partition(":")
+            field, value = field.strip().lower(), value.strip()
+            if not sep:
+                continue
+            if field == "user-agent":
+                if in_rules:
+                    groups.append((agents, rules))
+                    agents, rules, in_rules = [], [], False
+                agents.append(value.lower())
+            elif field in ("allow", "disallow") and agents:
+                in_rules = True
+                if value:  # an empty Disallow allows everything
+                    rules.append((field == "allow", value))
+        groups.append((agents, rules))
+        token = USER_AGENT.split("/")[0].lower()
+        ours = [g for g in groups if token in g[0]] or [g for g in groups if "*" in g[0]]
+        return cls([(allow, pat, _compile(pat)) for g in ours for allow, pat in g[1]])
+
+    def allows(self, target: str) -> bool:
+        """``target`` is the URL path plus query string."""
+        best: tuple[int, bool] | None = None
+        for allow, pattern, regex in self._rules:
+            if regex.match(target) and (best is None or (len(pattern), allow) > best):
+                best = (len(pattern), allow)
+        return best is None or best[1]
+
+
+def _compile(pattern: str) -> re.Pattern[str]:
+    anchored = pattern.endswith("$")
+    body = pattern[:-1] if anchored else pattern
+    regex = ".*".join(re.escape(part) for part in body.split("*"))
+    return re.compile(regex + (r"\Z" if anchored else ""))
+
+
+class Fetcher:
+    """Polite fetching: per-host robots.txt cache, spacing between requests, generic UA.
+
+    Redirects are followed manually (at most MAX_REDIRECTS) and robots.txt is checked on every
+    hop, including hops to other hosts.
+    """
+
+    def __init__(
+        self,
+        client: httpx.Client,
+        delay: float = DEFAULT_DELAY,
+        *,
+        sleep: Callable[[float], None] | None = None,
+    ) -> None:
+        self._client = client
+        self._delay = delay
+        self._sleep = time.sleep if sleep is None else sleep
+        self._requested = False
+        self._robots: dict[str, tuple[_Robots, bool]] = {}
+
+    def _get(self, url: str) -> httpx.Response:
+        if self._requested and self._delay > 0:
+            self._sleep(self._delay)
+        self._requested = True
+        return self._client.get(url, headers={"User-Agent": USER_AGENT}, follow_redirects=False)
+
+    def _fetch(self, name: str, url: str, *, check_robots: bool) -> httpx.Response:
+        for _ in range(MAX_REDIRECTS + 1):
+            if check_robots and not self._allowed(name, url):
+                raise RobotsDisallowed(f"robots.txt disallows {url}")
+            resp = self._get(url)
+            if not resp.is_redirect:
+                return resp
+            url = urljoin(url, resp.headers["location"])
+        raise SourceFailure(f"too many redirects for {url}")
+
+    def _rules(self, url: str) -> tuple[_Robots, bool]:
+        parts = urlsplit(url)
+        origin = f"{parts.scheme}://{parts.netloc}"
+        if origin not in self._robots:
+            try:
+                resp: httpx.Response | None = self._fetch(
+                    origin, f"{origin}/robots.txt", check_robots=False
+                )
+            except (httpx.HTTPError, SourceFailure):
+                resp = None
+            if resp is not None and resp.status_code == 200:
+                entry = (_Robots.parse(resp.text), True)
+            elif resp is not None and 400 <= resp.status_code < 500:
+                entry = (_Robots.parse(""), True)  # no robots.txt: everything is allowed
+            else:  # unreachable or 5xx: be conservative and treat the host as disallowed
+                entry = (_Robots.deny_all(), False)
+            self._robots[origin] = entry
+        return self._robots[origin]
+
+    def _allowed(self, name: str, url: str) -> bool:
+        rules, available = self._rules(url)
+        parts = urlsplit(url)
+        target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
+        if rules.allows(target):
+            return True
+        reason = "disallows" if available else "unavailable (treated as disallowed) for"
+        log.warning("%s: robots.txt %s %s; skipped", name, reason, url)
+        return False
+
+    def text(self, name: str, url: str) -> str:
+        """Page text after robots checks on every hop; raises SourceFailure (or its subclass
+        RobotsDisallowed) instead of returning anything for blocked or failed requests."""
+        try:
+            resp = self._fetch(name, url, check_robots=True)
+            resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            raise SourceFailure(f"HTTP {exc.response.status_code} for {url}") from exc
+        except httpx.HTTPError as exc:
+            raise SourceFailure(f"request failed for {url}: {exc}") from exc
+        return resp.text

@@ -12,13 +12,14 @@ strict eligibility rule. Its answer is data only and is checked before anything 
   with "…" when it was capped. Each distinct page
   (canonical URL) is fetched at most once per run; a page that cannot be fetched, or is on a
   host in ``blocked_hosts``, makes its quotes unverifiable (dropped, counted in one warning).
-* ``own_words``, ``strict_rule_quote`` and an ``undergrad_quote`` labelled "no" must also be on
-  a page whose host is the person's faculty-page host, the ``lab_url`` host, or
-  ``uchicago.edu`` (any subdomain); otherwise they are dropped unfetched, so another lab's
-  refusal or rule is never pinned on this person.
-* ``undergrad_policy``: "no" when the model labels a verified, host-checked quote as an
-  explicit refusal; "welcomes" for any other verified ``undergrad_quote`` (any host: a lab that
-  mentions undergraduates is shown with its quote); "not_mentioned" when no quote is verified.
+* Every quote (``own_words``, ``undergrad_quote``, ``strict_rule_quote``) must also be on a
+  page whose host is the person's faculty-page host, the ``lab_url`` host, or ``uchicago.edu``
+  (any subdomain); otherwise it is dropped unfetched, so another lab's words, refusal or rule
+  are never pinned on this person.
+* ``undergrad_policy`` is "welcomes" or "no" only when the model gave that label and the quote
+  verified; a verified quote with any other label is kept with "not_mentioned" (the site shows
+  any present ``undergrad_quote`` as "mentions undergrads"). No verified quote: no quote and
+  "not_mentioned".
 * ``email`` must appear on the person's faculty page (``contact_url``) or lab page
   (``lab_url``) as already fetched for quote checks (no page is fetched just for an email), and
   its local part must contain the person's first or last name. It is stored in the profile
@@ -435,16 +436,14 @@ def _build(obj: dict[str, Any], item: Opportunity, today: date, pages: _Pages) -
         if h
     )
     own = pages.verified(obj.get("own_words"), obj.get("own_words_url"), own_hosts)
-    refusal = obj.get("undergrad_policy") == "no"
+    label = obj.get("undergrad_policy")
     undergrad = pages.verified(
-        obj.get("undergrad_quote"),
-        obj.get("undergrad_quote_url"),
-        own_hosts if refusal else None,
+        obj.get("undergrad_quote"), obj.get("undergrad_quote_url"), own_hosts
     )
     strict = pages.verified(obj.get("strict_rule_quote"), obj.get("strict_rule_url"), own_hosts)
     final: UndergradPolicy = "not_mentioned"
-    if undergrad is not None:
-        final = "no" if refusal else "welcomes"
+    if undergrad is not None and label in ("welcomes", "no"):
+        final = "no" if label == "no" else "welcomes"
     return LabProfile(
         lab_url=lab_url,
         summary=_display(obj.get("summary"), MAX_SUMMARY),

@@ -37,8 +37,9 @@ Statuses (``LinkStatus``):
 * ``wrong_landing``: a same-site redirect that ends on the homepage or an ancestor path of the
   original (an expired page sent to the front page); flagged, never replaced;
 * ``bot_blocked``: 401, 403 or a Cloudflare challenge (``cf-mitigated: challenge``, a
-  Cloudflare ``server``/``cf-ray`` header on 403/503, or a "Just a moment" page). The link is
-  kept and never called broken; challenges are never retried;
+  Cloudflare ``server``/``cf-ray`` header on 403/503, or a challenge page as defined in
+  ``atelier.challenge``). The link is kept and never called broken; challenges are never
+  retried;
 * ``suspect``: a first broken result (see Confirmation); kept, marked, re-checked next day;
 * ``broken``: confirmed 404, 410, or a host name that does not resolve (EAI_NONAME, never
   the temporary EAI_AGAIN) while the probe hosts do;
@@ -75,6 +76,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from atelier.challenge import challenge_page
 from atelier.collectors.fetch import USER_AGENT
 from atelier.models import Enrichment, LabProfile, Opportunity, OppType, Quote
 from atelier.state import atomic_write_json, back_up_corrupt
@@ -287,8 +289,7 @@ class _Reply:
         if h.get("cf-mitigated", "").lower() == "challenge":
             return True
         cloudflare = "cf-ray" in h or h.get("server", "").lower() == "cloudflare"
-        just_a_moment = "just a moment" in self.snippet.lower()
-        return self.status in (403, 429, 503) and (cloudflare or just_a_moment)
+        return self.status in (403, 429, 503) and (cloudflare or challenge_page(self.snippet))
 
 
 class LinkChecker:

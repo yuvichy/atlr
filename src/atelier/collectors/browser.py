@@ -6,8 +6,8 @@ blocks and for sites behind the user's own login; no Chrome window opens during 
 
 Tiers, so the user clicks as little as possible (coordinator design, 2026-12-17):
 
-0. Link checks: ``link_status`` calls a 403/503 with ``cf-ray`` or a "Just a moment" page
-   ``"bot_blocked"``: the server is up and reachable, just bot-walled. No human needed.
+0. Link checks (``links.py``) call a bot-walled link ``"bot_blocked"``: the server is up and
+   reachable. No human needed. Both use one challenge definition (``atelier.challenge``).
 1. Content pages: real headless Chrome (``channel="chrome"``, Chrome's new headless mode, never
    chrome-headless-shell) on the persistent profile, which often passes a non-interactive
    challenge by itself (a short passive wait, ``CHALLENGE_GRACE``; nothing is clicked or
@@ -60,6 +60,7 @@ from pathlib import Path
 from typing import Any, Literal, Protocol, Self
 from urllib.parse import quote, urlsplit
 
+from atelier.challenge import CHALLENGE_MARK, challenge_page
 from atelier.collectors.public import (
     LOGIN_SITES,
     ROBOTS_OVERRIDE_APPROVED,
@@ -93,12 +94,6 @@ BrowserStatus = Literal["ok", "failed", "needs_human", "skipped"]
 Reason = Literal["bot check", "needs login"]
 Kind = Literal["challenge", "login"]
 
-# Cloudflare's interstitial titles. Its /cdn-cgi/challenge-platform/ script and Turnstile
-# widgets also appear on normal, readable pages, so they are no signal (review, 2026-12-17).
-_CHALLENGE_TITLE = re.compile(
-    r"just a moment|attention required|performing security verification", re.IGNORECASE
-)
-_CHALLENGE_MARK = "cf_chl_opt"  # the challenge page's own configuration object
 _CHALLENGE_SCAN = 50_000
 _LOGIN_PATH = re.compile(r"(?:^|/)(?:login|log_in|sign_in|signin|sso|saml|idp|shibboleth|auth)\b")
 _LOGIN_HOST = re.compile(r"(?:^|[.-])(?:login|sso|shibboleth|okta|idp|auth|cas)[.-]")
@@ -353,8 +348,9 @@ def is_challenge(page: Rendering) -> bool:
     "Attention Required", "Performing security verification"), the challenge's
     ``cf_chl_opt`` object, or a 403/503 carrying Cloudflare's cf-ray header."""
     blocked = page.cf_ray and page.status in (403, 503)
-    marked = _CHALLENGE_MARK in page.html[:_CHALLENGE_SCAN]
-    return bool(blocked or marked or _CHALLENGE_TITLE.search(page.title))
+    return bool(
+        blocked or challenge_page(page.title) or CHALLENGE_MARK in page.html[:_CHALLENGE_SCAN]
+    )
 
 
 def looks_like_login(page: Rendering) -> bool:
@@ -374,18 +370,6 @@ def needs_human(page: Rendering, *, login: bool) -> Reason | None:
     if login and looks_like_login(page):
         return "needs login"
     return None
-
-
-def link_status(status: int, headers: Mapping[str, str], body: str) -> str | None:
-    """Tier 0 for link checks: ``"bot_blocked"`` when a response is a bot wall (a 403/503 with
-    Cloudflare's ``cf-ray`` header, or a challenge page): the server is up and the link counts
-    as reachable. None for any other response."""
-    cf_ray = "cf-ray" in {k.lower() for k in headers}
-    title = re.search(
-        r"<title[^>]*>(.*?)</title>", body[:_CHALLENGE_SCAN], re.IGNORECASE | re.DOTALL
-    )
-    page = Rendering("", status, title.group(1) if title else "", body, cf_ray)
-    return "bot_blocked" if status in (403, 429, 503) and is_challenge(page) else None
 
 
 # ---- the Wayback Machine fallback ------------------------------------------------------------

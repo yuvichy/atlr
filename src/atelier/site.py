@@ -20,7 +20,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from atelier.models import Coverage, Opportunity
+from atelier.models import Coverage, Enrichment, Opportunity
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
 STATIC_FILES = ("index.html", "app.js", "style.css")
@@ -64,8 +64,19 @@ def _plain(value: Any) -> Any:
     return value
 
 
+def extras_json(extras: Enrichment | None) -> dict[str, Any] | None:
+    """The payload form of an item's enrichment (null when there is none): grants with ISO end
+    dates, quotes and digest items as ``{text, url}``, ``prestige_parts`` as
+    ``[component, contribution, value]`` lists. ``state.extras_from_json`` reads it back."""
+    if extras is None:
+        return None
+    out: dict[str, Any] = _plain(extras)
+    return out
+
+
 def _item_json(item: Opportunity) -> dict[str, Any]:
     out: dict[str, Any] = _plain(item)
+    out["extras"] = extras_json(item.extras)
     return out
 
 
@@ -134,7 +145,8 @@ def write_site(
 
     All items are written, whatever their status (active, past, dismissed), stale or maybe;
     the UI decides where each one appears. Each item carries its ``departments`` and deep
-    ``profile`` (or null); ``coverage`` lists every unit swept. Output is deterministic apart
+    ``profile`` (or null) and its ``extras`` (prestige, grants, connections, digest; or null,
+    see ``extras_json``); ``coverage`` lists every unit swept. Output is deterministic apart
     from ``generated_at``: keys are sorted, items are ordered by ``_sort_key`` and coverage rows
     by unit.
     """

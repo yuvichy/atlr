@@ -258,17 +258,28 @@ def carry_over(
         if pi is not None and pi not in taken:
             claimed[ci] = pi
             taken.add(pi)
+    # URL matches must be unambiguous both ways, independent of input order: a pair counts
+    # only if its current item has exactly one compatible unclaimed candidate and that
+    # previous item is a candidate for exactly one current item.
+    pairs: set[tuple[int, int]] = set()
     for ci, c in enumerate(current):
         if ci in claimed:
             continue
-        cands = sorted(
-            {prev_by_key[k] for k in cur_keys[ci] if cur_count[k] == 1 and k in prev_by_key}
-        )
-        for pi in cands:
-            if pi not in taken and _compatible(previous[pi], c):
-                claimed[ci] = pi
-                taken.add(pi)
-                break
+        for k in cur_keys[ci]:
+            pi = prev_by_key.get(k)
+            if (
+                cur_count[k] == 1
+                and pi is not None
+                and pi not in taken
+                and _compatible(previous[pi], c)
+            ):
+                pairs.add((ci, pi))
+    per_cur = Counter(ci for ci, _ in pairs)
+    per_prev = Counter(pi for _, pi in pairs)
+    for ci, pi in sorted(pairs):
+        if per_cur[ci] == 1 and per_prev[pi] == 1:
+            claimed[ci] = pi
+            taken.add(pi)
 
     result: list[Opportunity] = []
     for ci, c in enumerate(current):

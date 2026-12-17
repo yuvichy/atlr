@@ -4,14 +4,23 @@ Endpoint: GET https://api.openalex.org/works (no key, no mailto, generic User-Ag
 Works are filtered by institution and topic text, then grouped by author locally. Work paging
 was chosen over ``group_by=authorships.author.id`` (see NOTES.md, 2026-12-16): grouped counts
 include every co-author of a matching work, not only UChicago ones, and return no titles.
+
+Author stats (Task 10d): GET https://api.openalex.org/authors with
+``filter=ids.openalex:A1|A2|...`` (at most ``AUTHOR_BATCH`` = 50 ids per request; the API
+accepts up to 100 ORed ids, checked 2026-12-17) and ``select=id,cited_by_count,summary_stats``
+for ``summary_stats.h_index`` and ``cited_by_count``. Co-authorship comes from the works
+``collect_labs`` already fetched; no extra requests.
 """
 
+import re
+from collections.abc import Iterable
+from dataclasses import replace
 from datetime import date
 from typing import Any
 
 import httpx
 
-from atelier.models import Opportunity, OppType, SourceFailure, make_opportunity
+from atelier.models import Enrichment, Opportunity, OppType, SourceFailure, make_opportunity
 
 BASE_URL = "https://api.openalex.org"
 USER_AGENT = "research-atelier/0.1"
@@ -169,6 +178,7 @@ def collect_labs(
     warnings: list[str],
     since_years: int = DEFAULT_SINCE_YEARS,
     failed: list[str] | None = None,
+    coauthors: dict[str, set[str]] | None = None,
 ) -> list[Opportunity]:
     """One LAB opportunity per UChicago-affiliated author with works on the topics.
 
@@ -180,7 +190,8 @@ def collect_labs(
     ``warnings`` and the others continue; ``SourceFailure`` is raised only if every topic fails.
     Truncation at MAX_PAGES is reported in ``warnings`` too. ``failed`` (when given) receives
     ``source_name(topic)`` for each topic that failed or stopped early, so callers can treat
-    its labs as unavailable rather than vanished.
+    its labs as unavailable rather than vanished. ``coauthors`` (when given) receives, for each
+    UChicago author, the other UChicago authors on the same fetched works (author URLs).
     """
     if since_years < 1:
         raise ValueError(f"since_years must be at least 1, got {since_years}")
@@ -207,6 +218,8 @@ def collect_labs(
             if topic not in entry.fields:
                 entry.fields.append(topic)
             entry.works[wid] = (when, title)
+        if coauthors is not None:
+            _record_coauthors(hits, coauthors)
     if len(errors) == len(topics):
         raise _fail(f"every topic failed: {'; '.join(errors)}")
     return [_to_opportunity(a, today) for a in authors.values()]
@@ -226,3 +239,101 @@ def _to_opportunity(author: _Author, today: date) -> Opportunity:
         sources=tuple(source_name(t) for t in author.fields),
         origin="openalex",
     )
+
+
+def _record_coauthors(hits: list[_Hit], coauthors: dict[str, set[str]]) -> None:
+    by_work: dict[str, set[str]] = {}
+    for url, _, wid, _, _ in hits:
+        by_work.setdefault(wid, set()).add(url)
+    for authors in by_work.values():
+        for url in authors:
+            others = authors - {url}
+            if others:
+                coauthors.setdefault(url, set()).update(others)
+
+
+# ---- author stats (Task 10d) -------------------------------------------------------------
+
+AUTHOR_BATCH = 50
+_AUTHOR_URL = re.compile(r"https://openalex\.org/(A\d+)")
+AuthorStats = dict[str, tuple[int | None, int | None]]  # author URL -> (h_index, citations)
+
+
+def author_urls(item: Opportunity) -> tuple[str, ...]:
+    """The OpenAlex author URLs among an item's source URLs (linked publications)."""
+    return tuple(u for u in item.source_urls if _AUTHOR_URL.fullmatch(u))
+
+
+def _count(value: object) -> int | None:
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return None
+
+
+def _author_batch(client: httpx.Client, ids: list[str]) -> AuthorStats:
+    params = {
+        "filter": f"ids.openalex:{'|'.join(ids)}",
+        "select": "id,cited_by_count,summary_stats",
+        "per-page": str(AUTHOR_BATCH),
+    }
+    try:
+        resp = client.get(f"{BASE_URL}/authors", params=params)
+        resp.raise_for_status()
+        body = _as_dict(resp.json(), "body")
+    except httpx.HTTPStatusError as exc:
+        raise _fail(f"HTTP {exc.response.status_code} for an author batch") from exc
+    except httpx.HTTPError as exc:
+        raise _fail(f"author batch request failed: {exc}") from exc
+    except ValueError as exc:
+        raise _fail("invalid JSON for an author batch") from exc
+    out: AuthorStats = {}
+    for raw in _as_list(body.get("results"), "results"):
+        if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):
+            continue
+        stats = raw.get("summary_stats")
+        h = _count(stats.get("h_index")) if isinstance(stats, dict) else None
+        out[raw["id"]] = (h, _count(raw.get("cited_by_count")))
+    return out
+
+
+def author_stats(client: httpx.Client, urls: Iterable[str], *, warnings: list[str]) -> AuthorStats:
+    """h-index and citation count per OpenAlex author URL, ``AUTHOR_BATCH`` ids per request
+    (ids de-duplicated and sorted; anything that is not an author URL is ignored). A value
+    that is missing or malformed is None. A failed batch (HTTP error, 429, bad JSON or shape)
+    loses only its own authors; all failures together give one warning."""
+    ids = sorted({m.group(1) for u in urls if (m := _AUTHOR_URL.fullmatch(u))})
+    out: AuthorStats = {}
+    errors: list[str] = []
+    batches = [ids[i : i + AUTHOR_BATCH] for i in range(0, len(ids), AUTHOR_BATCH)]
+    for batch in batches:
+        try:
+            out.update(_author_batch(client, batch))
+        except SourceFailure as exc:
+            errors.append(str(exc))
+    if errors:
+        warnings.append(
+            f"OpenAlex author stats: {len(errors)} of {len(batches)} batches failed "
+            f"(first: {errors[0]}); those people show no citation data"
+        )
+    return out
+
+
+def apply_author_stats(items: list[Opportunity], stats: AuthorStats) -> list[Opportunity]:
+    """Set ``extras.h_index``/``citations`` on LAB items from their author URLs. A person
+    linked to several OpenAlex profiles (one person split by OpenAlex) gets the sum of the
+    citations and the largest h-index. Items with no stats are unchanged."""
+    out: list[Opportunity] = []
+    for item in items:
+        found = [stats[u] for u in author_urls(item) if u in stats]
+        hs = [h for h, _ in found if h is not None]
+        cites = [c for _, c in found if c is not None]
+        if item.type is not OppType.LAB or not (hs or cites):
+            out.append(item)
+            continue
+        extras = replace(
+            item.extras or Enrichment(),
+            h_index=max(hs) if hs else None,
+            citations=sum(cites) if cites else None,
+        )
+        out.append(replace(item, extras=extras))
+    return out

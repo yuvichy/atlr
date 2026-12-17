@@ -1,11 +1,13 @@
 """Merge duplicates, apply placeholder deadlines, and compute status."""
 
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date, timedelta
 
-from atelier.models import DeadlineKind, Opportunity, Status
+from atelier.models import DeadlineKind, Opportunity, OppType, Status, canonical_url
 
 PLACEHOLDER_DAYS = 14
+RECENT_WORKS_CAP = 5
 
 
 _KIND_RANK = {
@@ -26,13 +28,32 @@ def _deadline_source(base: Opportunity, dup: Opportunity) -> Opportunity:
     return base
 
 
+def _union(a: tuple[str, ...], b: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((*a, *b)))
+
+
 def _merge_pair(base: Opportunity, dup: Opportunity) -> Opportunity:
-    urls = tuple(dict.fromkeys((*base.source_urls, *dup.source_urls)))
+    """Combine two copies of one opportunity. Lists are unioned (order kept), single values
+    come from the base unless it has none, and flags that mean "a problem" (needs_login,
+    stale) survive only if every copy has them."""
     src = _deadline_source(base, dup)
     status = Status.DISMISSED if Status.DISMISSED in (base.status, dup.status) else base.status
     return replace(
         base,
-        source_urls=urls,
+        source_urls=_union(base.source_urls, dup.source_urls),
+        fields=_union(base.fields, dup.fields),
+        restrictions=_union(base.restrictions, dup.restrictions),
+        recent_works=_union(base.recent_works, dup.recent_works)[:RECENT_WORKS_CAP],
+        sources=_union(base.sources, dup.sources),
+        paid=base.paid if base.paid is not None else dup.paid,
+        contact_name=base.contact_name or dup.contact_name,
+        contact_url=base.contact_url or dup.contact_url,
+        contact_email=base.contact_email or dup.contact_email,
+        term=base.term or dup.term,
+        needs_login=base.needs_login and dup.needs_login,
+        stale=base.stale and dup.stale,
+        in_directory=base.in_directory or dup.in_directory,
+        general=base.general or dup.general,
         deadline=src.deadline,
         deadline_kind=src.deadline_kind,
         evidence_quote=src.evidence_quote,
@@ -43,13 +64,75 @@ def _merge_pair(base: Opportunity, dup: Opportunity) -> Opportunity:
     )
 
 
-def merge_duplicates(items: list[Opportunity]) -> list[Opportunity]:
-    """Merge items sharing an id, preserving first-occurrence order."""
-    merged: dict[str, Opportunity] = {}
+def _url_keys(item: Opportunity) -> set[str]:
+    """Canonical URLs that identify the item. Labs only meet labs (their person page or
+    contact page); other types meet each other whatever type each collector gave them."""
+    space = "lab" if item.type is OppType.LAB else "item"
+    urls = [*item.source_urls]
+    if item.type is OppType.LAB and item.contact_url:
+        urls.append(item.contact_url)
+    return {f"{space}:{canonical_url(u)}" for u in urls}
+
+
+def _listing_keys(items: list[Opportunity]) -> set[str]:
+    """URL keys that one source attaches to two or more distinct items: a listing page."""
+    seen: dict[tuple[str, str], str] = {}
+    shared: set[str] = set()
     for item in items:
-        existing = merged.get(item.id)
-        merged[item.id] = item if existing is None else _merge_pair(existing, item)
-    return list(merged.values())
+        for source in item.sources:
+            for key in _url_keys(item):
+                first = seen.setdefault((source, key), item.id)
+                if first != item.id:
+                    shared.add(key)
+    return shared
+
+
+def _url_mergeable(a: Opportunity, b: Opportunity) -> bool:
+    """Occurrences of a recurring event share a page but not a date: keep them apart."""
+    is_event = OppType.EVENT in (a.type, b.type)
+    return not (
+        is_event and a.deadline is not None and b.deadline is not None and a.deadline != b.deadline
+    )
+
+
+def merge_duplicates(
+    items: list[Opportunity], *, listing_urls: Iterable[str] = ()
+) -> list[Opportunity]:
+    """Merge items sharing an id, then items sharing a canonical item-level URL.
+
+    Listing-page URLs never merge anything: those in ``listing_urls`` (e.g. the registry's
+    page URLs) and any URL one source attaches to several distinct items. Order follows each
+    group's first occurrence; the first copy is the merge base.
+    """
+    by_id: dict[str, Opportunity] = {}
+    for item in items:
+        existing = by_id.get(item.id)
+        by_id[item.id] = item if existing is None else _merge_pair(existing, item)
+    merged = list(by_id.values())
+
+    excluded = {f"{space}:{canonical_url(u)}" for u in listing_urls for space in ("lab", "item")}
+    excluded |= _listing_keys(merged)
+    parent = list(range(len(merged)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    owner: dict[str, int] = {}
+    for i, item in enumerate(merged):
+        for key in sorted(_url_keys(item) - excluded):
+            j = owner.setdefault(key, i)
+            if j != i and _url_mergeable(merged[j], item):
+                ri, rj = find(i), find(j)
+                parent[max(ri, rj)] = min(ri, rj)
+
+    groups: dict[int, Opportunity] = {}
+    for i, item in enumerate(merged):
+        root = find(i)
+        groups[root] = item if root not in groups else _merge_pair(groups[root], item)
+    return list(groups.values())
 
 
 def apply_placeholders(items: list[Opportunity], today: date) -> list[Opportunity]:

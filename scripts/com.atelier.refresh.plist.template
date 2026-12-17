@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- research-atelier daily refresh. Filled in and installed by `atelier install`; do not copy
+     by hand. Runs every day at {{HOUR}}:{{MINUTE}} (or at wake if the Mac was asleep): a full run when
+     14 days have passed since the last full run, otherwise a light refresh. -->
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.atelier.refresh</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>{{UV}}</string>
+    <string>run</string>
+    <string>--frozen</string>
+    <string>--project</string>
+    <string>{{REPO}}</string>
+    <string>atelier</string>
+    <string>run</string>
+    <string>--no-open</string>
+    <string>--if-due</string>
+    <string>--claude</string>
+    <string>{{CLAUDE}}</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>{{REPO}}</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PATH</key>
+    <string>{{PATH}}</string>
+  </dict>
+  <key>StartCalendarInterval</key>
+  <dict>
+    <key>Hour</key>
+    <integer>{{HOUR}}</integer>
+    <key>Minute</key>
+    <integer>{{MINUTE}}</integer>
+  </dict>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>StandardOutPath</key>
+  <string>{{REPO}}/local/logs/refresh.log</string>
+  <key>StandardErrorPath</key>
+  <string>{{REPO}}/local/logs/refresh.log</string>
+</dict>
+</plist>

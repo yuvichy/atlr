@@ -477,28 +477,40 @@ def _check_links(
     paths: Paths, env: Env, items: list[Opportunity], failed: list[str], warnings: list[str]
 ) -> None:
     """The weekly link check (``atelier.links``): only due links, within its own budget,
-    guarded like every step; results are cached in ``data/links.json``."""
+    guarded like every step (reading and writing the cache included); results are cached in
+    ``data/links.json``."""
     client = env.links
     if client is None:
         return
-    cache = load_links(paths.links, today=env.today, warnings=warnings)
-    found, ok = _guard(
-        "Link check",
-        lambda: check_links(
+
+    def check() -> None:
+        cache = load_links(paths.links, today=env.today, warnings=warnings)
+        found = check_links(
             client, items, cache, env.today, warnings=warnings, sleep=env.sleep, clock=env.clock
-        ),
-        cache,
+        )
+        save_links(paths.links, found)
+
+    _guard("Link check", check, None, failed, warnings)
+
+
+def _site_items(
+    paths: Paths,
+    items: list[Opportunity],
+    today: date,
+    failed: list[str],
+    warnings: list[str],
+) -> list[Opportunity]:
+    """The items as the site shows them: cached link results applied (``apply_links``). A
+    corrupt cache is moved aside with a warning; an unreadable one (OSError) becomes the
+    failed step "Link results" and the site is written without link results."""
+    no_cache: LinkCache = {}
+    cache, _ = _guard(
+        "Link results",
+        lambda: load_links(paths.links, today=today, warnings=warnings),
+        no_cache,
         failed,
         warnings,
     )
-    if ok:
-        save_links(paths.links, found)
-
-
-def _site_items(paths: Paths, items: list[Opportunity], today: date) -> list[Opportunity]:
-    """The items as the site shows them: cached link results applied (``apply_links``). A
-    corrupt cache is moved aside by ``load_links``; its warning is not repeated here."""
-    cache: LinkCache = load_links(paths.links, today=today, warnings=[])
     return apply_links(items, cache)
 
 
@@ -923,8 +935,9 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     needs_check = [
         (s.name, s.url) for s in sources if s.kind is not OppType.LAB and s.name in run.unread
     ]
+    site_items = _site_items(paths, items, today, run.failed, run.warnings)
     index = write_site(
-        _site_items(paths, items, today),
+        site_items,
         coverage=run.coverage,
         failed=run.failed,
         needs_check=needs_check,
@@ -966,12 +979,14 @@ def regenerate_site(
     last = load_last_run(paths.last_run, today=today, warnings=saved) or LastRun()
     all_failed = list(last.failed)
     _add(all_failed, *failed)
+    link_warnings: list[str] = []
+    site_items = _site_items(paths, items, today, all_failed, link_warnings)
     index = write_site(
-        _site_items(paths, items, today),
+        site_items,
         coverage=last.coverage,
         failed=all_failed,
         needs_check=last.needs_check,
-        warnings=[w for w in last.warnings if not drop(w)] + saved + warnings,
+        warnings=[w for w in last.warnings if not drop(w)] + saved + warnings + link_warnings,
         out_dir=paths.site,
         now=now,
     )

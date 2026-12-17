@@ -4,19 +4,26 @@ Checking (``check_links``, the pipeline's "check links" step, guarded like every
 
 * Which links: every http(s) URL an item shows (``all_urls``: contact page, source URLs, lab
   and quote pages, awards, grants, digest), in item (rank) order.
-* When: a link is re-checked ``RECHECK_DAYS`` (7) after its last check, an "unknown" one
-  (timeout, TLS, 5xx) after ``UNKNOWN_RECHECK_DAYS`` (1). Results live in ``data/links.json``,
-  so a run only checks what is due: never-checked links first, then the oldest.
-* Budget: at most ``DEFAULT_BUDGET`` links and ``MAX_SECONDS`` per run; the rest wait for the
-  next run (light refreshes run the step too, so the whole site is covered about weekly).
-* Politeness: HEAD first, GET only when HEAD is refused (a 4xx/5xx other than 429 or a
-  Cloudflare challenge); the generic User-Agent; no redirects followed automatically (at most
-  ``MAX_HOPS``, each one spaced); ``HOST_DELAY`` seconds between requests to one host, with
-  hosts interleaved so the spacing rarely costs wall-clock time; a host whose name does not
-  resolve is not asked again in the same run. robots.txt is not consulted: one HEAD per link
-  per week is a link check, not a crawl.
-* Offline guard: if no server answered at all, nothing is saved (a laptop without Wi-Fi must
-  not mark the whole site broken).
+* When: a link is re-checked ``RECHECK_DAYS`` (7) after its last check, an "unknown" or
+  "suspect" one after ``UNKNOWN_RECHECK_DAYS`` (1), and never before a server's Retry-After
+  (capped at ``RETRY_AFTER_CAP_DAYS``). Results live in ``data/links.json``, so a run only
+  checks what is due: never-checked links first, then the oldest.
+* Budget: at most ``DEFAULT_BUDGET`` links and ``MAX_SECONDS`` per run, and ``CHECK_SECONDS``
+  per link (hops and waits included); the rest wait for the next run (light refreshes run the
+  step too, so the whole site is covered about weekly).
+* Politeness: HEAD first, GET only when HEAD is refused (a 4xx/5xx other than a rate limit or
+  a Cloudflare challenge); the generic User-Agent; no redirects followed automatically (at
+  most ``MAX_HOPS``, each one spaced); ``HOST_DELAY`` seconds between requests to one host,
+  with hosts interleaved so the spacing rarely costs wall-clock time. A rate-limited host
+  (429, or 503 with Retry-After) is skipped for the rest of the run. robots.txt is not
+  consulted: one HEAD per link per week is a link check, not a crawl.
+* Offline guards: a failed DNS lookup is trusted only after a known-good host
+  (``PROBE_HOSTS``) resolves; if none does, the pass stops and nothing is saved (macOS reports
+  "no network" with the same EAI_NONAME as "no such host"). If no server answered at all and
+  no probe succeeded, nothing is saved either.
+* Confirmation: a "broken" result (404, 410, no such host) counts only if an earlier day found
+  the link broken or suspect too; a first failure is ``suspect``. One outage or one bad
+  deploy never drops a link.
 
 Statuses (``LinkStatus``):
 
@@ -24,17 +31,20 @@ Statuses (``LinkStatus``):
   original link is kept);
 * ``redirected``: 2xx after a same-site redirect chain (same host ignoring ``www.``; e.g. PME
   ``/faculty/x`` to ``/directory/x``, the NSF trailing slash, http to https). The final URL is
-  stored and shown instead, unless the original was a site root and the target is not a mere
-  scheme/``www``/slash change, or the target looks like a login page;
+  stored and shown instead, unless it is a downgrade to http or changes the explicit port, the
+  original was a site root and the target is not a mere scheme/``www``/slash change, or the
+  target looks like a login page;
 * ``wrong_landing``: a same-site redirect that ends on the homepage or an ancestor path of the
   original (an expired page sent to the front page); flagged, never replaced;
-* ``bot_blocked``: 401, 403, 429 or a Cloudflare challenge (``cf-mitigated: challenge``, a
-  Cloudflare ``server``/``cf-ray`` header on 403/429/503, or a "Just a moment" page). The link
-  is kept and never called broken; challenges are never retried;
-* ``broken``: 404, 410, or the host name does not resolve (EAI_NONAME, not the temporary
-  EAI_AGAIN);
-* ``unknown``: anything else (timeouts, TLS and protocol errors, other statuses, redirect
-  loops); kept as is and re-checked the next day.
+* ``bot_blocked``: 401, 403 or a Cloudflare challenge (``cf-mitigated: challenge``, a
+  Cloudflare ``server``/``cf-ray`` header on 403/503, or a "Just a moment" page). The link is
+  kept and never called broken; challenges are never retried;
+* ``suspect``: a first broken result (see Confirmation); kept, marked, re-checked next day;
+* ``broken``: confirmed 404, 410, or a host name that does not resolve (EAI_NONAME, never
+  the temporary EAI_AGAIN) while the probe hosts do;
+* ``unknown``: anything else (timeouts, TLS and protocol errors, rate limits, other statuses,
+  redirect loops, checks over their deadline); kept as is and re-checked the next day (or
+  after Retry-After).
 
 Applying (``apply_links``, pure, used only for the site data; the state keeps what collectors
 found, so a link that comes back is restored by the next check):
@@ -43,19 +53,21 @@ found, so a link that comes back is restored by the next check):
 * a broken or wrong-landing ``contact_url`` of a lab falls back to the next source URL that is
   not broken or wrong-landing and not an OpenAlex page, preferring links checked healthy. With
   no fallback a broken contact page is dropped (None) and a wrong-landing one kept;
-* a broken ``profile.lab_url`` is dropped; other quote, award, grant and digest links are only
-  marked (they cite where a quote was found);
-* ``link_status`` lists every shown or dropped URL that is broken, wrong-landing or
+* a broken ``profile.lab_url`` is dropped; suspect links and other quote, award, grant and
+  digest links are only marked (they cite where a quote was found);
+* ``link_status`` lists every shown or dropped URL that is broken, suspect, wrong-landing or
   bot-blocked, as ``(url, status)`` pairs; the site writes it as ``{url: status}``.
 """
 
 import json
+import math
 import re
 import socket
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any, Literal, get_args
 from urllib.parse import urljoin, urlsplit
@@ -67,9 +79,12 @@ from atelier.models import Enrichment, LabProfile, Opportunity, OppType, Quote
 from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.tls import ssl_context
 
-LinkStatus = Literal["ok", "redirected", "wrong_landing", "bot_blocked", "broken", "unknown"]
+LinkStatus = Literal[
+    "ok", "redirected", "wrong_landing", "bot_blocked", "suspect", "broken", "unknown"
+]
 STATUSES: tuple[LinkStatus, ...] = get_args(LinkStatus)
-MARKED: frozenset[str] = frozenset({"broken", "wrong_landing", "bot_blocked"})
+MARKED: frozenset[str] = frozenset({"broken", "wrong_landing", "bot_blocked", "suspect"})
+_SHORT_TTL = frozenset({"unknown", "suspect"})
 _DEAD = frozenset({"broken", "wrong_landing"})
 _HEALTHY = frozenset({"ok", "redirected"})
 
@@ -81,6 +96,11 @@ MAX_SECONDS = 600.0
 HOST_DELAY = 2.0
 MAX_HOPS = 5
 TIMEOUT = 15.0
+CHECK_SECONDS = 60.0  # one link, all hops and waits included
+RETRY_AFTER_CAP_DAYS = 7
+# Hosts whose names must resolve on any working connection: if none does, a DNS failure means
+# we are offline (or DNS is down), not that a link is dead.
+PROBE_HOSTS = ("www.uchicago.edu", "www.wikipedia.org")
 _SNIPPET = 4096
 _NO_FALLBACK_HOSTS = frozenset({"openalex.org", "api.openalex.org"})
 _LOGIN = re.compile(
@@ -97,16 +117,30 @@ _DNS_MESSAGES = re.compile(
 @dataclass(frozen=True)
 class LinkResult:
     """One check: the status, the day, the final HTTP status (None without a response), the
-    URL to show instead (``redirected``) or where it landed (``wrong_landing``), and a note."""
+    URL to show instead (``redirected``) or where it landed (``wrong_landing``), a note, and
+    the first day it may be re-checked when a server asked us to wait (Retry-After)."""
 
     status: LinkStatus
     checked: date
     code: int | None = None
     final_url: str | None = None
     note: str = ""
+    not_before: date | None = None  # honour Retry-After: do not re-check before this day
 
 
 LinkCache = dict[str, LinkResult]
+
+
+class LinkCheckAborted(Exception):
+    """DNS fails for the known-good probe hosts too: offline, so nothing may be concluded."""
+
+
+def _resolves(host: str) -> bool:
+    try:
+        socket.getaddrinfo(host, 443)
+    except OSError:
+        return False
+    return True
 
 
 def make_link_client() -> httpx.Client:
@@ -156,6 +190,17 @@ def _segments(url: str) -> list[str]:
     return [s for s in urlsplit(url).path.split("/") if s]
 
 
+def _safe_target(start: str, final: str) -> bool:
+    """Never store a downgrade (https to http) or a changed explicit port."""
+    a, b = urlsplit(start), urlsplit(final)
+    if a.scheme == "https" and b.scheme != "https":
+        return False
+    try:
+        return a.port == b.port
+    except ValueError:  # a malformed port
+        return False
+
+
 def _cosmetic(a: str, b: str) -> bool:
     """Only the scheme, a ``www.`` prefix or a trailing slash differ."""
 
@@ -175,6 +220,8 @@ def _wrong_landing(start: str, final: str) -> bool:
 
 
 def _replaceable(start: str, final: str) -> bool:
+    if not _safe_target(start, final):
+        return False
     if _cosmetic(start, final):
         return True
     return bool(_segments(start)) and not _LOGIN.search(urlsplit(final).path)
@@ -183,10 +230,28 @@ def _replaceable(start: str, final: str) -> bool:
 def _dns_failure(exc: BaseException) -> bool:
     seen: BaseException | None = exc
     while seen is not None:
-        if isinstance(seen, socket.gaierror):
-            return seen.errno in _DNS_ERRNOS
+        if isinstance(seen, socket.gaierror) and seen.errno in _DNS_ERRNOS:
+            return True
+        if _DNS_MESSAGES.search(str(seen)):  # macOS errno 8 text, Linux texts
+            return True
         seen = seen.__cause__ or seen.__context__
-    return bool(_DNS_MESSAGES.search(str(exc)))
+    return False
+
+
+def _retry_after_days(value: str | None, today: date) -> int:
+    """Days to wait before re-checking: Retry-After (seconds or an HTTP date), at least 1 and
+    at most ``RETRY_AFTER_CAP_DAYS``; 1 when missing or unreadable."""
+    days = 1
+    if value is not None:
+        text = value.strip()
+        if text.isdigit():
+            days = math.ceil(int(text) / 86400)
+        else:
+            try:
+                days = (parsedate_to_datetime(text).date() - today).days
+            except (TypeError, ValueError):
+                days = 1
+    return min(max(days, 1), RETRY_AFTER_CAP_DAYS)
 
 
 @dataclass(frozen=True)
@@ -199,6 +264,10 @@ class _Reply:
     def location(self) -> str | None:
         location: str | None = self.headers.get("location")
         return location if self.status in (301, 302, 303, 307, 308) else None
+
+    @property
+    def rate_limited(self) -> bool:
+        return self.status == 429 or (self.status == 503 and "retry-after" in self.headers)
 
     @property
     def challenge(self) -> bool:
@@ -220,14 +289,20 @@ class LinkChecker:
         host_delay: float = HOST_DELAY,
         sleep: Callable[[float], None] = time.sleep,
         clock: Callable[[], float] = time.monotonic,
+        resolve: Callable[[str], bool] = _resolves,
+        deadline: float = CHECK_SECONDS,
     ) -> None:
         self._client = client
         self._delay = host_delay
         self._sleep = sleep
         self._clock = clock
+        self._resolve = resolve
+        self._deadline = deadline
         self._last: dict[str, float] = {}
         self._unresolved: set[str] = set()
+        self._paused: dict[str, date] = {}  # rate-limited hosts: skipped for the rest of the run
         self.responses = 0
+        self.online_confirmed = False  # a probe host resolved during this run
 
     def wait_for(self, url: str) -> float:
         """Seconds until ``url``'s host may be asked again."""
@@ -253,16 +328,28 @@ class LinkChecker:
 
     def _request(self, url: str) -> _Reply:
         head = self._send("HEAD", url)
-        if head.status < 400 or head.status == 429 or head.challenge:
+        if head.status < 400 or head.rate_limited or head.challenge:
             return head
         return self._send("GET", url)
 
+    def _online(self) -> bool:
+        if not self.online_confirmed:
+            self.online_confirmed = any(self._resolve(host) for host in PROBE_HOSTS)
+        return self.online_confirmed
+
     def check(self, url: str, today: date) -> LinkResult:
-        current, same_site = url, True
+        """One link's raw result (``check_links`` turns a first "broken" into "suspect").
+        Raises LinkCheckAborted when DNS fails for the probe hosts too (offline)."""
+        current, same_site, started = url, True, self._clock()
         for _ in range(MAX_HOPS + 1):
             host = urlsplit(current).hostname or ""
             if host in self._unresolved:
                 return LinkResult("broken", today, note=f"DNS: {host} not resolved")
+            if host in self._paused:
+                note = f"{host} rate-limited this run; skipped"
+                return LinkResult("unknown", today, note=note, not_before=self._paused[host])
+            if self._clock() - started + self.wait_for(current) > self._deadline:
+                return LinkResult("unknown", today, note="check took too long")
             try:
                 reply = self._request(current)
                 location = reply.location
@@ -273,11 +360,20 @@ class LinkChecker:
                     continue
             except httpx.HTTPError as exc:
                 if _dns_failure(exc):
+                    if not self._online():
+                        raise LinkCheckAborted(f"DNS fails for {host} and the probe hosts") from exc
                     self._unresolved.add(host)
                     return LinkResult("broken", today, note=f"DNS: {host} not resolved")
                 return LinkResult("unknown", today, note=f"{type(exc).__name__}: {exc}"[:200])
             except (httpx.InvalidURL, ValueError) as exc:
                 return LinkResult("unknown", today, note=f"bad redirect: {exc}"[:200])
+            if reply.rate_limited:
+                wait = _retry_after_days(reply.headers.get("retry-after"), today)
+                self._paused[host] = today + timedelta(days=wait)
+                note = f"HTTP {reply.status}: rate-limited; re-check in {wait} day(s)"
+                return LinkResult(
+                    "unknown", today, reply.status, note=note, not_before=self._paused[host]
+                )
             return _classify(url, current, reply, same_site, today)
         return LinkResult("unknown", today, note="too many redirects")
 
@@ -295,7 +391,7 @@ def _classify(start: str, final: str, reply: _Reply, same_site: bool, today: dat
         return LinkResult("ok", today, code)
     if code in (404, 410):
         return LinkResult("broken", today, code)
-    if code in (401, 403, 429):
+    if code in (401, 403):
         return LinkResult("bot_blocked", today, code, note=f"HTTP {code}")
     return LinkResult("unknown", today, code, note=f"HTTP {code}")
 
@@ -306,9 +402,30 @@ def _classify(start: str, final: str, reply: _Reply, same_site: bool, today: dat
 def _due(result: LinkResult | None, today: date) -> bool:
     if result is None:
         return True
+    if result.not_before is not None and today < result.not_before <= result.checked + (
+        timedelta(days=RETRY_AFTER_CAP_DAYS)
+    ):
+        return False
     age = (today - result.checked).days
-    limit = UNKNOWN_RECHECK_DAYS if result.status == "unknown" else RECHECK_DAYS
+    limit = UNKNOWN_RECHECK_DAYS if result.status in _SHORT_TTL else RECHECK_DAYS
     return not 0 <= age < limit
+
+
+def _confirm(raw: LinkResult, previous: LinkResult | None, today: date) -> LinkResult:
+    """A "broken" result counts only when an earlier day also found it broken or suspect;
+    a first failure is "suspect" (kept, marked, re-checked the next day)."""
+    if raw.status != "broken":
+        return raw
+    confirmed_before = (
+        previous is not None
+        and previous.status in ("broken", "suspect")
+        and previous.checked < today
+    )
+    if confirmed_before:
+        return raw
+    return replace(
+        raw, status="suspect", note=(raw.note + "; " if raw.note else "") + "unconfirmed"
+    )
 
 
 def _interleave(urls: list[str]) -> list[str]:
@@ -326,8 +443,9 @@ def _interleave(urls: list[str]) -> list[str]:
 
 def _summary(found: LinkCache, left: int) -> str | None:
     bad = [u for u, r in found.items() if r.status in _DEAD]
+    suspect = sum(r.status == "suspect" for r in found.values())
     blocked = sum(r.status == "bot_blocked" for r in found.values())
-    if not (bad or blocked or left):
+    if not (bad or suspect or blocked or left):
         return None
     parts = [f"{len(found)} links checked"]
     if bad:
@@ -335,6 +453,8 @@ def _summary(found: LinkCache, left: int) -> str | None:
         parts.append(f"{len(bad)} broken or landing on a homepage ({shown})")
     else:
         parts.append("none broken")
+    if suspect:
+        parts.append(f"{suspect} possibly broken (confirmed on a later day)")
     if blocked:
         parts.append(f"{blocked} bot-blocked (kept)")
     text = "Link check: " + ", ".join(parts)
@@ -353,9 +473,11 @@ def check_links(
     host_delay: float = HOST_DELAY,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
+    resolve: Callable[[str], bool] = _resolves,
 ) -> LinkCache:
     """Check the due links (see the module docstring) and return the cache for the links the
-    items show now (links no longer shown are dropped)."""
+    items show now (links no longer shown are dropped). Offline (no server answered, or DNS
+    fails for the probe hosts too), the given cache is returned unchanged."""
     urls = all_urls(items)
     position = {u: n for n, u in enumerate(urls)}
 
@@ -366,14 +488,20 @@ def check_links(
         return (1, r.checked, position[url])
 
     due = _interleave(sorted((u for u in urls if _due(cache.get(u), today)), key=priority))
-    checker = LinkChecker(client, host_delay=host_delay, sleep=sleep, clock=clock)
+    checker = LinkChecker(client, host_delay=host_delay, sleep=sleep, clock=clock, resolve=resolve)
     start = clock()
     found: LinkCache = {}
-    for url in due[:budget]:
-        if clock() - start + checker.wait_for(url) > max_seconds:
-            break
-        found[url] = checker.check(url, today)
-    if found and checker.responses == 0:
+    try:
+        for url in due[:budget]:
+            if clock() - start + checker.wait_for(url) > max_seconds:
+                break
+            found[url] = _confirm(checker.check(url, today), cache.get(url), today)
+    except LinkCheckAborted:
+        warnings.append(
+            "Link check: DNS fails for known-good hosts too (offline?); results not saved"
+        )
+        return dict(cache)
+    if found and checker.responses == 0 and not checker.online_confirmed:
         warnings.append("Link check: no server answered (offline?); results not saved")
         found = {}
     else:
@@ -392,13 +520,25 @@ def _result(raw: object) -> LinkResult:
         raise TypeError("link entry is not an object")
     status, checked = raw["status"], raw["checked"]
     code, final, note = raw.get("code"), raw.get("final_url"), raw.get("note", "")
+    not_before = raw.get("not_before")
     if status not in STATUSES or not isinstance(checked, str):
         raise ValueError("bad link status or date")
     if code is not None and (not isinstance(code, int) or isinstance(code, bool)):
         raise TypeError("code is not an integer")
     if (final is not None and not isinstance(final, str)) or not isinstance(note, str):
         raise TypeError("final_url or note is not a string")
-    return LinkResult(status, date.fromisoformat(checked), code, final, note)
+    if final is not None and not _web(final):
+        raise ValueError("final_url is not an http(s) URL")
+    if not_before is not None and not isinstance(not_before, str):
+        raise TypeError("not_before is not a string")
+    return LinkResult(
+        status,
+        date.fromisoformat(checked),
+        code,
+        final,
+        note,
+        date.fromisoformat(not_before) if not_before is not None else None,
+    )
 
 
 def load_links(path: Path, *, today: date, warnings: list[str]) -> LinkCache:
@@ -430,6 +570,7 @@ def save_links(path: Path, cache: LinkCache) -> None:
                     "code": r.code,
                     "final_url": r.final_url,
                     "note": r.note,
+                    "not_before": r.not_before.isoformat() if r.not_before else None,
                 }
                 for url, r in sorted(cache.items())
             },

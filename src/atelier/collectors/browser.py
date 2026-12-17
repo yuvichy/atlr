@@ -41,6 +41,8 @@ DEFAULT_CHALLENGE_TIMEOUT = 45.0
 NAV_TIMEOUT_MS = 60_000
 IDLE_TIMEOUT_MS = 15_000
 SETTLE_MS = 2_000
+LOOK_TRIES = 3
+LOOK_RETRY_MS = 500
 
 BrowserStatus = Literal["ok", "failed", "needs_login", "skipped"]
 
@@ -239,14 +241,19 @@ def _read(
     pace.next_page()
     page = renderer.open(url)
     deadline = clock() + pace.config.challenge_timeout
+    error: str | None = None
     while is_challenge(page):
         if clock() >= deadline:
+            last = f" (last browser error: {error})" if error else ""
             raise _Skip(
                 "failed",
                 f"bot check did not clear within {pace.config.challenge_timeout:g} s; "
-                "needs a manual visit",
+                f"needs a manual visit{last}",
             )
-        page = renderer.settle()
+        try:
+            page = renderer.settle()
+        except Exception as exc:  # noqa: BLE001 - a reloading challenge page: look again
+            error = _describe(exc)
     if source.login is not None and looks_like_login(page):
         raise _Skip(
             "needs_login",
@@ -384,6 +391,15 @@ class PlaywrightRenderer:
         self._status: int | None = None
 
     def _look(self) -> Rendering:
+        """The page now; retried while a navigation (e.g. a challenge reload) is under way."""
+        for _ in range(LOOK_TRIES - 1):
+            try:
+                return self._snapshot()
+            except Exception:  # noqa: BLE001 - the page is navigating: look again shortly
+                self._page.wait_for_timeout(LOOK_RETRY_MS)
+        return self._snapshot()
+
+    def _snapshot(self) -> Rendering:
         return Rendering(
             url=str(self._page.url),
             status=self._status,

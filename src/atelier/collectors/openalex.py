@@ -171,6 +171,9 @@ def _fetch_page(client: httpx.Client, topic: str, cursor: str, since: date) -> d
         "per-page": str(PER_PAGE),
         "cursor": cursor,
     }
+    # Failures are raised after the except blocks: the httpx error (its URL carries the API
+    # key) must not be chained to them, not even as __context__.
+    failure: SourceFailure
     try:
         resp = client.get(f"{BASE_URL}/works", params=params)
         resp.raise_for_status()
@@ -178,13 +181,16 @@ def _fetch_page(client: httpx.Client, topic: str, cursor: str, since: date) -> d
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
         if status == 429:
-            raise _RateLimited(f"openalex: HTTP 429 for topic {topic!r}") from exc
-        raise _fail(f"HTTP {status} for topic {topic!r}") from exc
+            failure = _RateLimited(f"openalex: HTTP 429 for topic {topic!r}")
+        else:
+            failure = _fail(f"HTTP {status} for topic {topic!r}")
     except httpx.HTTPError as exc:
-        raise _fail(f"request failed for topic {topic!r}: {redact(str(exc))}") from exc
-    except ValueError as exc:
-        raise _fail(f"invalid JSON for topic {topic!r}") from exc
-    return _as_dict(body, "body")
+        failure = _fail(f"request failed for topic {topic!r}: {redact(str(exc))}")
+    except ValueError:
+        failure = _fail(f"invalid JSON for topic {topic!r}")
+    else:
+        return _as_dict(body, "body")
+    raise failure
 
 
 def _since(today: date, years: int) -> date:
@@ -396,6 +402,7 @@ def _author_batch(client: httpx.Client, ids: list[str]) -> AuthorStats:
         "select": "id,cited_by_count,summary_stats",
         "per-page": str(AUTHOR_BATCH),
     }
+    failure: SourceFailure | None = None  # raised unchained, as in _fetch_page
     try:
         resp = client.get(f"{BASE_URL}/authors", params=params)
         resp.raise_for_status()
@@ -403,12 +410,15 @@ def _author_batch(client: httpx.Client, ids: list[str]) -> AuthorStats:
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
         if status == 429:
-            raise _RateLimited("openalex: HTTP 429 for an author batch") from exc
-        raise _fail(f"HTTP {status} for an author batch") from exc
+            failure = _RateLimited("openalex: HTTP 429 for an author batch")
+        else:
+            failure = _fail(f"HTTP {status} for an author batch")
     except httpx.HTTPError as exc:
-        raise _fail(f"author batch request failed: {redact(str(exc))}") from exc
-    except ValueError as exc:
-        raise _fail("invalid JSON for an author batch") from exc
+        failure = _fail(f"author batch request failed: {redact(str(exc))}")
+    except ValueError:
+        failure = _fail("invalid JSON for an author batch")
+    if failure is not None:
+        raise failure
     out: AuthorStats = {}
     for raw in _as_list(body.get("results"), "results"):
         if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):

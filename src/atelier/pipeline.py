@@ -18,7 +18,9 @@ becomes a failed source and a warning while the run continues):
 4. ``apply_placeholders``, 5. ``rank``, 6. ``apply_status``;
 7. ``save_state``, ``save_profiles``, ``write_site``; then inbox messages are marked seen and
    the run is recorded in ``data/last_run.json`` (with the site's coverage, failures,
-   check-by-hand list and warnings, which the light refresh reuses).
+   check-by-hand list and warnings, which the light refresh reuses). The full-run date is
+   advanced only when the sweep substantially succeeded (``_sweep_succeeded``: at least one
+   faculty directory read), so an offline run leaves the next full run due.
 
 The light refresh re-reads only the public program pages (``collect_public``: no OpenAlex, no
 directories, no AI), updates the deadlines of items it finds again, adds new ones, recomputes
@@ -632,6 +634,28 @@ def _ai_unavailable(run: _Run) -> None:
 # ---- full run --------------------------------------------------------------------------------
 
 
+def _sweep_succeeded(run: _Run) -> bool:
+    """Whether this full run counts as the last full run for ``--if-due``.
+
+    Rule: at least one faculty directory was read (coverage ``ok``). A registry with no
+    fetchable directory needs at least one parsed program page read instead. An offline or
+    mostly failed sweep (say a wake-time run before Wi-Fi is up) is therefore not recorded,
+    and the next scheduled run tries a full sweep again instead of waiting 14 days.
+    """
+
+    def fetchable(s: Source) -> bool:
+        return s.automation == "auto" and not s.gated
+
+    if any(s.kind is OppType.LAB and fetchable(s) for s in run.sources):
+        return any(row.status == "ok" for row in run.coverage)
+    parsed = [
+        s.name
+        for s in run.sources
+        if s.kind is not OppType.LAB and fetchable(s) and s.selector_hint is not None
+    ]
+    return any(name not in run.unread for name in parsed)
+
+
 def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
     env, today = run.env, run.env.today
     run.step(FULL_STEPS[11])
@@ -734,6 +758,14 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     run.items = rank(run.items, profile)
     _ai_unavailable(run)
 
+    previous_run = load_last_run(paths.last_run, today=today, warnings=run.warnings)
+    succeeded = _sweep_succeeded(run)
+    if not succeeded:
+        run.warnings.append(
+            "Full sweep not recorded as complete: no faculty directory (or program page) could "
+            "be read, so the next scheduled run will try a full sweep again"
+        )
+
     run.step(FULL_STEPS[17])
     unavailable = run.unavailable | run.unread | set(run.failed)
     items = carry_over(
@@ -771,7 +803,8 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     save_last_run(
         paths.last_run,
         LastRun(
-            full=today,
+            full=today if succeeded else previous_run.full if previous_run else None,
+            light=None if succeeded or previous_run is None else previous_run.light,
             coverage=run.coverage,
             failed=run.failed,
             needs_check=needs_check,

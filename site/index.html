@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>research-atelier</title>
@@ -10,47 +10,78 @@
 </head>
 <body>
 <header class="top">
-  <p class="headline"><span class="brand">research-atelier</span><span id="updated" class="dim"></span><button id="issues" class="issues" type="button" hidden></button><button id="help-open" class="help-open dim" type="button" tabindex="-1">? keys</button></p>
-  <div class="tabs" role="tablist" aria-label="Views">
-    <button id="tab-faculty" class="tab" role="tab" type="button" tabindex="-1" aria-selected="true" aria-controls="panel-faculty" data-tab="faculty">Faculty</button>
-    <button id="tab-programs" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-programs" data-tab="programs">Programs</button>
-    <button id="tab-coverage" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-coverage" data-tab="coverage">Coverage</button>
-  </div>
-  <div class="toolbar" id="toolbar">
-    <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span> <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="search names, areas, papers" aria-label="Search"></label>
-    <label class="only-faculty"><span class="dim">area</span> <select id="area" aria-label="Area"></select></label>
-    <button id="show-all" class="toggle only-faculty" type="button" aria-pressed="false"></button>
-    <span class="io only-lists">
-      <button id="export" class="plain" type="button">export</button>
-      <button id="import" class="plain" type="button">import</button>
+  <p class="headline"><span class="brand">research-atelier</span><span id="updated" class="dim"></span><span id="disk-note" class="disk-note" role="status" hidden>not saved to disk (kept in this browser)</span><span id="msg" class="msg" role="status" aria-live="polite"></span><span class="head-tools" data-tb-row="0"><button id="issues" class="issues tb" type="button" hidden></button><button id="help-open" class="help-open tb" type="button">? keys</button></span></p>
+  <div class="toolbar" id="toolbar" data-tb-row="1" role="toolbar" aria-label="Views and tools">
+    <div class="tabs" role="tablist" aria-label="Views">
+      <button id="tab-faculty" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="true" aria-controls="panel-faculty" data-tab="faculty">Faculty</button>
+      <button id="tab-programs" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-programs" data-tab="programs">Programs</button>
+      <button id="tab-new" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-new" data-tab="new">What's new</button>
+      <button id="tab-coverage" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-coverage" data-tab="coverage">Coverage</button>
+    </div>
+    <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span> <input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search names, areas, papers, notes" aria-label="Search"></label>
+    <button id="area" class="menu-btn tb only-faculty" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Area filter">area: all ▾</button>
+    <button id="sort" class="menu-btn tb only-faculty" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort">sort: fit ▾</button>
+    <button id="show-all" class="toggle tb only-faculty" type="button" aria-pressed="false"></button>
+    <span class="io">
+      <button id="export" class="plain tb" type="button">export</button>
+      <button id="import" class="plain tb" type="button">import</button>
       <input id="import-file" type="file" accept=".json,application/json" hidden>
+      <button id="add-entry" class="plain tb" type="button">+ add entry</button>
     </span>
-    <span id="msg" class="msg" role="status" aria-live="polite"></span>
   </div>
+  <div class="strip only-faculty" id="area-strip" data-tb-row="2" role="toolbar" aria-label="Matched faculty per area"></div>
+  <div class="strip only-faculty" id="deadline-strip" data-tb-row="3" role="toolbar" aria-label="Upcoming deadlines"></div>
 </header>
 <main>
   <section id="panel-faculty" class="panel" role="tabpanel" aria-labelledby="tab-faculty"></section>
   <section id="panel-programs" class="panel" role="tabpanel" aria-labelledby="tab-programs" hidden></section>
+  <section id="panel-new" class="panel" role="tabpanel" aria-labelledby="tab-new" hidden></section>
   <section id="panel-coverage" class="panel" role="tabpanel" aria-labelledby="tab-coverage" hidden></section>
 </main>
-<footer class="keys dim" aria-hidden="true">↑↓ rows · ←→ cells · ⏎ open / toggle · space toggle box · / search · esc back · tab next view · ? all keys</footer>
-<div id="help" class="help" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
-  <div class="help-box" tabindex="-1" id="help-box">
+<footer class="keys" aria-hidden="true">↑↓ rows · ←→ cells · ⏎ act · ↑ from the top row: toolbar · ⌘Z undo · ⌘C copy row · / search · esc back · tab next view · ? all keys</footer>
+<div id="menu" class="menu" role="listbox" hidden></div>
+<div id="pop" class="pop" role="dialog" aria-label="Prestige breakdown" hidden></div>
+<div id="entry" class="overlay" role="dialog" aria-modal="true" aria-labelledby="entry-heading" hidden>
+  <form id="entry-form" class="dialog-box entry-box" novalidate>
+    <h2 id="entry-heading">Add your own entry</h2>
+    <label class="field"><span>name / title</span><input id="entry-title" type="text" autocomplete="off" maxlength="300"></label>
+    <fieldset class="field kinds"><legend>kind</legend>
+      <label><input type="radio" name="entry-kind" value="person"> person</label>
+      <label><input type="radio" name="entry-kind" value="position"> position</label>
+      <label><input type="radio" name="entry-kind" value="funding"> funding</label>
+      <label><input type="radio" name="entry-kind" value="event"> event</label>
+      <label><input type="radio" name="entry-kind" value="other"> other</label>
+    </fieldset>
+    <label class="field"><span>link</span><input id="entry-url" type="text" autocomplete="off" maxlength="2000" placeholder="https://…"></label>
+    <label class="field"><span>note</span><textarea id="entry-note" rows="3" maxlength="5000"></textarea></label>
+    <p id="entry-error" class="msg error" role="alert"></p>
+    <p class="entry-actions"><button id="entry-save" type="submit" class="plain">save</button> <button id="entry-cancel" type="button" class="plain">cancel</button> <span class="dim">Enter saves · Esc cancels · Tab next field · ←→ kind</span></p>
+  </form>
+</div>
+<div id="help" class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+  <div class="dialog-box help-box" tabindex="-1" id="help-box">
     <h2 id="help-title">Keys</h2>
     <dl>
-      <dt>↑ ↓</dt><dd>move between rows (the selected row has ❯)</dd>
-      <dt>← →</dt><dd>move between cells you can act on: name, site, email, the four status boxes (Programs: title, details ▸, Not for me)</dd>
-      <dt>Enter</dt><dd>do what the cell says: name opens or closes the details · site, faculty page or paper opens in a new tab · email starts an email · status box puts or removes an X</dd>
-      <dt>Space</dt><dd>put or remove an X in a status box</dd>
-      <dt>Home End</dt><dd>first or last row</dd>
+      <dt>↑ ↓</dt><dd>move between rows (the selected row has ❯); ↑ from the first row goes up into the strips and the toolbar</dd>
+      <dt>← →</dt><dd>move between the cells you can act on (prestige, name, site, email, status, not for me, notes; Programs: title, prestige, details ▸, application, not for me, notes)</dd>
+      <dt>Enter</dt><dd>do what the cell says: name opens or closes the details · site, faculty page or paper opens in a new tab · email starts an email · status box goes to the next level · not for me greys the row · notes opens the note editor · prestige shows its breakdown · a name in the details jumps to that row</dd>
+      <dt>Space</dt><dd>advance a status or application box, or tick not for me</dd>
+      <dt>Status</dt><dd>blank → interested → emailed → replied → blank, each change dated ("emailed 9d ago"). Programs: blank → planning → applied → interview → decision</dd>
+      <dt>Notes</dt><dd>Enter or Esc saves · Shift+Enter new line</dd>
+      <dt>Toolbar</dt><dd>← → move between tabs, search, area, sort, show all, export, import, add entry · ↑ ↓ between the top line (issues, ? keys), the toolbar and the strips (areas, next deadlines) · ↓ from the last strip back to the table · Enter activates · Esc back to the table</dd>
+      <dt>Menus</dt><dd>↑ ↓ choose · Enter picks · Esc closes</dd>
+      <dt>⌘Z ⌃Z</dt><dd>undo anything: status, not for me, notes, application, your entries, import, search, area, sort, show all, opening details, jumps</dd>
+      <dt>⇧⌘Z ⌃Y</dt><dd>redo</dd>
+      <dt>⌘C ⌃C</dt><dd>with no text selected: copy the selected row as plain text, ready to paste into a message</dd>
+      <dt>Home End</dt><dd>first or last row (in the toolbar: first or last control)</dd>
       <dt>PgUp PgDn</dt><dd>jump 10 rows</dd>
       <dt>/</dt><dd>search (Enter or Esc goes back to the table, keeping the search)</dd>
-      <dt>Esc</dt><dd>leave the search box or toolbar · close the open details · close this help</dd>
-      <dt>Tab ⇧Tab</dt><dd>next or previous view (Faculty, Programs, Coverage) while in the table; in the search box and toolbar Tab moves focus as usual</dd>
+      <dt>Esc</dt><dd>close the popover · close the open details · leave the toolbar · close this help</dd>
+      <dt>Tab ⇧Tab</dt><dd>next or previous view (Faculty, Programs, What's new, Coverage) while in the table; in the toolbar Tab moves focus as usual</dd>
       <dt>?</dt><dd>show or hide this help</dd>
-      <dt>Mouse</dt><dd>clicking a cell selects it and does the same as Enter</dd>
+      <dt>Mouse</dt><dd>clicking a cell selects it and does the same as Enter; hovering the prestige cell shows its breakdown</dd>
     </dl>
-    <p class="dim">Interested / Emailed / Replied / Not for me are saved only in this browser (localStorage). Nothing is sent anywhere. Use export / import to back them up. "Not for me" rows (people and programs) are greyed out and moved to the bottom; they stay in the table and can be un-marked. To drop an item from future runs, copy the <code>atelier dismiss</code> command from its details.</p>
+    <p class="dim">Statuses, dates, notes and your own entries are saved only on this computer (localStorage, or the local server's file when the page is served by <code>atelier</code>). Nothing is sent anywhere else. Use export / import to back them up. "Not for me" rows are greyed out and moved to the bottom; they stay in the table and can be un-marked. To drop an item from future runs, copy the <code>atelier dismiss</code> command from its details.</p>
     <p class="dim">Press Esc or ? to close.</p>
   </div>
 </div>

@@ -57,7 +57,8 @@ a:hover { text-decoration: underline; }
 
 .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 2.5ch; padding-bottom: 8px; min-height: 30px; }
 body[data-tab="programs"] .only-faculty,
-body[data-tab="coverage"] .only-faculty { display: none; }
+body[data-tab="coverage"] .only-faculty,
+body[data-tab="coverage"] .only-lists { display: none; }
 .search input { width: 30ch; background: transparent; border: 0; border-bottom: 1px solid var(--faint); padding: 1px 2px; }
 .search input:focus { border-bottom-color: var(--fg); outline: none; }
 .search input::placeholder { color: var(--faint); }
@@ -119,8 +120,8 @@ td.flag { text-align: center; }
 .box.on { color: var(--fg); font-weight: 700; }
 .ug-mentions { color: var(--fg); }
 .ug-no { font-weight: 700; }
-tr.is-hidden > td:not(.mark) { color: var(--faint); }
-tr.is-hidden a { color: var(--faint); }
+tr.is-grey > td:not(.mark), tr.is-grey .name-text, tr.is-grey .meta, tr.is-grey .date-label { color: var(--faint); }
+tr.is-grey a, tr.is-grey .box.on { color: var(--faint); }
 .empty td, td.full.empty { padding: 14px 0.6ch; }
 
 /* expanded faculty row */
@@ -140,6 +141,12 @@ tr.detail .marks { color: var(--dim); font-style: italic; }
 .legend-item::before { content: "\25A0  "; }
 col.c-date { width: 24ch; }
 col.c-type { width: 10ch; }
+col.c-more { width: 4ch; }
+td.more { text-align: center; }
+.cmd { color: var(--dim); user-select: all; }
+.copy { border: 1px solid var(--faint); background: none; color: var(--dim); padding: 0 1ch; cursor: pointer; }
+.copy:hover { color: var(--fg); }
+button.copy.stop[tabindex="0"] { background: var(--bg-cell); color: var(--fg); }
 .prow td { white-space: normal; padding-top: 7px; padding-bottom: 7px; }
 .date-cell .date-value { display: block; font-weight: 700; }
 .date-cell .date-label { display: block; font-size: 11px; color: var(--dim); }

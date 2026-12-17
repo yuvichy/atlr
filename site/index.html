@@ -20,8 +20,7 @@
     <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span> <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="search names, areas, papers" aria-label="Search"></label>
     <label class="only-faculty"><span class="dim">area</span> <select id="area" aria-label="Area"></select></label>
     <button id="show-all" class="toggle only-faculty" type="button" aria-pressed="false"></button>
-    <button id="show-hidden" class="toggle only-faculty" type="button" aria-pressed="false"></button>
-    <span class="io only-faculty">
+    <span class="io only-lists">
       <button id="export" class="plain" type="button">export</button>
       <button id="import" class="plain" type="button">import</button>
       <input id="import-file" type="file" accept=".json,application/json" hidden>
@@ -40,7 +39,7 @@
     <h2 id="help-title">Keys</h2>
     <dl>
       <dt>↑ ↓</dt><dd>move between rows (the selected row has ❯)</dd>
-      <dt>← →</dt><dd>move between cells you can act on: name, site, email, the four status boxes</dd>
+      <dt>← →</dt><dd>move between cells you can act on: name, site, email, the four status boxes (Programs: title, details ▸, Not for me)</dd>
       <dt>Enter</dt><dd>do what the cell says: name opens or closes the details · site, faculty page or paper opens in a new tab · email starts an email · status box puts or removes an X</dd>
       <dt>Space</dt><dd>put or remove an X in a status box</dd>
       <dt>Home End</dt><dd>first or last row</dd>
@@ -51,7 +50,7 @@
       <dt>?</dt><dd>show or hide this help</dd>
       <dt>Mouse</dt><dd>clicking a cell selects it and does the same as Enter</dd>
     </dl>
-    <p class="dim">Interested / Emailed / Replied / Not for me are saved only in this browser (localStorage). Nothing is sent anywhere. Use export / import to back them up. "Not for me" rows are hidden until you choose "show hidden".</p>
+    <p class="dim">Interested / Emailed / Replied / Not for me are saved only in this browser (localStorage). Nothing is sent anywhere. Use export / import to back them up. "Not for me" rows (people and programs) are greyed out and moved to the bottom; they stay in the table and can be un-marked. To drop an item from future runs, copy the <code>atelier dismiss</code> command from its details.</p>
     <p class="dim">Press Esc or ? to close.</p>
   </div>
 </div>

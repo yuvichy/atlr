@@ -14,7 +14,9 @@ from pathlib import Path
 from typing import Any
 
 from atelier.models import (
+    UNDERGRAD_POLICIES,
     DeadlineKind,
+    LabProfile,
     Opportunity,
     OppType,
     Status,
@@ -33,6 +35,7 @@ _TUPLE_FIELDS = {
     "restrictions",
     "recent_works",
     "sources",
+    "departments",
 }
 _ENUM_FIELDS: dict[str, type[Enum]] = {
     "type": OppType,
@@ -44,11 +47,13 @@ _ENUM_FIELDS: dict[str, type[Enum]] = {
 # ---- serialisation ----------------------------------------------------------------------
 
 
-def _to_json(item: Opportunity) -> dict[str, Any]:
+def _plain(obj: Opportunity | LabProfile) -> dict[str, Any]:
     out: dict[str, Any] = {}
-    for f in fields(Opportunity):
-        value = getattr(item, f.name)
-        if isinstance(value, Enum):
+    for f in fields(obj):
+        value = getattr(obj, f.name)
+        if isinstance(value, LabProfile):
+            value = _plain(value)
+        elif isinstance(value, Enum):
             value = value.value
         elif isinstance(value, date):
             value = value.isoformat()
@@ -56,6 +61,24 @@ def _to_json(item: Opportunity) -> dict[str, Any]:
             value = list(value)
         out[f.name] = value
     return out
+
+
+def _to_json(item: Opportunity) -> dict[str, Any]:
+    return _plain(item)
+
+
+def _profile_from_json(raw: object) -> LabProfile | None:
+    """Raises KeyError/ValueError/TypeError on a malformed profile."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise TypeError("profile is not an object")
+    values: dict[str, Any] = {f.name: raw[f.name] for f in fields(LabProfile)}
+    if values["undergrad_policy"] not in UNDERGRAD_POLICIES:
+        raise ValueError(f"unknown undergrad_policy {values['undergrad_policy']!r}")
+    values["tags"] = tuple(values["tags"])
+    values["checked"] = date.fromisoformat(values["checked"])
+    return LabProfile(**values)
 
 
 def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
@@ -78,6 +101,8 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
             value = date.fromisoformat(value)
         elif f.name in _TUPLE_FIELDS:
             value = tuple(value)
+        elif f.name == "profile":
+            value = _profile_from_json(value)
         changes[f.name] = value
     return replace(base, **changes)
 

@@ -4,7 +4,14 @@ from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date, timedelta
 
-from atelier.models import DeadlineKind, Opportunity, OppType, Status, canonical_url
+from atelier.models import (
+    DeadlineKind,
+    LabProfile,
+    Opportunity,
+    OppType,
+    Status,
+    canonical_url,
+)
 
 PLACEHOLDER_DAYS = 14
 RECENT_WORKS_CAP = 5
@@ -32,6 +39,13 @@ def _union(a: tuple[str, ...], b: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*a, *b)))
 
 
+def _newest_profile(a: LabProfile | None, b: LabProfile | None) -> LabProfile | None:
+    """The most recently checked profile (the base's on a tie); None never wins."""
+    if a is None or b is None:
+        return a or b
+    return b if b.checked > a.checked else a
+
+
 def _merge_pair(base: Opportunity, dup: Opportunity) -> Opportunity:
     """Combine two copies of one opportunity. Lists are unioned (order kept), single values
     come from the base unless it has none, and flags that mean "a problem" (needs_login,
@@ -45,6 +59,8 @@ def _merge_pair(base: Opportunity, dup: Opportunity) -> Opportunity:
         restrictions=_union(base.restrictions, dup.restrictions),
         recent_works=_union(base.recent_works, dup.recent_works)[:RECENT_WORKS_CAP],
         sources=_union(base.sources, dup.sources),
+        departments=_union(base.departments, dup.departments),
+        profile=_newest_profile(base.profile, dup.profile),
         paid=base.paid if base.paid is not None else dup.paid,
         contact_name=base.contact_name or dup.contact_name,
         contact_url=base.contact_url or dup.contact_url,

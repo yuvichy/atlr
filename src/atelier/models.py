@@ -4,6 +4,7 @@ import hashlib
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
+from typing import Literal
 from urllib.parse import urlsplit
 
 
@@ -31,7 +32,43 @@ class SourceFailure(Exception):
     """Raised when a data source cannot be fetched or parsed."""
 
 
-ORIGINS = ("parser", "openalex", "ai")
+ORIGINS = ("parser", "openalex", "ai", "directory")
+
+
+UndergradPolicy = Literal["welcomes", "no", "not_mentioned"]
+UNDERGRAD_POLICIES: tuple[UndergradPolicy, ...] = ("welcomes", "no", "not_mentioned")
+CoverageStatus = Literal["ok", "failed", "empty", "skipped"]
+
+
+@dataclass(frozen=True)
+class LabProfile:
+    """Deep profile of a professor's lab (filled by the AI profile step, re-checked about every
+    60 days). Quotes carry the URL of the page they appear on literally; ``undergrad_policy``
+    is "no" only when the lab explicitly says it will not take undergraduates."""
+
+    lab_url: str | None
+    summary: str | None
+    own_words: str | None
+    own_words_url: str | None
+    tags: tuple[str, ...]
+    undergrad_quote: str | None
+    undergrad_quote_url: str | None
+    undergrad_policy: UndergradPolicy
+    strict_rule_quote: str | None
+    strict_rule_url: str | None
+    checked: date
+
+
+@dataclass(frozen=True)
+class Coverage:
+    """One unit (directory or hand-checked page) in the coverage panel: how many people were
+    found there, or why it failed, was empty, or was skipped."""
+
+    unit: str
+    url: str
+    status: CoverageStatus
+    people: int
+    note: str
 
 
 @dataclass(frozen=True)
@@ -40,6 +77,8 @@ class Opportunity:
 
     ``sources`` names the registry sources or collectors that produced the item; ``origin``
     says how it was extracted (one of ORIGINS); ``general`` marks items open to all fields.
+    ``departments`` lists the faculty directories (units) a person appears on; ``profile`` is
+    the person's deep lab profile, if one has been made.
     """
 
     id: str
@@ -70,6 +109,8 @@ class Opportunity:
     origin: str = "parser"
     in_directory: bool = False
     general: bool = False
+    departments: tuple[str, ...] = ()
+    profile: LabProfile | None = None
 
 
 # ---- id contract ------------------------------------------------------------------------

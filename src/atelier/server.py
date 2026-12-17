@@ -47,7 +47,8 @@ LEVELS = ("interested", "emailed", "replied")
 APPS = ("planning", "applied", "interview", "decision")
 KINDS = ("person", "position", "funding", "event", "other")
 BAD_KEYS = frozenset({"__proto__", "constructor", "prototype"})
-RECORD_KEYS = frozenset({"level", "app", "nfm", "nfm_at", "note", "dates"})
+RECORD_KEYS = frozenset({"level", "app", "nfm", "nfm_at", "note", "dates", "follow"})
+_DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 MANUAL_KEYS = frozenset({"id", "title", "kind", "url", "added"})
 STATE_KEYS = frozenset({"version", "items", "manual"})
 _ISO = re.compile(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:?\d{2})?)?")
@@ -103,6 +104,16 @@ def _iso(value: object, what: str) -> None:
         raise ValueError(f"{what} is not a date") from None
 
 
+def _day(value: object, what: str) -> None:
+    """A strict calendar day, YYYY-MM-DD (the page's checkDay)."""
+    if not isinstance(value, str) or not _DAY.fullmatch(value):
+        raise ValueError(f"{what} is not a day")
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"{what} is not a day") from None
+
+
 def _only(obj: dict[str, Any], allowed: frozenset[str], what: str) -> None:
     for key in obj:
         if key not in allowed:
@@ -123,6 +134,8 @@ def _record(raw: object, item_id: str) -> None:
         _iso(raw["nfm_at"], "date")
     if "note" in raw:
         _text(raw["note"], LIMITS["note"], "note")
+    if "follow" in raw and raw["follow"] not in ("", "off"):
+        _day(raw["follow"], "follow-up")
     if "dates" in raw:
         dates = raw["dates"]
         if not isinstance(dates, dict):

@@ -96,13 +96,22 @@ def _identity_key(item: Opportunity) -> tuple[bool, int, str, str, str]:
 
 
 def _with_identity(merged: Opportunity, copies: list[Opportunity]) -> Opportunity:
-    """Give a merged group the id, type and title of its preferred copy (``_identity_key``),
-    so they never depend on the order the collectors produced the copies in. A changing id
-    orphans the user's tracking of the item, so it must be a function of the group alone."""
+    """Give a merged group the id, type, title and contact page of its preferred copy
+    (``_identity_key``), so they never depend on the order the collectors produced the copies
+    in. A changing id orphans the user's tracking of the item, so it must be a function of the
+    group alone; the contact page follows the same copy (for labs it is the id's key), so a
+    secondary listing's guessed page never wins by coming first. A preferred copy without a
+    contact page keeps the merged one."""
     if len(copies) < 2:
         return merged
     best = min(copies, key=_identity_key)
-    return replace(merged, id=best.id, type=best.type, title=best.title)
+    return replace(
+        merged,
+        id=best.id,
+        type=best.type,
+        title=best.title,
+        contact_url=best.contact_url or merged.contact_url,
+    )
 
 
 def _url_keys(item: Opportunity) -> set[str]:

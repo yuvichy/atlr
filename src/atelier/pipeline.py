@@ -472,13 +472,19 @@ def _collect_people(run: _Run) -> None:
     env, today = run.env, run.env.today
     run.step(FULL_STEPS[0])
     no_people: tuple[list[Opportunity], list[Coverage]] = ([], [])
-    (directory, coverage), _ = _guard(
+    (directory, coverage), ok = _guard(
         "Faculty directories",
         lambda: collect_faculty(env.client, run.sources, today, delay=env.delay),
         no_people,
         run.failed,
         run.warnings,
     )
+    if not ok:
+        # No coverage rows came back: every directory is unavailable (its labs are carried, not
+        # dropped), and each one that would have been fetched is a failed source.
+        dirs = [s for s in run.sources if s.kind is OppType.LAB]
+        run.unavailable.update(s.name for s in dirs)
+        _add(run.failed, *(s.name for s in dirs if s.automation == "auto" and not s.gated))
     run.coverage = coverage
     for row in coverage:
         if row.status == "failed":

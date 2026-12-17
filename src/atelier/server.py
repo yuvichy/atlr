@@ -120,10 +120,15 @@ def _only(obj: dict[str, Any], allowed: frozenset[str], what: str) -> None:
             raise ValueError(f"unknown field {key!r} in {what}")
 
 
-def _record(raw: object, item_id: str) -> None:
+def _record(raw: object, item_id: str) -> dict[str, Any]:
+    """The record with unknown fields dropped (a newer build's field must not invalidate the
+    whole state); forbidden keys and bad values of known fields still raise."""
     if not isinstance(raw, dict):
         raise ValueError(f"record for {item_id} is not an object")  # noqa: TRY004
-    _only(raw, RECORD_KEYS, "record")
+    for key in raw:
+        if key in BAD_KEYS:
+            raise ValueError(f"forbidden key {key!r}")
+    raw = {k: v for k, v in raw.items() if k in RECORD_KEYS}
     if "level" in raw and raw["level"] != "" and raw["level"] not in LEVELS:
         raise ValueError("unknown status")
     if "app" in raw and raw["app"] != "" and raw["app"] not in APPS:
@@ -144,6 +149,7 @@ def _record(raw: object, item_id: str) -> None:
             if key not in LEVELS and key not in APPS:
                 raise ValueError(f"unknown date {key!r}")
             _iso(value, "date")
+    return raw
 
 
 def _manual(raw: object) -> str:
@@ -163,8 +169,9 @@ def _manual(raw: object) -> str:
 
 
 def validate_state(raw: object) -> dict[str, Any]:
-    """Return ``raw`` unchanged if it is a valid v2 tracking state; raise ValueError saying
-    what is wrong otherwise (unknown keys, bad values, forbidden keys, over-long text)."""
+    """Return a copy of ``raw`` if it is a valid v2 tracking state, with unknown record fields
+    dropped; raise ValueError saying what is wrong otherwise (unknown top-level or entry keys,
+    bad values, forbidden keys, over-long text)."""
     if not isinstance(raw, dict):
         raise ValueError("state must be an object")  # noqa: TRY004
     _only(raw, STATE_KEYS, "state")
@@ -180,15 +187,19 @@ def validate_state(raw: object) -> dict[str, Any]:
         raise ValueError("too many items")
     if len(manual) > LIMITS["manual"]:
         raise ValueError("too many entries")
-    for item_id, record in items.items():
-        _record(record, _key(item_id, "item id"))
+    clean_items = {
+        item_id: _record(record, _key(item_id, "item id")) for item_id, record in items.items()
+    }
     seen: set[str] = set()
     for entry in manual:
         entry_id = _manual(entry)
         if entry_id in seen:
             raise ValueError("duplicate entry id")
         seen.add(entry_id)
-    return raw
+    out = dict(raw)
+    if "items" in raw:
+        out["items"] = clean_items
+    return out
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -217,6 +228,18 @@ def parse_json(body: bytes) -> object:
 
 
 # ---- the store --------------------------------------------------------------------------------
+
+
+PIN_DROP = 0.2  # a save that removes more than this share of records pins a backup
+
+
+def _size(state: dict[str, Any]) -> int:
+    return len(state.get("items", {})) + len(state.get("manual", []))
+
+
+def _drops_many(old: dict[str, Any], new: dict[str, Any]) -> bool:
+    before, after = _size(old), _size(new)
+    return before > 0 and (after == 0 or before - after > PIN_DROP * before)
 
 
 def corrupt_tracking_files(path: Path) -> list[Path]:
@@ -274,18 +297,29 @@ class TrackingStore:
                 current = None
             if current is not None:
                 self._backup()
+                if _drops_many(current, state):
+                    self._pin()
             atomic_write_json(self.path, state)
 
-    def _backup(self) -> None:
+    def _target(self, prefix: str) -> Path:
         self.backups.mkdir(parents=True, exist_ok=True)
         stamp = self.clock().strftime("%Y%m%dT%H%M%S%f")
-        target = self.backups / f"tracking-{stamp}.json"
+        target = self.backups / f"{prefix}-{stamp}.json"
         n = 0
         while target.exists():
             n += 1
-            target = self.backups / f"tracking-{stamp}-{n}.json"
-        shutil.copyfile(self.path, target)
+            target = self.backups / f"{prefix}-{stamp}-{n}.json"
+        return target
+
+    def _backup(self) -> None:
+        shutil.copyfile(self.path, self._target("tracking"))
         self._prune()
+
+    def _pin(self) -> None:
+        """A copy outside rotation: kept when a save empties the state or drops many records."""
+        target = self._target("pinned")
+        shutil.copyfile(self.path, target)
+        print(f"atelier serve: a save removed many records; kept {target}", file=sys.stderr)
 
     def _prune(self) -> None:
         files = sorted(self.backups.glob("tracking-*.json"), key=lambda p: p.name, reverse=True)

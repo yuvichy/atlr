@@ -12,6 +12,9 @@ from atelier.models import Opportunity, OppType
 from atelier.profile import Profile
 
 NO_MATCH_SCORE = 0.1
+# Items open to students of every field (college-wide programmes) with no topical match. This is
+# about relevance to everyone, not ease: restrictions and pay never change it.
+GENERAL_SCORE = 0.5
 EXCLUDED_SCORE = 0.05
 BASE_MATCH = 0.5
 FULL_MATCH_TERMS = 3
@@ -50,6 +53,8 @@ def score(item: Opportunity, profile: Profile) -> Opportunity:
             maybe=False,
             why_match=f"Matches your interests: {', '.join(hits)}",
         )
+    if item.general:
+        return replace(item, score=GENERAL_SCORE, maybe=False, why_match="Open to all fields")
     excluded = _matched_terms(profile.exclude_fields, text)
     if excluded:
         return replace(

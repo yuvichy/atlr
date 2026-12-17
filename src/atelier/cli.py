@@ -333,8 +333,10 @@ def cmd_install(args: argparse.Namespace, hooks: Hooks) -> int:
         tools[name] = found
     config = InstallConfig(
         repo=Path(args.root).resolve(),
-        uv=Path(tools["uv"]).resolve(),
-        claude=Path(tools["claude"]).resolve(),
+        # absolute() but not resolve(): a symlink such as ~/.local/bin/claude points at a
+        # versioned folder that disappears on update, so the stable link is kept.
+        uv=Path(tools["uv"]).absolute(),
+        claude=Path(tools["claude"]).absolute(),
         home=hooks.home,
         port=args.port,
         hour=args.hour,

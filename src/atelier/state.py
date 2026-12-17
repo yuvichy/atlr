@@ -67,16 +67,34 @@ def _to_json(item: Opportunity) -> dict[str, Any]:
     return _plain(item)
 
 
-def _profile_from_json(raw: object) -> LabProfile | None:
-    """Raises KeyError/ValueError/TypeError on a malformed profile."""
+_PROFILE_TEXT_FIELDS = tuple(
+    f.name for f in fields(LabProfile) if f.name not in ("tags", "undergrad_policy", "checked")
+)
+
+
+def profile_to_json(profile: LabProfile) -> dict[str, Any]:
+    """The JSON object for one profile (dates ISO, tuples as lists)."""
+    return _plain(profile)
+
+
+def profile_from_json(raw: object) -> LabProfile | None:
+    """The profile stored in ``raw`` (None for null). Raises KeyError/ValueError/TypeError on a
+    malformed profile: a missing key, a text field that is neither a string nor null, tags that
+    are not a list of strings, an unknown undergrad_policy or a bad date."""
     if raw is None:
         return None
     if not isinstance(raw, dict):
         raise TypeError("profile is not an object")
     values: dict[str, Any] = {f.name: raw[f.name] for f in fields(LabProfile)}
+    for name in _PROFILE_TEXT_FIELDS:
+        if values[name] is not None and not isinstance(values[name], str):
+            raise TypeError(f"profile {name} is not a string")
     if values["undergrad_policy"] not in UNDERGRAD_POLICIES:
         raise ValueError(f"unknown undergrad_policy {values['undergrad_policy']!r}")
-    values["tags"] = tuple(values["tags"])
+    tags = values["tags"]
+    if not isinstance(tags, list) or not all(isinstance(t, str) for t in tags):
+        raise TypeError("profile tags are not a list of strings")
+    values["tags"] = tuple(tags)
     values["checked"] = date.fromisoformat(values["checked"])
     return LabProfile(**values)
 
@@ -102,7 +120,7 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
         elif f.name in _TUPLE_FIELDS:
             value = tuple(value)
         elif f.name == "profile":
-            value = _profile_from_json(value)
+            value = profile_from_json(value)
         changes[f.name] = value
     return replace(base, **changes)
 
@@ -110,7 +128,7 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
 # ---- file handling ----------------------------------------------------------------------
 
 
-def _back_up_corrupt(path: Path, today: date, warnings: list[str]) -> None:
+def back_up_corrupt(path: Path, today: date, warnings: list[str]) -> None:
     """Move an unusable file aside to ``<name>.corrupt-<date>`` (numeric suffix if taken)
     and record a warning naming the backup."""
     stem = f"{path.name}.corrupt-{today.isoformat()}"
@@ -123,7 +141,9 @@ def _back_up_corrupt(path: Path, today: date, warnings: list[str]) -> None:
     warnings.append(f"{path} was unreadable or corrupt; moved to {backup} and starting empty")
 
 
-def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
+def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    """Write ``payload`` as JSON via a temp file in the same directory, fsync, then
+    ``os.replace`` (a reader never sees a half-written file)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
@@ -138,9 +158,12 @@ def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
         raise
 
 
-def _load_versioned(path: Path, key: str, today: date, warnings: list[str]) -> list[Any] | None:
-    """Return the list stored under ``key``, ``None`` if the file is missing. A file that is
-    unreadable, not valid JSON, of the wrong shape or version is backed up and gives ``[]``."""
+def load_versioned[T: (list[Any], dict[str, Any])](
+    path: Path, key: str, kind: type[T], today: date, warnings: list[str]
+) -> T | None:
+    """Return the value of type ``kind`` (list or dict) stored under ``key``, ``None`` if the
+    file is missing. A file that is unreadable, not valid JSON, of the wrong shape or version
+    is backed up (a warning names the backup) and gives an empty value."""
     if not path.exists():
         return None
     try:
@@ -148,46 +171,46 @@ def _load_versioned(path: Path, key: str, today: date, warnings: list[str]) -> l
         if not isinstance(data, dict) or data.get("version") != STATE_VERSION:
             raise ValueError("unsupported state shape or version")
         values = data[key]
-        if not isinstance(values, list):
-            raise TypeError(f"{key} is not a list")
+        if not isinstance(values, kind):
+            raise TypeError(f"{key} is not a {kind.__name__}")
         return values
     except (OSError, ValueError, KeyError, TypeError):
-        _back_up_corrupt(path, today, warnings)
-        return []
+        back_up_corrupt(path, today, warnings)
+        return kind()
 
 
 def load_state(path: Path, *, today: date, warnings: list[str]) -> list[Opportunity]:
     """Read the state file. Missing file: ``[]``. Corrupt file: backed up, a message naming
     the backup is appended to ``warnings``, and ``[]`` is returned. ``today`` fills missing
     first_seen/last_checked and dates the backup name."""
-    raw_items = _load_versioned(path, "items", today, warnings)
+    raw_items = load_versioned(path, "items", list, today, warnings)
     if not raw_items:
         return []
     try:
         return [_from_json(r, today) for r in raw_items]
     except (KeyError, ValueError, TypeError, AttributeError):
-        _back_up_corrupt(path, today, warnings)
+        back_up_corrupt(path, today, warnings)
         return []
 
 
 def save_state(path: Path, items: list[Opportunity]) -> None:
     """Atomically write the state (temp file in the same directory, then ``os.replace``)."""
-    _atomic_write(path, {"version": STATE_VERSION, "items": [_to_json(i) for i in items]})
+    atomic_write_json(path, {"version": STATE_VERSION, "items": [_to_json(i) for i in items]})
 
 
 def load_dismissed(path: Path, *, today: date, warnings: list[str]) -> set[str]:
     """Read dismissed ids (``local/dismissed.json``). Missing: empty. Corrupt: backed up, empty."""
-    ids = _load_versioned(path, "dismissed", today, warnings)
+    ids = load_versioned(path, "dismissed", list, today, warnings)
     if not ids:
         return set()
     if not all(isinstance(i, str) for i in ids):
-        _back_up_corrupt(path, today, warnings)
+        back_up_corrupt(path, today, warnings)
         return set()
     return set(ids)
 
 
 def save_dismissed(path: Path, ids: set[str]) -> None:
-    _atomic_write(path, {"version": STATE_VERSION, "dismissed": sorted(ids)})
+    atomic_write_json(path, {"version": STATE_VERSION, "dismissed": sorted(ids)})
 
 
 # ---- carry-over -------------------------------------------------------------------------

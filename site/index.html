@@ -20,7 +20,7 @@
     </div>
     <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span> <input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search names, areas, papers, notes" aria-label="Search"></label>
     <button id="area" class="menu-btn tb only-faculty" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Area filter">area: all ▾</button>
-    <button id="sort" class="menu-btn tb only-faculty" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort">sort: fit ▾</button>
+    <button id="sort" class="menu-btn tb only-lists" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort">sort: fit ▾</button>
     <button id="show-all" class="toggle tb only-faculty" type="button" aria-pressed="false"></button>
     <span class="io">
       <button id="export" class="plain tb" type="button">export</button>
@@ -55,20 +55,21 @@
     <label class="field"><span>link</span><input id="entry-url" type="text" autocomplete="off" maxlength="2000" placeholder="https://…"></label>
     <label class="field"><span>note</span><textarea id="entry-note" rows="3" maxlength="5000"></textarea></label>
     <p id="entry-error" class="msg error" role="alert"></p>
-    <p class="entry-actions"><button id="entry-save" type="submit" class="plain">save</button> <button id="entry-cancel" type="button" class="plain">cancel</button> <span class="dim">Enter saves · Esc cancels · Tab next field · ←→ kind</span></p>
+    <p class="entry-actions"><button id="entry-save" type="submit" class="plain">save</button> <button id="entry-cancel" type="button" class="plain">cancel</button> <span class="dim">↑↓ fields and buttons · ←→ kind · Enter saves (or presses the button) · Esc cancels</span></p>
   </form>
 </div>
 <div id="help" class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
   <div class="dialog-box help-box" tabindex="-1" id="help-box">
     <h2 id="help-title">Keys</h2>
     <dl>
-      <dt>↑ ↓</dt><dd>move between rows (the selected row has ❯); ↑ from the first row goes up into the strips and the toolbar</dd>
+      <dt>↑ ↓</dt><dd>move between rows (the selected row has ❯); ↑ from the first row goes straight to the toolbar; ↓ from the toolbar visits the area and deadline strips on the way back to the table</dd>
       <dt>← →</dt><dd>move between the cells you can act on (prestige, name, site, email, status, not for me, notes; Programs: title, prestige, details ▸, application, not for me, notes)</dd>
       <dt>Enter</dt><dd>do what the cell says: name opens or closes the details · site, faculty page or paper opens in a new tab · email starts an email · status box goes to the next level · not for me greys the row · notes opens the note editor · prestige shows its breakdown · a name in the details jumps to that row</dd>
       <dt>Space</dt><dd>advance a status or application box, or tick not for me</dd>
       <dt>Status</dt><dd>blank → interested → emailed → replied → blank, each change dated ("emailed 9d ago"). Programs: blank → planning → applied → interview → decision</dd>
       <dt>Notes</dt><dd>Enter or Esc saves · Shift+Enter new line</dd>
       <dt>Toolbar</dt><dd>← → move between tabs, search, area, sort, show all, export, import, add entry · ↑ ↓ between the top line (issues, ? keys), the toolbar and the strips (areas, next deadlines) · ↓ from the last strip back to the table · Enter activates · Esc back to the table</dd>
+      <dt>Add entry</dt><dd>↑ ↓ move between name, kind, link, note, save and cancel (in the note, from its first or last line) · ← → choose the kind · Enter saves, or presses the focused button · Esc cancels</dd>
       <dt>Menus</dt><dd>↑ ↓ choose · Enter picks · Esc closes</dd>
       <dt>⌘Z ⌃Z</dt><dd>undo anything: status, not for me, notes, application, your entries, import, search, area, sort, show all, opening details, jumps</dd>
       <dt>⇧⌘Z ⌃Y</dt><dd>redo</dd>

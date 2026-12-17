@@ -55,6 +55,7 @@ from atelier.pipeline import (
 )
 from atelier.server import DEFAULT_PORT, AtelierServer, TrackingStore, make_server
 from atelier.state import load_dismissed, load_state, save_dismissed, save_state
+from atelier.tls import ssl_context
 
 _ID = re.compile(r"[0-9a-f]{16}")
 
@@ -73,7 +74,7 @@ def real_env(args: argparse.Namespace) -> Env:
         headers={"User-Agent": USER_AGENT},
         timeout=30.0,
         follow_redirects=True,
-        transport=CachingTransport(httpx.HTTPTransport()),
+        transport=CachingTransport(httpx.HTTPTransport(verify=ssl_context())),
     )
     now = datetime.now().astimezone()
     return Env(today=now.date(), now=now, client=client, openalex=openalex_client(), runner=runner)

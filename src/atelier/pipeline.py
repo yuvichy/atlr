@@ -71,6 +71,7 @@ from atelier.collectors.openalex import (
 from atelier.collectors.profiles import (
     BACKFILL_WARNING,
     ProfileCache,
+    follow_former_ids,
     load_profiles,
     profile_people,
     save_profiles,
@@ -848,6 +849,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         unavailable=unavailable,
         listing_urls=listing,
     )
+    items, cache = follow_former_ids(items, cache)
     run.step(FULL_STEPS[18])
     items = apply_placeholders(items, today)
     run.step(FULL_STEPS[19])

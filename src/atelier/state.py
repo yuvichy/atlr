@@ -29,6 +29,7 @@ from atelier.models import (
 )
 
 STATE_VERSION = 1
+MAX_FORMER_IDS = 16  # aliases kept per item (newest first)
 DEFAULT_STATE_PATH = Path("data/state.json")
 DEFAULT_DISMISSED_PATH = Path("local/dismissed.json")
 
@@ -259,6 +260,8 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
             value = profile_from_json(value)
         elif f.name == "extras":
             value = extras_from_json(value)
+        elif f.name == "former_ids":
+            value = _str_tuple(value, "former_ids")
         changes[f.name] = value
     return replace(base, **changes)
 
@@ -407,6 +410,14 @@ def _compatible(prev: Opportunity, cur: Opportunity) -> bool:
     return not (dated and prev.deadline != cur.deadline)
 
 
+def _former_ids(prev: Opportunity, cur: Opportunity) -> tuple[str, ...]:
+    """The ids ``cur`` was known by before: the matched previous item's id (when it differs)
+    and its own former ids, newest first, never ``cur.id``, capped at ``MAX_FORMER_IDS``."""
+    ids = dict.fromkeys((*cur.former_ids, prev.id, *prev.former_ids))
+    ids.pop(cur.id, None)
+    return tuple(ids)[:MAX_FORMER_IDS]
+
+
 def carry_over(
     previous: list[Opportunity],
     current: list[Opportunity],
@@ -422,7 +433,9 @@ def carry_over(
     items still unmatched, a canonical key URL held by exactly one previous and exactly one
     current item may match a not-yet-claimed previous item, unless the URL is in
     ``listing_urls`` or the dates differ (see ``_compatible``). A match carries first_seen
-    and dismissal and clears ``new`` (recomputed as "no match", never copied). Dismissed (by
+    and dismissal and clears ``new`` (recomputed as "no match", never copied). It also
+    records the previous id (and the previous item's former ids) in ``former_ids`` when the
+    id changed, so tracking keyed by an old id can follow the item (``_former_ids``). Dismissed (by
     id or via the matched previous item) always wins. Current items are never stale.
     Unmatched previous items are handled by ``_vanished``. Order: current items as given,
     then vanished items in previous order.
@@ -482,6 +495,7 @@ def carry_over(
                 stale=False,
                 first_seen=c.first_seen if m is None else min(c.first_seen, m.first_seen),
                 status=Status.DISMISSED if is_dismissed else c.status,
+                former_ids=c.former_ids if m is None else _former_ids(m, c),
             )
         )
 

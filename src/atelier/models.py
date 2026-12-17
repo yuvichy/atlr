@@ -145,7 +145,9 @@ class Opportunity:
     says how it was extracted (one of ORIGINS); ``general`` marks items open to all fields.
     ``departments`` lists the faculty directories (units) a person appears on; ``profile`` is
     the person's deep lab profile, if one has been made; ``extras`` the research enrichment
-    (prestige, grants, connections, digest), if any.
+    (prestige, grants, connections, digest), if any. ``former_ids`` are ids this item had in
+    earlier runs (newest first; set by ``carry_over`` when it matches a re-keyed item by URL),
+    so the page can move the user's tracking from an old id to the current one.
     """
 
     id: str
@@ -179,6 +181,7 @@ class Opportunity:
     departments: tuple[str, ...] = ()
     profile: LabProfile | None = None
     extras: Enrichment | None = None
+    former_ids: tuple[str, ...] = ()
 
 
 # ---- id contract ------------------------------------------------------------------------

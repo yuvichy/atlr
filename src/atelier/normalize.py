@@ -80,6 +80,31 @@ def _merge_pair(base: Opportunity, dup: Opportunity) -> Opportunity:
     )
 
 
+# Which copy names a merged group: directory copies first, then parsed pages, OpenAlex, AI.
+_ORIGIN_PREFERENCE = ("directory", "parser", "openalex", "ai")
+
+
+def _identity_key(item: Opportunity) -> tuple[bool, int, str, str, str]:
+    origin = item.origin if item.origin in _ORIGIN_PREFERENCE else "ai"
+    return (
+        not item.in_directory,
+        _ORIGIN_PREFERENCE.index(origin),
+        item.id,
+        item.type.value,
+        item.title,
+    )
+
+
+def _with_identity(merged: Opportunity, copies: list[Opportunity]) -> Opportunity:
+    """Give a merged group the id, type and title of its preferred copy (``_identity_key``),
+    so they never depend on the order the collectors produced the copies in. A changing id
+    orphans the user's tracking of the item, so it must be a function of the group alone."""
+    if len(copies) < 2:
+        return merged
+    best = min(copies, key=_identity_key)
+    return replace(merged, id=best.id, type=best.type, title=best.title)
+
+
 def _url_keys(item: Opportunity) -> set[str]:
     """Canonical URLs that identify the item. Labs only meet labs (their person page or
     contact page); other types meet each other whatever type each collector gave them."""
@@ -110,13 +135,18 @@ def merge_duplicates(
 
     Listing-page URLs never merge anything: those in ``listing_urls`` (e.g. the registry's
     page URLs) and any URL one source attaches to several distinct items. Order follows each
-    group's first occurrence; the first copy is the merge base.
+    group's first occurrence; the first copy is the merge base for the other single values,
+    but the id, type and title come from the preferred copy (``_with_identity``), whatever
+    the input order.
     """
     by_id: dict[str, Opportunity] = {}
+    copies: dict[str, list[Opportunity]] = {}
     for item in items:
         existing = by_id.get(item.id)
         by_id[item.id] = item if existing is None else _merge_pair(existing, item)
+        copies.setdefault(item.id, []).append(item)
     merged = list(by_id.values())
+    members = [copies[m.id] for m in merged]
 
     excluded = {f"{space}:{canonical_url(u)}" for u in listing_urls for space in ("lab", "item")}
     excluded |= _listing_keys(merged)
@@ -153,10 +183,12 @@ def merge_duplicates(
             owners[key].append(i)
 
     groups: dict[int, Opportunity] = {}
+    group_copies: dict[int, list[Opportunity]] = {}
     for i, item in enumerate(merged):
         root = find(i)
         groups[root] = item if root not in groups else _merge_pair(groups[root], item)
-    return list(groups.values())
+        group_copies.setdefault(root, []).extend(members[i])
+    return [_with_identity(g, group_copies[root]) for root, g in groups.items()]
 
 
 def apply_placeholders(items: list[Opportunity], today: date) -> list[Opportunity]:

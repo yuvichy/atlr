@@ -633,3 +633,21 @@ def profile_people(
 
     out = [_attach(i, cache.get(i.id)) if i.type is OppType.LAB else i for i in items]
     return out, cache
+
+
+def follow_former_ids(
+    items: list[Opportunity], cache: ProfileCache
+) -> tuple[list[Opportunity], ProfileCache]:
+    """Carry cached profiles across a re-key: a LAB item with no cache entry of its own takes
+    the entry of its newest former id that has one (set by ``carry_over``), attached at once,
+    so a re-keyed person keeps their profile without a new AI call."""
+    cache = dict(cache)
+    out: list[Opportunity] = []
+    for item in items:
+        if item.type is OppType.LAB and item.id not in cache:
+            old = next((cache[f] for f in item.former_ids if f in cache), None)
+            if old is not None:
+                cache[item.id] = old
+                item = _attach(item, old)
+        out.append(item)
+    return out, cache

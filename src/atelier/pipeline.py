@@ -19,7 +19,11 @@ write the site):
 3. ``carry_over`` (with ``unavailable`` = configured sources that failed, were skipped or were
    not run this run, so their items are kept rather than dropped);
 4. ``apply_placeholders``, 5. ``rank``, 6. ``apply_status``;
-7. ``save_state``, ``save_profiles``, ``write_site``; then inbox messages are marked seen and
+7. the weekly link check (``atelier.links``: only due links, own budget, cached in
+   ``data/links.json``; skipped when ``Env.links`` is None);
+8. ``save_state``, ``save_profiles``, ``write_site``; the state keeps the collectors' URLs and
+   the site gets the cached link results applied (``apply_links``: redirects replaced, broken
+   contact and lab pages dropped or replaced, ``link_status`` marks); then inbox messages are marked seen and
    the run is recorded in ``data/last_run.json`` (with the site's coverage, failures,
    check-by-hand list and warnings, which the light refresh reuses). The full-run date is
    advanced only when the sweep substantially succeeded (``_sweep_succeeded``: at least one
@@ -27,7 +31,8 @@ write the site):
 
 The light refresh re-reads only the public program pages (``collect_public``: no OpenAlex, no
 directories, no AI), updates the deadlines of items it finds again, adds new ones, recomputes
-placeholders and status and regenerates the site.
+placeholders and status, runs the link check (so links are re-checked about weekly between
+full runs) and regenerates the site. A profile backfill applies cached link results only.
 
 If ``claude`` is missing or not signed in, the AI step is recorded as the failed source
 ``AI discovery`` and the run goes on without it.
@@ -92,6 +97,7 @@ from atelier.enrich.connections import apply_connections
 from atelier.enrich.digest import digest_people
 from atelier.enrich.grants import collect_grants
 from atelier.enrich.prestige import apply_prestige
+from atelier.links import LinkCache, apply_links, check_links, load_links, save_links
 from atelier.models import (
     Coverage,
     Opportunity,
@@ -132,6 +138,11 @@ def _stale_after_backfill(warning: str) -> bool:
     return bool(_BACKFILL.fullmatch(warning)) or warning.startswith(PROFILES_LABEL)
 
 
+def _stale_link_summary(warning: str) -> bool:
+    """A saved link-check summary; a light refresh runs its own check and reports that."""
+    return warning.startswith("Link check: ")
+
+
 FULL_STEPS = (
     "collect: browser pages",
     "collect: faculty directories",
@@ -155,6 +166,7 @@ FULL_STEPS = (
     "placeholders",
     "rank",
     "status",
+    "check links",
     "save state and profiles",
     "write site",
 )
@@ -164,6 +176,7 @@ LIGHT_STEPS = (
     "placeholders",
     "rank",
     "status",
+    "check links",
     "save state",
     "write site",
 )
@@ -190,6 +203,7 @@ class Paths:
     lock: Path
     openalex_key: Path
     needs_human: Path
+    links: Path
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -208,6 +222,7 @@ class Paths:
             lock=root / "data" / "run.lock",
             openalex_key=root / "local" / "openalex_key",
             needs_human=root / QUEUE_FILE,
+            links=root / "data" / "links.json",
         )
 
 
@@ -215,7 +230,9 @@ class Paths:
 class Env:
     """The outside world. ``client`` fetches pages and grant APIs (generic User-Agent),
     ``openalex`` talks to OpenAlex (``openalex_keyed``: it sends an API key, so the larger
-    budget applies); ``runner`` is the AI step (None: disabled, ``--no-ai``).
+    budget applies); ``runner`` is the AI step (None: disabled, ``--no-ai``);
+    ``links`` is the link checker's client (None: no link check, cached results still apply);
+    ``clock`` is a monotonic clock (link-check spacing and time budget).
     ``setup_warnings`` (e.g. a key file readable by others) are shown on the Coverage tab.
     ``browser`` is the opt-in Chrome step for ``fetch = "browser"`` sources (None: off)."""
 
@@ -230,6 +247,8 @@ class Env:
     openalex_keyed: bool = False
     setup_warnings: list[str] = field(default_factory=list)
     browser: BrowserStep | None = None
+    links: httpx.Client | None = None
+    clock: Callable[[], float] = time.monotonic
 
 
 # ---- AI runner guard -------------------------------------------------------------------------
@@ -474,6 +493,47 @@ def _known_urls(items: Iterable[Opportunity]) -> set[str]:
         for i in items
         for u in (*i.source_urls, *([i.contact_url] if i.contact_url else []))
     }
+
+
+def _check_links(
+    paths: Paths, env: Env, items: list[Opportunity], failed: list[str], warnings: list[str]
+) -> None:
+    """The weekly link check (``atelier.links``): only due links, within its own budget,
+    guarded like every step (reading and writing the cache included); results are cached in
+    ``data/links.json``."""
+    client = env.links
+    if client is None:
+        return
+
+    def check() -> None:
+        cache = load_links(paths.links, today=env.today, warnings=warnings)
+        found = check_links(
+            client, items, cache, env.today, warnings=warnings, sleep=env.sleep, clock=env.clock
+        )
+        save_links(paths.links, found)
+
+    _guard("Link check", check, None, failed, warnings)
+
+
+def _site_items(
+    paths: Paths,
+    items: list[Opportunity],
+    today: date,
+    failed: list[str],
+    warnings: list[str],
+) -> list[Opportunity]:
+    """The items as the site shows them: cached link results applied (``apply_links``). A
+    corrupt cache is moved aside with a warning; an unreadable one (OSError) becomes the
+    failed step "Link results" and the site is written without link results."""
+    no_cache: LinkCache = {}
+    cache, _ = _guard(
+        "Link results",
+        lambda: load_links(paths.links, today=today, warnings=warnings),
+        no_cache,
+        failed,
+        warnings,
+    )
+    return apply_links(items, cache)
 
 
 @dataclass
@@ -965,16 +1025,19 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     items = rank(items, profile)
     run.step(FULL_STEPS[21])
     items = apply_status(items, today)
-
     run.step(FULL_STEPS[22])
+    _check_links(paths, env, items, run.failed, run.warnings)
+
+    run.step(FULL_STEPS[23])
     save_state(paths.state, items)
     save_profiles(paths.profiles, cache)
-    run.step(FULL_STEPS[23])
+    run.step(FULL_STEPS[24])
     needs_check = [
         (s.name, s.url) for s in sources if s.kind is not OppType.LAB and s.name in run.unread
     ]
+    site_items = _site_items(paths, items, today, run.failed, run.warnings)
     index = write_site(
-        items,
+        site_items,
         coverage=run.coverage,
         failed=run.failed,
         needs_check=needs_check,
@@ -1023,12 +1086,14 @@ def regenerate_site(
     last = load_last_run(paths.last_run, today=today, warnings=saved) or LastRun()
     all_failed = list(last.failed)
     _add(all_failed, *failed)
+    link_warnings: list[str] = []
+    site_items = _site_items(paths, items, today, all_failed, link_warnings)
     index = write_site(
-        items,
+        site_items,
         coverage=last.coverage,
         failed=all_failed,
         needs_check=last.needs_check,
-        warnings=[w for w in last.warnings if not drop(w)] + saved + warnings,
+        warnings=[w for w in last.warnings if not drop(w)] + saved + warnings + link_warnings,
         out_dir=paths.site,
         now=now,
         health=feed_health(paths),
@@ -1084,8 +1149,10 @@ def run_light(paths: Paths, env: Env) -> Path:
     env.log(LIGHT_STEPS[4])
     items = apply_status(items, today)
     env.log(LIGHT_STEPS[5])
-    save_state(paths.state, items)
+    _check_links(paths, env, items, failed, warnings)
     env.log(LIGHT_STEPS[6])
+    save_state(paths.state, items)
+    env.log(LIGHT_STEPS[7])
     saved: list[str] = []
     last = load_last_run(paths.last_run, today=today, warnings=saved)
     when = f"last full sweep {last.full.isoformat()}" if last and last.full else "no full run yet"
@@ -1094,7 +1161,13 @@ def run_light(paths: Paths, env: Env) -> Path:
         "faculty, OpenAlex and AI results are from the last full run"
     )
     index, last_run = regenerate_site(
-        paths, items, saved + warnings, today=today, now=env.now, failed=failed
+        paths,
+        items,
+        saved + warnings,
+        today=today,
+        now=env.now,
+        failed=failed,
+        drop=_stale_link_summary,
     )
     save_last_run(paths.last_run, replace(last_run, light=today))
     return index

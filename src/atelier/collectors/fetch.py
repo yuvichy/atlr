@@ -24,6 +24,7 @@ import httpx
 from selectolax.lexbor import LexborHTMLParser
 
 from atelier.models import SourceFailure
+from atelier.tls import ssl_context
 
 USER_AGENT = "research-atelier/0.1"
 DEFAULT_DELAY = 1.0
@@ -53,7 +54,12 @@ def page_text(html: str) -> str:
 
 def make_client() -> httpx.Client:
     """HTTP client with a generic User-Agent and no personal details."""
-    return httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=30.0, follow_redirects=True)
+    return httpx.Client(
+        headers={"User-Agent": USER_AGENT},
+        timeout=30.0,
+        follow_redirects=True,
+        verify=ssl_context(),
+    )
 
 
 class RobotsDisallowed(SourceFailure):

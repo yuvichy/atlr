@@ -77,6 +77,7 @@ def extras_json(extras: Enrichment | None) -> dict[str, Any] | None:
 def _item_json(item: Opportunity) -> dict[str, Any]:
     out: dict[str, Any] = _plain(item)
     out["extras"] = extras_json(item.extras)
+    out["link_status"] = dict(item.link_status)
     return out
 
 
@@ -151,8 +152,10 @@ def write_site(
     All items are written, whatever their status (active, past, dismissed), stale or maybe;
     the UI decides where each one appears. Each item carries its ``departments`` and deep
     ``profile`` (or null) and its ``extras`` (prestige, grants, connections, digest; or null,
-    see ``extras_json``); ``coverage`` lists every unit swept; ``health`` holds feed-health
-    items such as "N pages need a human click". Output is deterministic apart
+    see ``extras_json``) and its ``link_status`` (``{url: status}`` for links the link check
+    found broken, wrong-landing or bot-blocked; ``{}`` otherwise); ``coverage`` lists every
+    unit swept; ``health`` holds feed-health items such as "N pages need a human click".
+    Output is deterministic apart
     from ``generated_at``: keys are sorted, items are ordered by ``_sort_key`` and coverage rows
     by unit.
     """

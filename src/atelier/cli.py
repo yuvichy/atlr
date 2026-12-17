@@ -55,6 +55,7 @@ from atelier.collectors.openalex import load_api_key
 from atelier.collectors.openalex import make_client as openalex_client
 from atelier.collectors.public import load_sources
 from atelier.install import InstallConfig, Launchctl, install, uninstall
+from atelier.links import make_link_client
 from atelier.models import Status
 from atelier.normalize import apply_status
 from atelier.pipeline import (
@@ -73,6 +74,7 @@ from atelier.pipeline import (
 )
 from atelier.server import DEFAULT_PORT, AtelierServer, TrackingStore, make_server
 from atelier.state import load_dismissed, load_state, save_dismissed, save_state
+from atelier.tls import ssl_context
 
 _ID = re.compile(r"[0-9a-f]{16}")
 
@@ -81,8 +83,9 @@ _ID = re.compile(r"[0-9a-f]{16}")
 
 
 def real_env(args: argparse.Namespace) -> Env:
-    """Real HTTP clients (generic User-Agent; page GETs cached for the run; OpenAlex with the
-    optional API key from ``OPENALEX_API_KEY`` or ``local/openalex_key``) and the sandboxed
+    """Real HTTP clients (generic User-Agent, TLS with the bundled intermediates; page GETs
+    cached for the run; a separate link-check client; OpenAlex with the optional API key from
+    ``OPENALEX_API_KEY`` or ``local/openalex_key``) and the sandboxed
     ``claude`` runner (absolute path from ``--claude`` or PATH), unless ``--no-ai``."""
     runner = None
     if not getattr(args, "no_ai", False):
@@ -92,7 +95,7 @@ def real_env(args: argparse.Namespace) -> Env:
         headers={"User-Agent": USER_AGENT},
         timeout=30.0,
         follow_redirects=True,
-        transport=CachingTransport(httpx.HTTPTransport()),
+        transport=CachingTransport(httpx.HTTPTransport(verify=ssl_context())),
     )
     now = datetime.now().astimezone()
     warnings: list[str] = []
@@ -107,6 +110,7 @@ def real_env(args: argparse.Namespace) -> Env:
         client=client,
         openalex=openalex_client(key),
         runner=runner,
+        links=make_link_client(),
         openalex_keyed=key is not None,
         setup_warnings=warnings,
         browser=_browser(args, root),

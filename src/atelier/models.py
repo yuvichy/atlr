@@ -150,6 +150,8 @@ class Opportunity:
     so the page can move the user's tracking from an old id to the current one.
     ``source_snapshot`` is the date of the Wayback Machine snapshot the item was read from when
     the live page was walled (None: read live); such an item is unconfirmed (``from_snapshot``).
+    ``link_status`` holds ``(url, status)`` pairs for links the link check found broken,
+    wrong-landing or bot-blocked (``atelier.links.apply_links``; set only for the site data).
     """
 
     id: str
@@ -185,6 +187,7 @@ class Opportunity:
     extras: Enrichment | None = None
     former_ids: tuple[str, ...] = ()
     source_snapshot: date | None = None
+    link_status: tuple[tuple[str, str], ...] = ()
 
 
 def from_snapshot(item: Opportunity, taken: date, today: date) -> Opportunity:

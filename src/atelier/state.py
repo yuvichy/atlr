@@ -114,6 +114,16 @@ def _str_tuple(value: object, what: str) -> tuple[str, ...]:
     return tuple(_text(v, what) for v in _list(value, what))
 
 
+def _pairs(value: object, what: str) -> tuple[tuple[str, str], ...]:
+    out: list[tuple[str, str]] = []
+    for raw in _list(value, what):
+        pair = _str_tuple(raw, what)
+        if len(pair) != 2:
+            raise ValueError(f"{what} entry is not a [url, status] pair")
+        out.append((pair[0], pair[1]))
+    return tuple(out)
+
+
 def _quote(raw: object) -> Quote:
     obj = _obj(raw, "quote")
     return Quote(_text(obj["text"], "quote text"), _text(obj["url"], "quote url"))
@@ -262,6 +272,8 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
             value = extras_from_json(value)
         elif f.name == "former_ids":
             value = _str_tuple(value, "former_ids")
+        elif f.name == "link_status":
+            value = _pairs(value, "link_status")
         changes[f.name] = value
     return replace(base, **changes)
 

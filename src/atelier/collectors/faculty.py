@@ -324,11 +324,32 @@ def _union(values: list[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(values))
 
 
+def _site(url: str) -> str:
+    host = (urlsplit(url).hostname or "").lower()
+    return host.removeprefix("www.")
+
+
+def _own_site(card: _Card) -> bool:
+    """The card links a page on its own listing's site (a department's own directory), not a
+    page on another site that a secondary listing points to (often a guessed slug)."""
+    return card.url is not None and _site(card.url) == _site(card.source.url)
+
+
+def _primary(group: list[_Card]) -> _Card:
+    """The card that names the record: the first own-site linked card, else the first linked
+    card, else the first card. Deterministic for a given registry order, and the own-site rule
+    makes it independent of which listing comes first."""
+    linked = [c for c in group if c.url]
+    own = [c for c in linked if _own_site(c)]
+    return (own or linked or group)[0]
+
+
 def _record(group: list[_Card], today: date) -> Opportunity:
-    """One LAB record: the first linked card gives the name, contact page and id."""
-    primary = next((c for c in group if c.url), group[0])
+    """One LAB record: the primary card (``_primary``) gives the name, contact page and id;
+    its link is the first source URL, then the others in registry order."""
+    primary = _primary(group)
     urls: dict[str, str] = {}
-    for card in group:
+    for card in (primary, *group):
         if card.url:
             urls.setdefault(canonical_url(card.url), card.url)
     if primary.url:

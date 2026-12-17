@@ -22,9 +22,17 @@ import httpx
 INTERMEDIATES = Path(__file__).resolve().parent / "certs" / "intermediates.pem"
 
 
-@cache
-def ssl_context() -> ssl.SSLContext:
-    """httpx's default verifying context (certifi) with the bundled intermediates added."""
+def build_context() -> ssl.SSLContext:
+    """httpx's default verifying context (certifi) with the bundled intermediates added.
+    Partial-chain trust is switched off (Python 3.13+ turns it on by default), so a bundled
+    intermediate is never a trust anchor itself: every chain must end at a certifi root."""
     ctx = httpx.create_ssl_context()
     ctx.load_verify_locations(cafile=str(INTERMEDIATES))
+    ctx.verify_flags &= ~ssl.VERIFY_X509_PARTIAL_CHAIN
     return ctx
+
+
+@cache
+def ssl_context() -> ssl.SSLContext:
+    """The shared context (``build_context``), built once."""
+    return build_context()

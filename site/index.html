@@ -5,62 +5,56 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Research atelier</title>
+<title>research-atelier</title>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <header class="top">
-  <div class="wrap">
-    <h1>Research atelier</h1>
-    <p id="updated" class="muted"></p>
+  <p class="headline"><span class="brand">research-atelier</span><span id="updated" class="dim"></span><button id="issues" class="issues" type="button" hidden></button><button id="help-open" class="help-open dim" type="button" tabindex="-1">? keys</button></p>
+  <div class="tabs" role="tablist" aria-label="Views">
+    <button id="tab-faculty" class="tab" role="tab" type="button" tabindex="-1" aria-selected="true" aria-controls="panel-faculty" data-tab="faculty">Faculty</button>
+    <button id="tab-programs" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-programs" data-tab="programs">Programs</button>
+    <button id="tab-coverage" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-coverage" data-tab="coverage">Coverage</button>
+  </div>
+  <div class="toolbar" id="toolbar">
+    <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span> <input id="search" type="search" autocomplete="off" spellcheck="false" placeholder="search names, areas, papers" aria-label="Search"></label>
+    <label class="only-faculty"><span class="dim">area</span> <select id="area" aria-label="Area"></select></label>
+    <button id="show-all" class="toggle only-faculty" type="button" aria-pressed="false"></button>
+    <button id="show-hidden" class="toggle only-faculty" type="button" aria-pressed="false"></button>
+    <span class="io only-faculty">
+      <button id="export" class="plain" type="button">export</button>
+      <button id="import" class="plain" type="button">import</button>
+      <input id="import-file" type="file" accept=".json,application/json" hidden>
+    </span>
+    <span id="msg" class="msg" role="status" aria-live="polite"></span>
   </div>
 </header>
-<main class="wrap">
-  <details id="banner" class="banner" hidden>
-    <summary id="banner-summary"></summary>
-    <div id="banner-body"></div>
-  </details>
-
-  <section class="filters" aria-label="Filters">
-    <label>Type <select id="f-type"></select></label>
-    <label>Field <select id="f-field"></select></label>
-    <label>Term <select id="f-term"></select></label>
-    <label class="grow">Search <input id="f-text" type="search" placeholder="title, tag, person, paper..."></label>
-    <span id="showing" class="muted" aria-live="polite"></span>
-  </section>
-
-  <section aria-labelledby="h-best">
-    <h2 id="h-best">Best for you</h2>
-    <div id="best" class="best"></div>
-  </section>
-
-  <section aria-labelledby="h-timeline">
-    <h2 id="h-timeline">Timeline</h2>
-    <p class="legend muted">
-      <span class="date-chip kind-real">Deadline</span>
-      <span class="date-chip kind-unconfirmed">Deadline unconfirmed</span>
-      <span class="date-chip kind-placeholder">Suggested date (not a real deadline)</span>
-      <span class="date-chip kind-event">Event date</span>
-    </p>
-    <ol id="timeline" class="timeline"></ol>
-  </section>
-
-  <section aria-labelledby="h-people">
-    <h2 id="h-people">Suggested contacts</h2>
-    <div id="people" class="people"></div>
-    <button id="people-more" class="more" type="button" hidden></button>
-  </section>
-
-  <details id="past" class="archive">
-    <summary id="past-summary">Past</summary>
-    <ol id="past-list" class="timeline"></ol>
-  </details>
-
-  <details id="dismissed" class="archive">
-    <summary id="dismissed-summary">Dismissed</summary>
-    <ol id="dismissed-list" class="timeline"></ol>
-  </details>
+<main>
+  <section id="panel-faculty" class="panel" role="tabpanel" aria-labelledby="tab-faculty"></section>
+  <section id="panel-programs" class="panel" role="tabpanel" aria-labelledby="tab-programs" hidden></section>
+  <section id="panel-coverage" class="panel" role="tabpanel" aria-labelledby="tab-coverage" hidden></section>
 </main>
+<footer class="keys dim" aria-hidden="true">↑↓ rows · ←→ cells · ⏎ open / toggle · space toggle box · / search · esc back · tab next view · ? all keys</footer>
+<div id="help" class="help" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
+  <div class="help-box" tabindex="-1" id="help-box">
+    <h2 id="help-title">Keys</h2>
+    <dl>
+      <dt>↑ ↓</dt><dd>move between rows (the selected row has ❯)</dd>
+      <dt>← →</dt><dd>move between cells you can act on: name, site, email, the four status boxes</dd>
+      <dt>Enter</dt><dd>do what the cell says: name opens or closes the details · site, faculty page or paper opens in a new tab · email starts an email · status box puts or removes an X</dd>
+      <dt>Space</dt><dd>put or remove an X in a status box</dd>
+      <dt>Home End</dt><dd>first or last row</dd>
+      <dt>PgUp PgDn</dt><dd>jump 10 rows</dd>
+      <dt>/</dt><dd>search (Enter or Esc goes back to the table, keeping the search)</dd>
+      <dt>Esc</dt><dd>leave the search box or toolbar · close the open details · close this help</dd>
+      <dt>Tab ⇧Tab</dt><dd>next or previous view (Faculty, Programs, Coverage) while in the table; in the search box and toolbar Tab moves focus as usual</dd>
+      <dt>?</dt><dd>show or hide this help</dd>
+      <dt>Mouse</dt><dd>clicking a cell selects it and does the same as Enter</dd>
+    </dl>
+    <p class="dim">Interested / Emailed / Replied / Not for me are saved only in this browser (localStorage). Nothing is sent anywhere. Use export / import to back them up. "Not for me" rows are hidden until you choose "show hidden".</p>
+    <p class="dim">Press Esc or ? to close.</p>
+  </div>
+</div>
 <script src="data.js"></script>
 <script src="app.js"></script>
 </body>

@@ -109,7 +109,14 @@ a[target="_blank"]::after { content: " \2197"; }
 .search:focus-within { background: var(--card-focus); box-shadow: var(--shadow-1); }
 .search input::placeholder { color: var(--text-3); }
 .search input::-webkit-search-cancel-button { display: none; }
-.bar-end { margin-left: auto; display: inline-flex; align-items: center; gap: var(--s-3); }
+.bar-end { margin-left: auto; display: inline-flex; align-items: center; gap: var(--s-3); min-width: 0; flex: 0 1 auto; }
+/* Narrow windows: the search and the quiet text on the right shrink; ⋯ never leaves the screen. */
+.bar > * { flex-shrink: 0; }
+.bar > .search { flex: 0 1 36ch; min-width: 14ch; }
+.bar > .bar-end { flex-shrink: 1; }
+.bar-end > * { flex-shrink: 0; }
+.bar-end > .updated, .bar-end > .disk-note { flex-shrink: 1; min-width: 2ch; overflow: hidden; text-overflow: ellipsis; }
+.bar-end > .disk-note { min-width: 4ch; }
 .updated { color: var(--text-3); font-size: 12px; }
 .issues { color: var(--red-text); }
 .issues::before, .disk-note::before { content: "\25CF  "; color: var(--red); }
@@ -360,6 +367,8 @@ col.c-mark { width: 3ch; } col.c-cstatus { width: 10ch; } col.c-unit { width: 44
 .entry-actions .hint { margin-left: auto; }
 
 @media (max-width: 1100px) {
+  .bar { gap: var(--s-3); padding: 0 var(--s-4); }
+  .brand { display: none; }
   body.drawer-open main { padding-right: var(--s-5); }
   .drawer { width: min(var(--drawer-w), calc(100vw - 16px)); }
 }

@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import date
 from email import policy
 from email.message import MIMEPart
-from email.utils import parsedate_to_datetime
+from email.utils import parseaddr, parsedate_to_datetime
 from pathlib import Path
 
 from atelier.collectors.fetch import page_text
@@ -35,6 +35,7 @@ SEEN_FILE = ".seen.json"
 SUFFIXES = (".eml", ".txt")
 MAX_TEXT_CHARS = 200_000  # characters of body text kept per message
 MAX_FILE_BYTES = 25_000_000  # larger files (huge attachments) are skipped unread
+_STUB_RATIO = 0.2  # plain alternative shorter than this share of the HTML text is a stub
 _HEADER = re.compile(r"(subject|from|date|to|cc|sent)\s*:\s*(.*)", re.IGNORECASE)
 
 
@@ -63,9 +64,14 @@ def inbox_source(msg: InboxMessage) -> Source:
     ``kind`` is POSITION because listserv announcements are mostly RA, internship and
     fellowship postings; the extraction step still assigns each item its own type. ``url`` is
     an ``inbox:<hash>`` pseudo-URL (stable per message, no local path); it is not fetchable.
+
+    ``name`` is copied into published records, so it carries only the sender's display name
+    (``"listserv: <display name>"``) or the fixed ``"listserv"``; never an address, since a
+    forwarded email's From is the user's own address. The full sender stays on ``msg``.
     """
+    display = " ".join(parseaddr(msg.sender)[0].split())
     return Source(
-        name=f"listserv: {msg.sender}",
+        name=f"listserv: {display}" if display and "@" not in display else "listserv",
         url=f"inbox:{msg.content_hash[:16]}",
         kind=OppType.POSITION,
         gated=False,
@@ -99,10 +105,13 @@ def read_inbox(
 
 
 def mark_seen(inbox_dir: Path, msgs: Iterable[InboxMessage]) -> None:
-    """Record ``msgs`` as processed (union with what is already recorded)."""
+    """Record ``msgs`` as processed (union with what is already recorded). Creates the inbox
+    directory if it is missing."""
     hashes = {m.content_hash for m in msgs}
     if not hashes:
         return
+    inbox_dir.mkdir(parents=True, exist_ok=True)
+    # A corrupt or malformed seen file contributes nothing and is overwritten here.
     hashes |= _load_seen(inbox_dir, [])
     target = inbox_dir / SEEN_FILE
     tmp = target.with_suffix(".tmp")
@@ -153,13 +162,45 @@ def _parse_eml(raw: bytes) -> tuple[str, str, date | None, str]:
     msg = email.message_from_bytes(raw, policy=policy.default)
     subject = " ".join(str(msg.get("Subject", "")).split()) or "(no subject)"
     sender = " ".join(str(msg.get("From", "")).split()) or "unknown"
-    plain = msg.get_body(preferencelist=("plain",))
-    text = _part_text(plain).strip() if plain is not None else ""
-    if not text:
-        html = msg.get_body(preferencelist=("html",))
-        if html is not None:
-            text = page_text(_part_text(html))
-    return subject, sender, _parse_date(str(msg.get("Date", ""))), text
+    return subject, sender, _parse_date(str(msg.get("Date", ""))), _body_text(msg)
+
+
+def _body_text(part: MIMEPart) -> str:
+    """Readable text of a MIME tree.
+
+    * multipart/alternative: one representation. Plain is preferred unless it is blank or
+      under ``_STUB_RATIO`` of the rich (HTML) text's length ("view this in a browser").
+    * other multiparts (mixed, related, ...): every non-attachment body part, in order, so an
+      HTML body followed by a plain listserv footer keeps both.
+    * message/rfc822 (a forwarded email, inline or attached): its body, parsed recursively.
+    * text/plain, text/html (through ``page_text``); anything else contributes nothing.
+    """
+    ctype = part.get_content_type()
+    if ctype == "message/rfc822":
+        inner = part.get_payload()
+        first = inner[0] if isinstance(inner, list) and inner else None
+        return _body_text(first) if isinstance(first, MIMEPart) else ""
+    if ctype == "multipart/alternative":
+        children = [c for c in part.iter_parts() if not c.is_attachment()]
+        plain = next((c for c in children if c.get_content_type() == "text/plain"), None)
+        rich = [c for c in children if c is not plain]
+        plain_text = _body_text(plain).strip() if plain is not None else ""
+        rich_text = _body_text(rich[-1]).strip() if rich else ""
+        if plain_text and len(plain_text) >= _STUB_RATIO * len(rich_text):
+            return plain_text
+        return rich_text or plain_text
+    if part.is_multipart():
+        texts = (
+            _body_text(c)
+            for c in part.iter_parts()
+            if c.get_content_type() == "message/rfc822" or not c.is_attachment()
+        )
+        return "\n\n".join(t for t in (t.strip() for t in texts) if t)
+    if ctype == "text/plain":
+        return _part_text(part)
+    if ctype == "text/html":
+        return page_text(_part_text(part))
+    return ""
 
 
 def _part_text(part: MIMEPart) -> str:
@@ -173,7 +214,10 @@ def _part_text(part: MIMEPart) -> str:
 
 def _parse_txt(raw: bytes) -> tuple[str, str, date | None, str]:
     """A pasted email: an optional leading ``Subject:`` / ``From:`` / ``Date:`` block (``To``,
-    ``Cc`` and ``Sent`` are tolerated), a blank line, then the body."""
+    ``Cc`` and ``Sent`` are tolerated), a blank line, then the body.
+
+    The block counts only if it ends at a blank line or the end of the file; otherwise the
+    lines are body text that merely look like headers ("Date: Thursday ...\\nTime: 4pm")."""
     lines = raw.decode("utf-8-sig", errors="replace").splitlines()
     headers: dict[str, str] = {}
     i = 0
@@ -181,8 +225,10 @@ def _parse_txt(raw: bytes) -> tuple[str, str, date | None, str]:
         key = match.group(1).lower()
         headers.setdefault("date" if key == "sent" else key, match.group(2).strip())
         i += 1
-    if headers and i < len(lines) and not lines[i].strip():
-        i += 1
+    if i < len(lines) and lines[i].strip():
+        headers, i = {}, 0  # not a header block: keep every line as body
+    elif headers and i < len(lines):
+        i += 1  # skip the blank separator
     subject = headers.get("subject") or "(pasted email)"
     sender = headers.get("from") or "unknown"
     return subject, sender, _parse_date(headers.get("date", "")), "\n".join(lines[i:])

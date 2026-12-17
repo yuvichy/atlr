@@ -67,6 +67,8 @@ def _to_json(item: Opportunity) -> dict[str, Any]:
     return _plain(item)
 
 
+# Added after profiles were first stored: missing in older files, read as None.
+_OPTIONAL_PROFILE_FIELDS = frozenset({"email"})
 _PROFILE_TEXT_FIELDS = tuple(
     f.name for f in fields(LabProfile) if f.name not in ("tags", "undergrad_policy", "checked")
 )
@@ -85,7 +87,10 @@ def profile_from_json(raw: object) -> LabProfile | None:
         return None
     if not isinstance(raw, dict):
         raise TypeError("profile is not an object")
-    values: dict[str, Any] = {f.name: raw[f.name] for f in fields(LabProfile)}
+    values: dict[str, Any] = {
+        f.name: raw.get(f.name) if f.name in _OPTIONAL_PROFILE_FIELDS else raw[f.name]
+        for f in fields(LabProfile)
+    }
     for name in _PROFILE_TEXT_FIELDS:
         if values[name] is not None and not isinstance(values[name], str):
             raise TypeError(f"profile {name} is not a string")

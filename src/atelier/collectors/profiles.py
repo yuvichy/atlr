@@ -7,15 +7,22 @@ strict eligibility rule. Its answer is data only and is checked before anything 
 
 * Every quote (``own_words``, ``undergrad_quote``, ``strict_rule_quote``) must appear in the
   text of its https URL, fetched by us with ``fetch`` (whitespace- and case-normalised
-  containment, linear time). Otherwise the quote and its URL are dropped. Each distinct page
+  containment, linear time). Otherwise the quote and its URL are dropped. The quote shown is
+  the page's own text for the matched span (its casing and spelling, whitespace collapsed),
+  with "…" when it was capped. Each distinct page
   (canonical URL) is fetched at most once per run; a page that cannot be fetched, or is on a
   host in ``blocked_hosts``, makes its quotes unverifiable (dropped, counted in one warning).
-* ``undergrad_policy`` is "welcomes" or "no" only with a verified ``undergrad_quote`` (the
-  model's label is trusted once its quote is verified); otherwise "not_mentioned".
+* ``own_words``, ``strict_rule_quote`` and an ``undergrad_quote`` labelled "no" must also be on
+  a page whose host is the person's faculty-page host, the ``lab_url`` host, or
+  ``uchicago.edu`` (any subdomain); otherwise they are dropped unfetched, so another lab's
+  refusal or rule is never pinned on this person.
+* ``undergrad_policy``: "no" when the model labels a verified, host-checked quote as an
+  explicit refusal; "welcomes" for any other verified ``undergrad_quote`` (any host: a lab that
+  mentions undergraduates is shown with its quote); "not_mentioned" when no quote is verified.
 * ``email`` must appear on the person's faculty page (``contact_url``) or lab page
   (``lab_url``) as already fetched for quote checks (no page is fetched just for an email), and
-  its local part must contain the person's first or last name. It fills ``contact_email`` only
-  when the item has none (``LabProfile`` has no email field, so it is not cached).
+  its local part must contain the person's first or last name. It is stored in the profile
+  (so cached runs keep it) and fills ``contact_email`` when the item has none.
 * URLs must be plain https (Task 8's ``_https_host`` rules, no Cc/Cf characters, at most
   ``MAX_URL`` characters). ``lab_url`` may be on any host.
 * ``summary`` is kept even when quotes fail (the site labels it AI-written). Displayed text has
@@ -31,6 +38,7 @@ citizenship, pay, exclusions or any other personal detail.
 """
 
 import json
+import unicodedata
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
@@ -52,7 +60,6 @@ from atelier.collectors.discovery import (
 )
 from atelier.collectors.public import _belongs_to, _name_key
 from atelier.models import (
-    UNDERGRAD_POLICIES,
     LabProfile,
     Opportunity,
     OppType,
@@ -117,16 +124,79 @@ def save_profiles(path: Path, cache: ProfileCache) -> None:
 # ---- text helpers -------------------------------------------------------------------------
 
 
-def _norm(text: str) -> str:
-    """Cc/Cf removed, whitespace collapsed, casefolded (linear)."""
-    return " ".join(clean_text(text).split()).casefold()
+def _is_dropped(ch: str) -> bool:
+    return unicodedata.category(ch) in ("Cc", "Cf")
+
+
+@dataclass(frozen=True)
+class _Normalised:
+    """``source`` and its normal form ``text``: whitespace runs as one space (none at the
+    ends), other Cc/Cf characters removed, casefolded. Built with C-speed string methods; the
+    table is computed from the distinct characters of ``source`` only."""
+
+    source: str
+    text: str
+
+    @classmethod
+    def of(cls, source: str) -> "_Normalised":
+        table = {
+            ord(ch): " " if ch.isspace() else None
+            for ch in set(source)
+            if ch.isspace() or _is_dropped(ch)
+        }
+        return cls(source, " ".join(source.translate(table).split()).casefold())
+
+    def source_span(self, start: int, end: int) -> str:
+        """The slice of ``source`` that ``text[start:end]`` came from. Walks ``source`` once,
+        up to the end of the match (casefolding one character at a time)."""
+        pos = 0  # characters of ``text`` produced so far
+        first = -1
+        pending_space = False
+        for i, ch in enumerate(self.source):
+            if ch.isspace():
+                pending_space = pos > 0
+                continue
+            if _is_dropped(ch):
+                continue
+            if pending_space:
+                pos += 1  # the single space this whitespace run became
+                pending_space = False
+            pos += len(ch.casefold())
+            if first < 0 and pos > start:
+                first = i
+            if pos >= end:
+                return self.source[first : i + 1]
+        return self.source[first:]  # pragma: no cover - the match lies inside ``text``
+
+
+def _needle(quote: str) -> tuple[str, bool]:
+    """The normalised quote, capped at ``MAX_QUOTE``, and whether it was capped. Only a bounded
+    prefix of the model's text is normalised."""
+    head = quote[: MAX_QUOTE * 8]
+    text = _Normalised.of(head).text
+    capped = len(text) > MAX_QUOTE or len(head) < len(quote)
+    return text[:MAX_QUOTE].rstrip(), capped
+
+
+def _span(quote: str, page: _Normalised) -> str | None:
+    needle, capped = _needle(quote)
+    start = page.text.find(needle) if needle else -1
+    if start < 0:
+        return None
+    shown = " ".join(clean_text(page.source_span(start, start + len(needle))).split())
+    return f"{shown}…" if capped else shown
+
+
+def match_quote(quote: str, page_text: str) -> str | None:
+    """The page's own text for ``quote`` (whitespace- and case-insensitive, Cc/Cf ignored),
+    whitespace collapsed, with "…" when the quote was capped at ``MAX_QUOTE``; None when the
+    quote is empty or not on the page. Linear in the input."""
+    return _span(quote, _Normalised.of(page_text))
 
 
 def verify_quote(quote: str, page_text: str) -> bool:
-    """True when ``quote`` (non-empty after normalising) appears in ``page_text``, both
-    whitespace- and case-normalised with Cc/Cf characters removed. Linear in the input."""
-    needle = _norm(quote)
-    return bool(needle) and needle in _norm(page_text)
+    """True when ``match_quote`` finds ``quote`` on the page."""
+    return match_quote(quote, page_text) is not None
 
 
 def _display(value: object, limit: int) -> str | None:
@@ -195,6 +265,11 @@ def _blocked(url: str, blocked_hosts: frozenset[str]) -> bool:
     return any(host == b or host.endswith(f".{b}") for b in blocked_hosts)
 
 
+def _host_ok(url: str, hosts: frozenset[str]) -> bool:
+    host = _https_host(url) or ""
+    return host in hosts or host == "uchicago.edu" or host.endswith(".uchicago.edu")
+
+
 @dataclass
 class _Pages:
     """Pages fetched for verification this run, keyed by canonical URL (fetched once each)."""
@@ -202,8 +277,9 @@ class _Pages:
     fetch: Callable[[str], str]
     blocked_hosts: frozenset[str]
     raw: dict[str, str | None] = field(default_factory=dict)
-    text: dict[str, str] = field(default_factory=dict)
+    text: dict[str, _Normalised] = field(default_factory=dict)
     failed_pages: int = 0
+    off_host_quotes: int = 0
     failed_quotes: int = 0
     blocked_quotes: int = 0
     missing_quotes: int = 0
@@ -226,10 +302,16 @@ class _Pages:
         """The raw page if it was fetched this run; never fetches."""
         return None if url is None else self.raw.get(canonical_url(url))
 
-    def verified(self, quote: object, url: object) -> tuple[str, str] | None:
-        """``(quote, url)`` when the quote is on its page, else None (counted)."""
-        text, link = _display(quote, MAX_QUOTE), _url(url)
-        if text is None or link is None:
+    def verified(
+        self, quote: object, url: object, hosts: frozenset[str] | None = None
+    ) -> tuple[str, str] | None:
+        """``(page text of the quote, url)`` when the quote is on its page, else None (counted).
+        With ``hosts`` the page must be on one of them or on uchicago.edu (else not fetched)."""
+        link = _url(url)
+        if not isinstance(quote, str) or link is None:
+            return None
+        if hosts is not None and not _host_ok(link, hosts):
+            self.off_host_quotes += 1
             return None
         raw = self.get(link)
         if raw is None:
@@ -240,11 +322,12 @@ class _Pages:
             return None
         key = canonical_url(link)
         if key not in self.text:
-            self.text[key] = _norm(_page_for_verify(raw))
-        if _norm(text) not in self.text[key]:
+            self.text[key] = _Normalised.of(_page_for_verify(raw))
+        shown = _span(quote, self.text[key])
+        if shown is None:
             self.missing_quotes += 1
             return None
-        return text, link
+        return shown, link
 
     def report(self, warnings: list[str]) -> None:
         if self.failed_quotes:
@@ -256,6 +339,11 @@ class _Pages:
             warnings.append(
                 f"{LABEL}: {self.blocked_quotes} quotes dropped because their page is on a "
                 "blocked host (never fetched)"
+            )
+        if self.off_host_quotes:
+            warnings.append(
+                f"{LABEL}: {self.off_host_quotes} quotes dropped because their page is not on the "
+                "person's faculty-page host, the lab site host or uchicago.edu (never fetched)"
             )
         if self.missing_quotes:
             warnings.append(
@@ -325,12 +413,6 @@ def _prompt(batch: Sequence[Opportunity], interests: list[str]) -> str:
 # ---- batches ------------------------------------------------------------------------------
 
 
-@dataclass(frozen=True)
-class _Found:
-    profile: LabProfile
-    email: str | None
-
-
 def _email(
     obj: dict[str, Any], item: Opportunity, lab_url: str | None, pages: _Pages
 ) -> str | None:
@@ -345,18 +427,25 @@ def _email(
     return None
 
 
-def _build(obj: dict[str, Any], item: Opportunity, today: date, pages: _Pages) -> _Found:
+def _build(obj: dict[str, Any], item: Opportunity, today: date, pages: _Pages) -> LabProfile:
     lab_url = _url(obj.get("lab_url"))
-    own = pages.verified(obj.get("own_words"), obj.get("own_words_url"))
-    policy = obj.get("undergrad_policy")
-    undergrad = None
-    if policy in UNDERGRAD_POLICIES and policy != "not_mentioned":
-        undergrad = pages.verified(obj.get("undergrad_quote"), obj.get("undergrad_quote_url"))
-    strict = pages.verified(obj.get("strict_rule_quote"), obj.get("strict_rule_url"))
+    own_hosts = frozenset(
+        h
+        for h in ((urlsplit(item.contact_url or "").hostname or "").lower(), _https_host(lab_url))
+        if h
+    )
+    own = pages.verified(obj.get("own_words"), obj.get("own_words_url"), own_hosts)
+    refusal = obj.get("undergrad_policy") == "no"
+    undergrad = pages.verified(
+        obj.get("undergrad_quote"),
+        obj.get("undergrad_quote_url"),
+        own_hosts if refusal else None,
+    )
+    strict = pages.verified(obj.get("strict_rule_quote"), obj.get("strict_rule_url"), own_hosts)
     final: UndergradPolicy = "not_mentioned"
     if undergrad is not None:
-        final = "no" if policy == "no" else "welcomes"
-    profile = LabProfile(
+        final = "no" if refusal else "welcomes"
+    return LabProfile(
         lab_url=lab_url,
         summary=_display(obj.get("summary"), MAX_SUMMARY),
         own_words=own[0] if own else None,
@@ -368,8 +457,8 @@ def _build(obj: dict[str, Any], item: Opportunity, today: date, pages: _Pages) -
         strict_rule_quote=strict[0] if strict else None,
         strict_rule_url=strict[1] if strict else None,
         checked=today,
+        email=_email(obj, item, lab_url, pages),
     )
-    return _Found(profile, _email(obj, item, lab_url, pages))
 
 
 def _profile_batch(
@@ -380,7 +469,7 @@ def _profile_batch(
     today: date,
     pages: _Pages,
     warnings: list[str],
-) -> dict[str, _Found]:
+) -> dict[str, LabProfile]:
     label = f"{LABEL} batch {number}"
     try:
         output = runner(_prompt(batch, interests))
@@ -397,7 +486,7 @@ def _profile_batch(
         warnings.append(f"{label}: AI returned {len(entries)} objects; truncated to {MAX_ITEMS}")
         entries = entries[:MAX_ITEMS]
     requested = {item.id: item for item in batch}
-    found: dict[str, _Found] = {}
+    found: dict[str, LabProfile] = {}
     dropped = 0
     for entry in entries:
         obj: dict[str, Any] = entry if isinstance(entry, dict) else {}
@@ -418,7 +507,7 @@ def _profile_batch(
     return found
 
 
-def _attach(item: Opportunity, profile: LabProfile | None, email: str | None) -> Opportunity:
+def _attach(item: Opportunity, profile: LabProfile | None) -> Opportunity:
     if profile is None:
         return item
     have = {f.lower() for f in item.fields}
@@ -427,7 +516,7 @@ def _attach(item: Opportunity, profile: LabProfile | None, email: str | None) ->
         item,
         profile=profile,
         fields=item.fields + extra,
-        contact_email=item.contact_email or email,
+        contact_email=item.contact_email or profile.email,
     )
 
 
@@ -441,13 +530,14 @@ def profile_people(
     profile: Profile | None = None,
     budget: int = 60,
     max_age_days: int = 60,
-    batch_size: int = 5,
+    batch_size: int = 3,
     blocked_hosts: frozenset[str] = frozenset(),
     warnings: list[str],
 ) -> tuple[list[Opportunity], ProfileCache]:
     """Attach deep profiles to LAB items; return the items (same order) and the updated cache.
 
-    A cached profile younger than ``max_age_days`` is attached without a runner call. Of the
+    A cached profile younger than ``max_age_days`` is attached without a runner call (one
+    dated in the future counts as stale). Of the
     other people, at most ``budget`` (people, not batches) are profiled, highest score first,
     ties by id, ``batch_size`` per runner call; the rest keep any older cached profile (or
     none) and are counted in one warning. ``profile`` supplies the interest topics for the
@@ -465,7 +555,11 @@ def profile_people(
         if item.type is not OppType.LAB or item.id in due:
             continue
         cached = cache.get(item.id)
-        if cached is None or (today - cached.checked).days >= max_age_days:
+        if (
+            cached is None
+            or cached.checked > today
+            or (today - cached.checked).days >= max_age_days
+        ):
             due[item.id] = item
     ordered = sorted(due.values(), key=lambda i: (-i.score, i.id))
     chosen = ordered[: max(budget, 0)]
@@ -474,18 +568,11 @@ def profile_people(
 
     pages = _Pages(fetch, frozenset(h.lower() for h in blocked_hosts))
     interests = _interests(profile)
-    emails: dict[str, str | None] = {}
     for start in range(0, len(chosen), batch_size):
         batch = chosen[start : start + batch_size]
         number = start // batch_size + 1
-        for key, found in _profile_batch(
-            runner, batch, number, interests, today, pages, warnings
-        ).items():
-            cache[key] = found.profile
-            emails[key] = found.email
+        cache.update(_profile_batch(runner, batch, number, interests, today, pages, warnings))
     pages.report(warnings)
 
-    out = [
-        _attach(i, cache.get(i.id), emails.get(i.id)) if i.type is OppType.LAB else i for i in items
-    ]
+    out = [_attach(i, cache.get(i.id)) if i.type is OppType.LAB else i for i in items]
     return out, cache

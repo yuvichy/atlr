@@ -44,7 +44,9 @@ CoverageStatus = Literal["ok", "failed", "empty", "skipped"]
 class LabProfile:
     """Deep profile of a professor's lab (filled by the AI profile step, re-checked about every
     60 days). Quotes carry the URL of the page they appear on literally; ``undergrad_policy``
-    is "no" only when the lab explicitly says it will not take undergraduates."""
+    is "no" only when the lab explicitly says it will not take undergraduates, "welcomes" for any
+    other verified mention of undergraduates (``undergrad_quote`` set), else "not_mentioned".
+    ``email`` is the verified public address (cached so later runs keep it)."""
 
     lab_url: str | None
     summary: str | None
@@ -57,6 +59,7 @@ class LabProfile:
     strict_rule_quote: str | None
     strict_rule_url: str | None
     checked: date
+    email: str | None = None
 
 
 @dataclass(frozen=True)

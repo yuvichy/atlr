@@ -1,8 +1,39 @@
-"""Student profile loaded from a local TOML file."""
+"""Student profile loaded from a local TOML file.
+
+The optional ``[fit]`` table makes the fit score adjustable (see ``FitConfig`` and README
+"Adjusting the fit"); without it the defaults reproduce the original keyword scoring exactly.
+"""
 
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, field, fields
 from pathlib import Path
+from typing import Any
+
+# Fit methods ``[fit] method`` may name; atelier.rank.SCORERS has one scorer per method. A
+# future statement-based "ai" method is added here and in SCORERS (see rank.py).
+FIT_METHODS = ("keywords",)
+
+
+@dataclass(frozen=True)
+class FitConfig:
+    """Knobs of the fit score. Defaults are the original constants.
+
+    * ``base_match``: score of an item matching one interest (more matches add up to 1.0);
+    * ``full_match_terms``: how many matching interests give the full 1.0;
+    * ``works_bonus_per_hit`` / ``works_bonus_cap``: bonus per matching recent work (labs only);
+    * ``no_match_score``, ``general_score`` (open to all fields, no match), ``excluded_score``;
+    * ``term_weights``: optional weight per include term (lower case; default 1, 0 ignores it).
+    """
+
+    method: str = "keywords"
+    base_match: float = 0.5
+    full_match_terms: int = 3
+    works_bonus_per_hit: float = 0.03
+    works_bonus_cap: float = 0.1
+    no_match_score: float = 0.1
+    general_score: float = 0.5
+    excluded_score: float = 0.05
+    term_weights: dict[str, float] = field(default_factory=dict)
 
 
 @dataclass
@@ -13,10 +44,19 @@ class Profile:
     include_fields: tuple[str, ...]
     exclude_fields: tuple[str, ...]
     openalex_topics: tuple[str, ...] = ()
+    fit: FitConfig = field(default_factory=FitConfig)
 
 
 # OpenAlex search phrases must be specific: short acronyms ("ai", "cs", "ml") match noise.
 MIN_TOPIC_LENGTH = 4
+_UNIT_KNOBS = (
+    "base_match",
+    "works_bonus_per_hit",
+    "works_bonus_cap",
+    "no_match_score",
+    "general_score",
+    "excluded_score",
+)
 
 
 def _openalex_topics(value: object) -> tuple[str, ...]:
@@ -30,15 +70,66 @@ def _openalex_topics(value: object) -> tuple[str, ...]:
     return tuple(t.strip() for t in value)
 
 
+def _number(value: object) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, int | float):
+        return None
+    return float(value)
+
+
+def _term_weights(value: object, include: tuple[str, ...]) -> dict[str, float]:
+    if not isinstance(value, dict):
+        raise ValueError("[fit] term_weights must be a table of term = weight")  # noqa: TRY004
+    terms = {t.lower() for t in include}
+    weights: dict[str, float] = {}
+    for term, raw in value.items():
+        weight = _number(raw)
+        if weight is None or weight < 0:
+            raise ValueError(f"[fit] term_weights: {term!r} needs a number of at least 0")
+        if term.lower() not in terms:
+            raise ValueError(f"[fit] term_weights: {term!r} is not in include_fields")
+        weights[term.lower()] = weight
+    return weights
+
+
+def _fit(value: object, include: tuple[str, ...]) -> FitConfig:
+    if not isinstance(value, dict):
+        raise ValueError("[fit] must be a table")  # noqa: TRY004
+    table: dict[str, Any] = value
+    known = {f.name for f in fields(FitConfig)}
+    unknown = sorted(set(table) - known)
+    if unknown:
+        raise ValueError(f"[fit] has unknown settings: {', '.join(unknown)}")
+    method = table.get("method", "keywords")
+    if method not in FIT_METHODS:
+        raise ValueError(f"[fit] method must be one of {FIT_METHODS}")
+    values: dict[str, Any] = {"method": method}
+    for knob in _UNIT_KNOBS:
+        if knob in table:
+            number = _number(table[knob])
+            if number is None or not 0.0 <= number <= 1.0:
+                raise ValueError(f"[fit] {knob} must be a number from 0 to 1")
+            values[knob] = number
+    if "full_match_terms" in table:
+        terms = table["full_match_terms"]
+        if isinstance(terms, bool) or not isinstance(terms, int) or terms < 1:
+            raise ValueError("[fit] full_match_terms must be a whole number of at least 1")
+        values["full_match_terms"] = terms
+    if "term_weights" in table:
+        values["term_weights"] = _term_weights(table["term_weights"], include)
+    return FitConfig(**values)
+
+
 def load_profile(path: Path) -> Profile:
     if not path.is_file():
         raise FileNotFoundError(f"profile file not found: {path}")
     data = tomllib.loads(path.read_text())
+    include = tuple(data.get("include_fields", []))
     return Profile(
         class_year=int(data["class_year"]),
         citizenship=str(data["citizenship"]),
         pay=str(data["pay"]),
-        include_fields=tuple(data.get("include_fields", [])),
+        include_fields=include,
         exclude_fields=tuple(data.get("exclude_fields", [])),
         openalex_topics=_openalex_topics(data.get("openalex_topics", [])),
+        fit=_fit(data.get("fit", {}), include),
     )

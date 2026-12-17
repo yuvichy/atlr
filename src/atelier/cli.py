@@ -1,0 +1,422 @@
+"""The ``atelier`` command: run the pipeline, serve the site, backfill profiles, dismiss items,
+check coverage, and install the background jobs.
+
+    atelier run [--no-ai] [--no-open] [--if-due] [--light] [--profile-budget N] [--dry-run]
+    atelier serve [--port N]
+    atelier profile [--budget N]
+    atelier dismiss [--undo] ID
+    atelier check [--known PATH]
+    atelier install [--port N] [--hour H] [--minute M] [--uv PATH] [--claude PATH] [--no-load]
+    atelier uninstall [--no-load]
+
+Paths default to the repository layout (``--root``); ``--sources``, ``--profile``,
+``--state`` and ``--site`` override single files. Everything that touches the outside world
+(HTTP clients, the AI runner, the browser, launchctl, HOME, the server loop) comes from
+``Hooks`` so tests replace it with fakes.
+"""
+
+import argparse
+import logging
+import os
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from datetime import date, datetime
+from functools import partial
+from pathlib import Path
+
+import httpx
+
+from atelier.check import check_items, load_known
+from atelier.collectors.discovery import default_runner
+from atelier.collectors.fetch import USER_AGENT
+from atelier.collectors.openalex import make_client as openalex_client
+from atelier.install import InstallConfig, Launchctl, install, uninstall
+from atelier.models import Status
+from atelier.normalize import apply_status
+from atelier.pipeline import (
+    ROOT,
+    CachingTransport,
+    Env,
+    LockBusy,
+    Paths,
+    is_due,
+    load_last_run,
+    regenerate_site,
+    run_full,
+    run_light,
+    run_lock,
+    run_profiles,
+)
+from atelier.server import DEFAULT_PORT, AtelierServer, TrackingStore, make_server
+from atelier.state import load_dismissed, load_state, save_dismissed, save_state
+
+_ID = re.compile(r"[0-9a-f]{16}")
+
+
+# ---- real implementations of the hooks ----------------------------------------------------
+
+
+def real_env(args: argparse.Namespace) -> Env:
+    """Real HTTP clients (generic User-Agent; page GETs cached for the run) and the sandboxed
+    ``claude`` runner (absolute path from ``--claude`` or PATH), unless ``--no-ai``."""
+    runner = None
+    if not getattr(args, "no_ai", False):
+        executable = getattr(args, "claude", None) or shutil.which("claude") or "claude"
+        runner = partial(default_runner, executable=executable)
+    client = httpx.Client(
+        headers={"User-Agent": USER_AGENT},
+        timeout=30.0,
+        follow_redirects=True,
+        transport=CachingTransport(httpx.HTTPTransport()),
+    )
+    now = datetime.now().astimezone()
+    return Env(today=now.date(), now=now, client=client, openalex=openalex_client(), runner=runner)
+
+
+def run_launchctl(args: list[str]) -> int:
+    return subprocess.run(["/bin/launchctl", *args], capture_output=True, check=False).returncode
+
+
+def serve_until_interrupted(srv: AtelierServer) -> None:
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        srv.server_close()
+
+
+def server_running(port: int) -> bool:
+    """True when something listens on 127.0.0.1:``port`` (the local server, normally)."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.3):
+            return True
+    except OSError:
+        return False
+
+
+@dataclass
+class Hooks:
+    make_env: Callable[[argparse.Namespace], Env] = real_env
+    opener: Callable[[str], object] = field(default=lambda url: _open_browser(url))
+    launchctl: Launchctl = run_launchctl
+    home: Path = field(default_factory=Path.home)
+    uid: int = field(default_factory=os.getuid)
+    which: Callable[[str], str | None] = shutil.which
+    serve: Callable[[AtelierServer], None] = serve_until_interrupted
+    server_running: Callable[[int], bool] = server_running
+
+
+def _open_browser(url: str) -> bool:
+    import webbrowser
+
+    return webbrowser.open(url)
+
+
+# ---- helpers ---------------------------------------------------------------------------------
+
+
+def _err(message: str) -> int:
+    print(f"atelier: {message}", file=sys.stderr)
+    return 1
+
+
+def _paths(args: argparse.Namespace) -> Paths:
+    paths = Paths.under(Path(args.root))
+    overrides = {
+        name: Path(value)
+        for name in ("sources", "profile", "state", "site")
+        if (value := getattr(args, name)) is not None
+    }
+    return replace(paths, **overrides)
+
+
+def _env(args: argparse.Namespace, hooks: Hooks) -> Env:
+    env = hooks.make_env(args)
+    env.log = lambda step: print(f"step: {step}", flush=True)
+    return env
+
+
+def _today_now() -> tuple[date, datetime]:
+    now = datetime.now().astimezone()
+    return now.date(), now
+
+
+# ---- commands --------------------------------------------------------------------------------
+
+
+def _offline(request: httpx.Request) -> httpx.Response:
+    """The dry run's whole internet: OpenAlex answers with no works, everything else 404."""
+    if request.url.host == "api.openalex.org" and request.url.path == "/works":
+        return httpx.Response(200, json={"meta": {"count": 0, "next_cursor": None}, "results": []})
+    return httpx.Response(404, text="offline dry run")
+
+
+def _dry_run(paths: Paths) -> int:
+    """Wire the full pipeline with fakes in a temporary folder and print the step order."""
+    today, now = _today_now()
+    with tempfile.TemporaryDirectory(prefix="atelier-dry-run-") as tmp:
+        fake = Paths.under(Path(tmp))
+        fake.profile.parent.mkdir(parents=True)
+        shutil.copyfile(paths.sources, fake.sources)
+        shutil.copyfile(ROOT / "profile.example.toml", fake.profile)
+        transport = httpx.MockTransport(_offline)
+        headers = {"User-Agent": USER_AGENT}
+        env = Env(
+            today=today,
+            now=now,
+            client=httpx.Client(transport=transport, headers=headers),
+            openalex=httpx.Client(transport=transport, headers=headers),
+            runner=lambda _prompt: "[]",
+            delay=0.0,
+            sleep=lambda _s: None,
+            log=lambda step: print(f"  step: {step}"),
+        )
+        print("dry run: full pipeline with an offline fake web and a fake AI runner")
+        run_full(fake, env)
+        items = load_state(fake.state, today=today, warnings=[])
+        last = load_last_run(fake.last_run, today=today, warnings=[])
+        failed = last.failed if last else []
+        print(f"dry run done: {len(items)} items, {len(failed)} failed sources (expected offline)")
+        print(
+            "nothing was fetched, no AI was called, and nothing was written outside a temp folder"
+        )
+    return 0
+
+
+def _open_site(index: Path, port: int, hooks: Hooks) -> None:
+    url = f"http://127.0.0.1:{port}/" if hooks.server_running(port) else index.resolve().as_uri()
+    hooks.opener(url)
+    print(f"opened {url}")
+
+
+def cmd_run(args: argparse.Namespace, hooks: Hooks) -> int:
+    paths = _paths(args)
+    if args.dry_run:
+        return _dry_run(paths)
+    try:
+        with run_lock(paths.lock):
+            env = _env(args, hooks)
+            try:
+                light = args.light
+                if args.if_due and not light:
+                    last = load_last_run(paths.last_run, today=env.today, warnings=[])
+                    light = not is_due(last, env.today)
+                    if light:
+                        print("full run not due yet (every 14 days); doing a light refresh")
+                if light:
+                    index = run_light(paths, env)
+                else:
+                    index = run_full(paths, env, profile_budget=args.profile_budget)
+            finally:
+                env.client.close()
+                env.openalex.close()
+    except LockBusy as exc:
+        return _err(str(exc))
+    except FileNotFoundError as exc:
+        return _err(f"{exc}. Copy profile.example.toml to local/profile.toml and edit it.")
+    except ValueError as exc:
+        return _err(str(exc))
+    print(f"site written: {index}")
+    if not args.no_open:
+        _open_site(index, args.port, hooks)
+    return 0
+
+
+def cmd_profile(args: argparse.Namespace, hooks: Hooks) -> int:
+    paths = _paths(args)
+    try:
+        with run_lock(paths.lock):
+            if not paths.state.exists():
+                return _err("no results yet; run `atelier run` first")
+            env = _env(args, hooks)
+            try:
+                index = run_profiles(paths, env, budget=args.budget)
+            finally:
+                env.client.close()
+                env.openalex.close()
+    except LockBusy as exc:
+        return _err(str(exc))
+    print(f"site written: {index}")
+    return 0
+
+
+def cmd_dismiss(args: argparse.Namespace, hooks: Hooks) -> int:
+    del hooks
+    if not _ID.fullmatch(args.id):
+        return _err("an item id is 16 hexadecimal characters (copy it from the site)")
+    paths = _paths(args)
+    today, now = _today_now()
+    warnings: list[str] = []
+    ids = load_dismissed(paths.dismissed, today=today, warnings=warnings)
+    for w in warnings:
+        print(f"atelier: {w}", file=sys.stderr)
+    if args.undo:
+        ids.discard(args.id)
+    else:
+        ids.add(args.id)
+    save_dismissed(paths.dismissed, ids)
+    verb = "restored" if args.undo else "dismissed"
+    try:
+        with run_lock(paths.lock):
+            items = load_state(paths.state, today=today, warnings=[])
+            match = next((i for i in items if i.id == args.id), None)
+            if match is None:
+                print(f"{verb} {args.id} (not in the current state; applies to future runs)")
+                return 0
+            status = Status.ACTIVE if args.undo else Status.DISMISSED
+            items = apply_status(
+                [replace(i, status=status) if i.id == args.id else i for i in items], today
+            )
+            save_state(paths.state, items)
+            regenerate_site(paths, items, [], today=today, now=now)
+    except LockBusy:
+        print(f"{verb} {args.id}; a run is in progress, so the site updates on the next run")
+        return 0
+    print(f"{verb} {args.id}: {match.title}")
+    return 0
+
+
+def cmd_check(args: argparse.Namespace, hooks: Hooks) -> int:
+    del hooks
+    paths = _paths(args)
+    known_path = Path(args.known) if args.known else paths.known
+    if not paths.state.exists():
+        return _err("no results yet; run `atelier run` first")
+    try:
+        entries = load_known(known_path)
+    except (FileNotFoundError, ValueError) as exc:
+        return _err(str(exc))
+    today, _ = _today_now()
+    items = load_state(paths.state, today=today, warnings=[])
+    if not entries:
+        print(f"{known_path} has no entries; nothing to check")
+        return 0
+    results = check_items(entries, items)
+    for r in results:
+        if r.found:
+            print(f"found    {r.entry.label}  ->  {r.matched}")
+        else:
+            print(f"MISSING  {r.entry.label}")
+    found = sum(r.found for r in results)
+    print(f"{found} of {len(results)} known opportunities found")
+    return 0 if found == len(results) else 1
+
+
+def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
+    paths = _paths(args)
+    store = TrackingStore(paths.tracking, backups=paths.tracking.parent / "backups")
+    try:
+        srv = make_server(paths.site, store, port=args.port)
+    except OSError as exc:
+        return _err(f"could not listen on 127.0.0.1:{args.port}: {exc}")
+    print(f"serving {paths.site} at http://127.0.0.1:{srv.server_address[1]}/ (Ctrl-C stops)")
+    hooks.serve(srv)
+    return 0
+
+
+def cmd_install(args: argparse.Namespace, hooks: Hooks) -> int:
+    tools: dict[str, str] = {}
+    for name in ("uv", "claude"):
+        found = getattr(args, name) or hooks.which(name)
+        if not found:
+            return _err(f"could not find `{name}` on PATH; pass --{name} /absolute/path")
+        tools[name] = found
+    config = InstallConfig(
+        repo=Path(args.root).resolve(),
+        uv=Path(tools["uv"]).resolve(),
+        claude=Path(tools["claude"]).resolve(),
+        home=hooks.home,
+        port=args.port,
+        hour=args.hour,
+        minute=args.minute,
+    )
+    return install(config, launchctl=None if args.no_load else hooks.launchctl, uid=hooks.uid)
+
+
+def cmd_uninstall(args: argparse.Namespace, hooks: Hooks) -> int:
+    launchctl = None if args.no_load else hooks.launchctl
+    return uninstall(hooks.home, launchctl=launchctl, uid=hooks.uid)
+
+
+# ---- parser ----------------------------------------------------------------------------------
+
+
+def _ranged(low: int, high: int) -> Callable[[str], int]:
+    def parse(text: str) -> int:
+        value = int(text)
+        if not low <= value <= high:
+            raise argparse.ArgumentTypeError(f"must be between {low} and {high}")
+        return value
+
+    return parse
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="atelier", description=__doc__.split("\n\n")[0])
+    parser.add_argument(
+        "--root", default=str(ROOT), help="repository folder (default: %(default)s)"
+    )
+    parser.add_argument("--sources", help="registry (default: ROOT/sources.toml)")
+    parser.add_argument("--profile", help="interest profile (default: ROOT/local/profile.toml)")
+    parser.add_argument("--state", help="state file (default: ROOT/data/state.json)")
+    parser.add_argument("--site", help="site folder (default: ROOT/site)")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    run = sub.add_parser("run", help="collect, rank and write the site")
+    run.add_argument("--no-ai", action="store_true", help="skip every claude step")
+    run.add_argument("--no-open", action="store_true", help="do not open the site afterwards")
+    run.add_argument(
+        "--if-due", action="store_true", help="full run only every 14 days, else light"
+    )
+    run.add_argument("--light", action="store_true", help="re-check program pages only")
+    run.add_argument("--profile-budget", type=int, default=60, help="people profiled per run")
+    run.add_argument("--claude", help="absolute path of the claude CLI")
+    run.add_argument("--port", type=int, default=DEFAULT_PORT, help="local server port to open")
+    run.add_argument("--dry-run", action="store_true", help="wire everything with fakes")
+    run.set_defaults(func=cmd_run)
+
+    profile = sub.add_parser("profile", help="backfill professor profiles, then rewrite the site")
+    profile.add_argument("--budget", type=int, default=60, help="people profiled this time")
+    profile.add_argument("--claude", help="absolute path of the claude CLI")
+    profile.set_defaults(func=cmd_profile)
+
+    dismiss = sub.add_parser("dismiss", help="hide an item from now on (local/dismissed.json)")
+    dismiss.add_argument("id", help="the item id shown in the site's details")
+    dismiss.add_argument("--undo", action="store_true", help="bring a dismissed item back")
+    dismiss.set_defaults(func=cmd_dismiss)
+
+    check = sub.add_parser("check", help="verify every known.toml entry was found")
+    check.add_argument("--known", help="known list (default: ROOT/known.toml)")
+    check.set_defaults(func=cmd_check)
+
+    serve = sub.add_parser("serve", help="serve the site on 127.0.0.1 with saved tracking")
+    serve.add_argument("--port", type=int, default=DEFAULT_PORT)
+    serve.set_defaults(func=cmd_serve)
+
+    inst = sub.add_parser("install", help="launchd jobs (server, daily refresh) and a shortcut")
+    inst.add_argument("--port", type=int, default=DEFAULT_PORT)
+    inst.add_argument("--hour", type=_ranged(0, 23), default=9, help="daily refresh hour")
+    inst.add_argument("--minute", type=_ranged(0, 59), default=0)
+    inst.add_argument("--uv", help="absolute path of uv (default: from PATH)")
+    inst.add_argument("--claude", help="absolute path of claude (default: from PATH)")
+    inst.add_argument("--no-load", action="store_true", help="write files only, no launchctl")
+    inst.set_defaults(func=cmd_install)
+
+    uninst = sub.add_parser("uninstall", help="remove what install wrote")
+    uninst.add_argument("--no-load", action="store_true", help="no launchctl, files only")
+    uninst.set_defaults(func=cmd_uninstall)
+    return parser
+
+
+def main(argv: list[str] | None = None, *, hooks: Hooks | None = None) -> int:
+    logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
+    args = build_parser().parse_args(argv)
+    func: Callable[[argparse.Namespace, Hooks], int] = args.func
+    return func(args, hooks or Hooks())

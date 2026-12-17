@@ -563,6 +563,10 @@ def _collect_inbox(run: _Run, previous: list[Opportunity]) -> None:
     messages = read_inbox(run.paths.inbox, errors=errors)
     run.warnings += [f"listserv inbox: {e}" for e in errors]
     for msg in messages:
+        if not run.ai.available:
+            # The guard tripped: later calls are refused without counting as failures, so stop
+            # here and leave the remaining messages unseen for the next run.
+            break
         before = run.ai.failures
         run.items += extract_from_page(
             run.ai, msg.text, inbox_source(msg), run.env.today, warnings=run.warnings

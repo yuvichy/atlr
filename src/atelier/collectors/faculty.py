@@ -58,19 +58,21 @@ def normalized_name(name: str) -> str:
     """The matching key for a person's name. Rule (applied identically everywhere):
 
     1. drop parenthesised parts ("Robert (Bobby) Example" -> "Robert Example");
-    2. strip accents (NFKD) and casefold;
-    3. every run of non-alphanumeric characters (punctuation, hyphens) becomes one space;
+    2. strip accents (NFKD combining marks) and casefold; letters NFKD cannot decompose
+       ("ø", "ł") and non-Latin scripts are kept as they are;
+    3. every run of non-word characters (punctuation, hyphens, underscores) becomes one space
+       (Unicode-aware, so "王伟" keeps a real key);
     4. drop leading titles (prof, professor, dr, mr, mrs, ms) and trailing suffixes
        (jr, sr, phd, md);
     5. drop single-letter tokens except the first and last (middle initials).
 
     Matching on this key is exact; there is no fuzzy matching, so nicknames ("Ed" vs "Edward")
-    and reordered names do not match.
+    and reordered names do not match. An empty key (e.g. "Dr." alone) never matches anything.
     """
     text = re.sub(r"\([^)]*\)", " ", name)
     folded = unicodedata.normalize("NFKD", text)
     plain = "".join(c for c in folded if not unicodedata.combining(c)).casefold()
-    tokens = re.sub(r"[^a-z0-9]+", " ", plain).split()
+    tokens = re.sub(r"[\W_]+", " ", plain).split()
     while tokens and tokens[0] in _TITLES:
         tokens.pop(0)
     while tokens and tokens[-1] in _SUFFIXES:
@@ -101,10 +103,13 @@ def _link(page_url: str, href: str | None) -> str | None:
     href = (href or "").strip()
     if not href or href.startswith("#"):
         return None
-    target = urljoin(page_url, href)
-    if urlsplit(target).scheme not in ("http", "https"):
-        return None
-    if canonical_url(target.split("#")[0]) == canonical_url(page_url):
+    try:
+        target = urljoin(page_url, href)
+        if urlsplit(target).scheme not in ("http", "https"):
+            return None
+        if canonical_url(target.split("#")[0]) == canonical_url(page_url):
+            return None
+    except ValueError:  # malformed URL (e.g. "http://[bad"): treat as no link
         return None
     return target
 
@@ -202,7 +207,8 @@ def _dedup(cards: list[_Card]) -> list[_Card]:
     seen: set[str] = set()
     out: list[_Card] = []
     for card in cards:
-        key = f"url:{canonical_url(card.url)}" if card.url else f"name:{normalized_name(card.name)}"
+        name_key = normalized_name(card.name) or f"raw:{card.name}"  # empty keys never collide
+        key = f"url:{canonical_url(card.url)}" if card.url else f"name:{name_key}"
         if key not in seen:
             seen.add(key)
             out.append(card)
@@ -239,6 +245,8 @@ def _sweep_source(source: Source, fetcher: Fetcher) -> tuple[list[_Card], Covera
                 cards.extend(_html_cards(source, url, text))
         except SourceFailure as exc:
             errors.append(str(exc))
+        except ValueError as exc:  # defensive: unexpected data must not stop the sweep
+            errors.append(f"cannot read {url}: {exc}")
     cards = _dedup(cards)
     status: CoverageStatus
     if errors:
@@ -274,7 +282,9 @@ def _groups(cards: list[_Card]) -> list[list[_Card]]:
         if card.url:
             unite(by_url.setdefault(canonical_url(card.url), i), i)
         by_name.setdefault(normalized_name(card.name), []).append(i)
-    for members in by_name.values():
+    for key, members in by_name.items():
+        if not key:  # an empty name key never merges anything
+            continue
         links: dict[str, set[str]] = {}
         for i in members:
             url = cards[i].url
@@ -379,7 +389,9 @@ def link_publications(
     people = list(directory)
     index: dict[str, list[int]] = {}
     for i, person in enumerate(people):
-        index.setdefault(normalized_name(person.title), []).append(i)
+        key = normalized_name(person.title)
+        if key:  # an empty key never links
+            index.setdefault(key, []).append(i)
     unlinked: list[Opportunity] = []
     for author in openalex:
         matches = index.get(normalized_name(author.title), [])

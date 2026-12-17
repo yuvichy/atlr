@@ -2,6 +2,9 @@
 check coverage, and install the background jobs.
 
     atelier run [--no-ai] [--no-open] [--if-due] [--light] [--profile-budget N] [--dry-run]
+                [--browser | --no-browser]
+    atelier browser-login SITE
+    atelier unblock [--list] [--json]
     atelier serve [--port N]
     atelier profile [--budget N]
     atelier dismiss [--undo] ID
@@ -16,6 +19,7 @@ Paths default to the repository layout (``--root``); ``--sources``, ``--profile`
 """
 
 import argparse
+import json
 import logging
 import os
 import re
@@ -33,9 +37,23 @@ from pathlib import Path
 import httpx
 
 from atelier.check import check_items, load_known
+from atelier.collectors.browser import (
+    CONFIG_FILE,
+    PROFILE_DIR,
+    BrowserStep,
+    browser_login,
+    browser_step,
+    health_line,
+    load_browser_config,
+    queue_listing,
+    registry_urls,
+    unblock,
+)
 from atelier.collectors.discovery import default_runner
 from atelier.collectors.fetch import USER_AGENT
+from atelier.collectors.openalex import load_api_key
 from atelier.collectors.openalex import make_client as openalex_client
+from atelier.collectors.public import load_sources
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
 from atelier.models import Status
@@ -66,7 +84,8 @@ _ID = re.compile(r"[0-9a-f]{16}")
 
 def real_env(args: argparse.Namespace) -> Env:
     """Real HTTP clients (generic User-Agent, TLS with the bundled intermediates; page GETs
-    cached for the run; a separate link-check client) and the sandboxed
+    cached for the run; a separate link-check client; OpenAlex with the optional API key from
+    ``OPENALEX_API_KEY`` or ``local/openalex_key``) and the sandboxed
     ``claude`` runner (absolute path from ``--claude`` or PATH), unless ``--no-ai``."""
     runner = None
     if not getattr(args, "no_ai", False):
@@ -79,14 +98,35 @@ def real_env(args: argparse.Namespace) -> Env:
         transport=CachingTransport(httpx.HTTPTransport(verify=ssl_context())),
     )
     now = datetime.now().astimezone()
+    warnings: list[str] = []
+    root = Path(getattr(args, "root", None) or ROOT)
+    key_path = Paths.under(root).openalex_key
+    key = load_api_key(key_path, warnings=warnings)
+    for warning in warnings:
+        print(f"atelier: {warning}", file=sys.stderr)
     return Env(
         today=now.date(),
         now=now,
         client=client,
-        openalex=openalex_client(),
+        openalex=openalex_client(key),
         runner=runner,
         links=make_link_client(),
+        openalex_keyed=key is not None,
+        setup_warnings=warnings,
+        browser=_browser(args, root),
     )
+
+
+def _browser(args: argparse.Namespace, root: Path) -> BrowserStep | None:
+    """The browser step when ``local/browser.toml`` enables it (or ``--browser``), unless
+    ``--no-browser`` (only full runs use it)."""
+    choice = getattr(args, "browser", None)
+    if choice is False:
+        return None
+    config = load_browser_config(root / CONFIG_FILE)
+    if choice:
+        config = replace(config, enabled=True)
+    return browser_step(config, root) if config.enabled else None
 
 
 def run_launchctl(args: list[str]) -> int:
@@ -121,6 +161,12 @@ class Hooks:
     which: Callable[[str], str | None] = shutil.which
     serve: Callable[[AtelierServer], None] = serve_until_interrupted
     server_running: Callable[[int], bool] = server_running
+    browser_login: Callable[[str, Path], int] = field(
+        default=lambda site, profile: browser_login(site, profile)
+    )
+    unblock: Callable[[Path, Path], dict[str, int]] = field(
+        default=lambda root, registry: unblock(root, load_sources(registry), today=date.today())
+    )
 
 
 def _open_browser(url: str) -> bool:
@@ -234,6 +280,10 @@ def cmd_run(args: argparse.Namespace, hooks: Hooks) -> int:
     except ValueError as exc:
         return _err(str(exc))
     print(f"site written: {index}")
+    paths = _paths(args)
+    health = health_line(paths.needs_human, registry_urls(paths.sources))
+    if health:
+        print(f"feed health: {health}")
     if not args.no_open:
         _open_site(index, args.port, hooks)
     return 0
@@ -355,6 +405,32 @@ def cmd_install(args: argparse.Namespace, hooks: Hooks) -> int:
     return install(config, launchctl=None if args.no_load else hooks.launchctl, uid=hooks.uid)
 
 
+def cmd_browser_login(args: argparse.Namespace, hooks: Hooks) -> int:
+    return hooks.browser_login(args.site, Path(args.root) / PROFILE_DIR)
+
+
+def cmd_unblock(args: argparse.Namespace, hooks: Hooks) -> int:
+    """``--list`` shows the queue (``--json`` for tools) without opening anything; otherwise
+    one Chrome window handles the queue and the summary is printed as JSON."""
+    paths = _paths(args)
+    if args.list:
+        items = queue_listing(paths.needs_human, registry_urls(paths.sources))
+        if args.json:
+            print(json.dumps(items, indent=2))
+        elif not items:
+            print("Nothing needs a human click.")
+        else:
+            for item in items:
+                print(f"{item['priority']}  {item['kind']:<9}  {item['url']}")
+        return 0
+    try:
+        summary = hooks.unblock(Path(args.root), paths.sources)
+    except (OSError, ValueError) as exc:
+        return _err(str(exc))
+    print(json.dumps(summary, sort_keys=True))
+    return 0
+
+
 def cmd_uninstall(args: argparse.Namespace, hooks: Hooks) -> int:
     launchctl = None if args.no_load else hooks.launchctl
     return uninstall(hooks.home, launchctl=launchctl, uid=hooks.uid)
@@ -395,7 +471,30 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--claude", help="absolute path of the claude CLI")
     run.add_argument("--port", type=int, default=DEFAULT_PORT, help="local server port to open")
     run.add_argument("--dry-run", action="store_true", help="wire everything with fakes")
+    reading = run.add_mutually_exclusive_group()
+    reading.add_argument(
+        "--browser",
+        action="store_true",
+        default=None,
+        help='read fetch = "browser" sources in Chrome this run (see local/browser.toml)',
+    )
+    reading.add_argument(
+        "--no-browser", dest="browser", action="store_false", help="skip the browser step"
+    )
     run.set_defaults(func=cmd_run)
+
+    login = sub.add_parser(
+        "browser-login", help="log in once in the atelier Chrome profile (e.g. handshake)"
+    )
+    login.add_argument("site", help="the site to log in to: handshake")
+    login.set_defaults(func=cmd_browser_login)
+
+    unblock_cmd = sub.add_parser(
+        "unblock", help="one Chrome window for pages that need a human click or sign-in"
+    )
+    unblock_cmd.add_argument("--list", action="store_true", help="show the queue, open nothing")
+    unblock_cmd.add_argument("--json", action="store_true", help="with --list: print JSON")
+    unblock_cmd.set_defaults(func=cmd_unblock)
 
     profile = sub.add_parser("profile", help="backfill professor profiles, then rewrite the site")
     profile.add_argument("--budget", type=int, default=60, help="people profiled this time")

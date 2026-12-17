@@ -183,6 +183,11 @@ class Fetcher:
         log.warning("%s: robots.txt %s %s; skipped", name, reason, url)
         return False
 
+    def allowed(self, name: str, url: str) -> bool:
+        """Whether robots.txt lets us read ``url`` (logged when it does not); used by the
+        browser step, which must honour robots.txt too unless a source overrides it."""
+        return self._allowed(name, url)
+
     def text(self, name: str, url: str) -> str:
         """Page text after robots checks on every hop; raises SourceFailure (or its subclass
         RobotsDisallowed) instead of returning anything for blocked or failed requests."""

@@ -98,12 +98,16 @@ def build_payload(
     needs_check: list[tuple[str, str]],
     warnings: list[str],
     now: datetime,
+    health: list[str] | None = None,
 ) -> dict[str, Any]:
+    """``health``: feed-health items (e.g. pages waiting for `atelier unblock`), shown on the
+    Coverage tab apart from failures and warnings and never counted as issues."""
     payload: dict[str, Any] = {
         "coverage": [
             _coverage_json(c) for c in sorted(coverage, key=lambda c: (c.unit, c.url, c.status))
         ],
         "failed": list(failed),
+        "health": list(health or []),
         "items": [_item_json(i) for i in sorted(items, key=_sort_key)],
         "needs_check": [{"name": name, "url": url} for name, url in needs_check],
         "warnings": list(warnings),
@@ -140,6 +144,7 @@ def write_site(
     warnings: list[str],
     out_dir: Path,
     now: datetime,
+    health: list[str] | None = None,
 ) -> Path:
     """Write ``data.json`` and ``data.js`` into ``out_dir`` (copying the static UI there when
     it is not the repo's ``site/``) and return the path of ``index.html``.
@@ -149,7 +154,8 @@ def write_site(
     ``profile`` (or null) and its ``extras`` (prestige, grants, connections, digest; or null,
     see ``extras_json``) and its ``link_status`` (``{url: status}`` for links the link check
     found broken, wrong-landing or bot-blocked; ``{}`` otherwise); ``coverage`` lists every
-    unit swept. Output is deterministic apart
+    unit swept; ``health`` holds feed-health items such as "N pages need a human click".
+    Output is deterministic apart
     from ``generated_at``: keys are sorted, items are ordered by ``_sort_key`` and coverage rows
     by unit.
     """
@@ -164,6 +170,7 @@ def write_site(
         needs_check=needs_check,
         warnings=warnings,
         now=now,
+        health=health or [],
     )
     _atomic_write(
         out_dir / "data.json",

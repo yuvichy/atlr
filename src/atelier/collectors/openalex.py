@@ -9,7 +9,7 @@ from typing import Any
 
 import httpx
 
-from atelier.models import DeadlineKind, Opportunity, OppType, SourceFailure, Status, make_id
+from atelier.models import Opportunity, OppType, SourceFailure, make_opportunity
 
 BASE_URL = "https://api.openalex.org"
 USER_AGENT = "research-atelier/0.1"
@@ -157,28 +157,14 @@ def collect_labs(
 
 def _to_opportunity(author: _Author, today: date) -> Opportunity:
     recent = sorted(author.works.values(), key=lambda w: w[0], reverse=True)[:MAX_RECENT_WORKS]
-    return Opportunity(
-        # Names alone can collide between distinct authors; the OpenAlex URL disambiguates.
-        id=make_id(f"{author.name} ({author.url})", OppType.LAB),
+    return make_opportunity(
+        # Keyed by the OpenAlex author URL (names collide); enrich_contacts re-keys a lab by
+        # its contact page once one is found (see the id contract in models.py).
         type=OppType.LAB,
         title=author.name,
+        today=today,
         source_urls=(author.url,),
-        deadline=None,
-        deadline_kind=DeadlineKind.NONE,
-        evidence_quote=None,
         fields=tuple(author.fields),
-        restrictions=(),
-        paid=None,
-        score=0.0,
-        maybe=False,
-        status=Status.ACTIVE,
-        first_seen=today,
-        last_checked=today,
-        needs_login=False,
-        new=False,
-        contact_name=None,
-        contact_url=None,
-        contact_email=None,
         recent_works=tuple(title for _, title in recent),
-        why_match="",
+        origin="openalex",
     )

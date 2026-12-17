@@ -4,6 +4,7 @@ import hashlib
 from dataclasses import dataclass
 from datetime import date
 from enum import StrEnum
+from urllib.parse import urlsplit
 
 
 class DeadlineKind(StrEnum):
@@ -30,8 +31,17 @@ class SourceFailure(Exception):
     """Raised when a data source cannot be fetched or parsed."""
 
 
+ORIGINS = ("parser", "openalex", "ai")
+
+
 @dataclass(frozen=True)
 class Opportunity:
+    """One record. Events store their event date in ``deadline`` (the site labels it).
+
+    ``sources`` names the registry sources or collectors that produced the item; ``origin``
+    says how it was extracted (one of ORIGINS); ``general`` marks items open to all fields.
+    """
+
     id: str
     type: OppType
     title: str
@@ -54,9 +64,114 @@ class Opportunity:
     contact_email: str | None
     recent_works: tuple[str, ...]
     why_match: str
+    sources: tuple[str, ...] = ()
+    stale: bool = False
+    term: str | None = None
+    origin: str = "parser"
+    in_directory: bool = False
+    general: bool = False
 
 
-def make_id(title: str, type: OppType) -> str:
-    """Deterministic, case- and whitespace-insensitive id from title and type."""
-    key = f"{type.value}:{' '.join(title.lower().split())}"
+# ---- id contract ------------------------------------------------------------------------
+#
+# The id is the identity used for merging, dismissals and "new" detection. Type is never part
+# of it (collectors disagree on types). The rules, applied by ``opportunity_id``:
+#   * labs: key_url = canonical contact_url if known, else the OpenAlex author URL;
+#   * events with a date: title + event date (a recurring seminar gives one record per date);
+#   * everything else: key_url = the item's own page when it has one, else the title alone.
+#     A deadline is an attribute (it can be extended), never part of the id.
+# A listing-page URL shared by several items must never be used as a key_url.
+
+
+def canonical_url(url: str) -> str:
+    """https, lower-case host, no fragment and no trailing slash (path case and query kept)."""
+    parts = urlsplit(url.strip())
+    path = parts.path.rstrip("/")
+    query = f"?{parts.query}" if parts.query else ""
+    return f"https://{parts.netloc.lower()}{path}{query}"
+
+
+def make_id(title: str, *, date: date | None = None, key_url: str | None = None) -> str:
+    """Deterministic id. With ``key_url`` the title is ignored (the URL is the identity);
+    otherwise the title is case- and whitespace-insensitive. ``date`` is appended when given."""
+    key = f"url:{canonical_url(key_url)}" if key_url else f"title:{' '.join(title.lower().split())}"
+    if date is not None:
+        key += f"@{date.isoformat()}"
     return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def opportunity_id(
+    type: OppType, title: str, *, date: date | None = None, key_url: str | None = None
+) -> str:
+    """Apply the id contract above (callers pass the right key_url for the type)."""
+    if type is OppType.EVENT and date is not None:
+        return make_id(title, date=date)
+    return make_id(title, key_url=key_url)
+
+
+def make_opportunity(
+    *,
+    type: OppType,
+    title: str,
+    today: date,
+    source_urls: tuple[str, ...] = (),
+    id: str | None = None,
+    key_url: str | None = None,
+    deadline: date | None = None,
+    deadline_kind: DeadlineKind | None = None,
+    evidence_quote: str | None = None,
+    fields: tuple[str, ...] = (),
+    restrictions: tuple[str, ...] = (),
+    paid: bool | None = None,
+    needs_login: bool = False,
+    contact_name: str | None = None,
+    contact_url: str | None = None,
+    contact_email: str | None = None,
+    recent_works: tuple[str, ...] = (),
+    sources: tuple[str, ...] = (),
+    term: str | None = None,
+    origin: str = "parser",
+    general: bool = False,
+) -> Opportunity:
+    """Build a fresh record with neutral defaults.
+
+    ``id`` defaults to the id contract: for labs the key is ``key_url``, else ``contact_url``,
+    else the first source URL; for other types only an explicit ``key_url`` is used. A dated
+    item without ``deadline_kind`` is UNCONFIRMED (never REAL by default).
+    """
+    if origin not in ORIGINS:
+        raise ValueError(f"unknown origin {origin!r}; expected one of {ORIGINS}")
+    if id is None:
+        if type is OppType.LAB:
+            key_url = key_url or contact_url or (source_urls[0] if source_urls else None)
+        id = opportunity_id(type, title, date=deadline, key_url=key_url)
+    if deadline_kind is None:
+        deadline_kind = DeadlineKind.NONE if deadline is None else DeadlineKind.UNCONFIRMED
+    return Opportunity(
+        id=id,
+        type=type,
+        title=title,
+        source_urls=source_urls,
+        deadline=deadline,
+        deadline_kind=deadline_kind,
+        evidence_quote=evidence_quote,
+        fields=fields,
+        restrictions=restrictions,
+        paid=paid,
+        score=0.0,
+        maybe=False,
+        status=Status.ACTIVE,
+        first_seen=today,
+        last_checked=today,
+        needs_login=needs_login,
+        new=False,
+        contact_name=contact_name,
+        contact_url=contact_url,
+        contact_email=contact_email,
+        recent_works=recent_works,
+        why_match="",
+        sources=sources,
+        term=term,
+        origin=origin,
+        general=general,
+    )

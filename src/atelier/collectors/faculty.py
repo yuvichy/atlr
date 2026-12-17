@@ -33,6 +33,7 @@ from urllib.parse import urljoin, urlsplit
 import httpx
 from selectolax.lexbor import LexborHTMLParser, LexborNode, SelectolaxError
 
+from atelier.collectors.browser import BrowserPages, BrowserResult
 from atelier.collectors.fetch import DEFAULT_DELAY, Fetcher
 from atelier.collectors.public import Source
 from atelier.models import (
@@ -232,7 +233,21 @@ def _skip_reason(source: Source) -> str | None:
     return None
 
 
-def _sweep_source(source: Source, fetcher: Fetcher) -> tuple[list[_Card], Coverage]:
+def _browser_row(source: Source, result: BrowserResult) -> Coverage:
+    """The row of a browser source that is not swept here: an opportunity page or a directory
+    without selector (both go to the AI step), or one the browser could not read."""
+    status: CoverageStatus
+    if result.status == "ok":
+        status = "ok"
+        parsed = source.selector_hint is not None  # an opportunity page with a selector
+        note = result.note if parsed else f"{result.note}; items extracted by the AI step"
+    else:
+        status = "failed" if result.status == "failed" else "skipped"
+        note = result.note
+    return Coverage(source.name, source.url, status, 0, note)
+
+
+def _sweep_source(source: Source, fetcher: Fetcher | BrowserPages) -> tuple[list[_Card], Coverage]:
     urls = (source.url, *source.pages)
     cards: list[_Card] = []
     errors: list[str] = []
@@ -338,6 +353,7 @@ def collect_faculty(
     today: date,
     *,
     delay: float = DEFAULT_DELAY,
+    browser: BrowserPages | None = None,
 ) -> tuple[list[Opportunity], list[Coverage]]:
     """Sweep every lab directory into one LAB record per person, with coverage rows.
 
@@ -348,12 +364,29 @@ def collect_faculty(
     its people count; failed with the reason, keeping people from pages that did load; empty;
     skipped for manual, gated or selector-less directories, which are never requested), then a
     skipped row for each manual or gated non-directory source.
+
+    Browser sources (``browser`` given, the source attempted this run): a directory the browser
+    read is swept from its rendered pages like any other (no selector: an "ok" row, its people
+    come from the AI step); every other browser source gets a row with the browser's outcome
+    (ok, failed, or skipped such as "needs login").
     """
     fetcher = Fetcher(client, delay)
     cards: list[_Card] = []
     coverage: list[Coverage] = []
     extra: list[Coverage] = []
     for source in sources:
+        result = browser.result(source.name) if browser is not None else None
+        if browser is not None and result is not None and source.fetch == "browser":
+            swept = source.kind is OppType.LAB and result.status == "ok"
+            if swept and (source.selector_hint is not None or source.adapter is not None):
+                found, row = _sweep_source(source, browser)
+                cards.extend(found)
+                coverage.append(row)
+            else:
+                (coverage if source.kind is OppType.LAB else extra).append(
+                    _browser_row(source, result)
+                )
+            continue
         reason = _skip_reason(source)
         if source.kind is not OppType.LAB:
             if reason is not None:

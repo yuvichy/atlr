@@ -2,6 +2,8 @@
 check coverage, and install the background jobs.
 
     atelier run [--no-ai] [--no-open] [--if-due] [--light] [--profile-budget N] [--dry-run]
+                [--browser | --no-browser]
+    atelier browser-login SITE
     atelier serve [--port N]
     atelier profile [--budget N]
     atelier dismiss [--undo] ID
@@ -33,6 +35,14 @@ from pathlib import Path
 import httpx
 
 from atelier.check import check_items, load_known
+from atelier.collectors.browser import (
+    CONFIG_FILE,
+    PROFILE_DIR,
+    BrowserStep,
+    browser_login,
+    browser_step,
+    load_browser_config,
+)
 from atelier.collectors.discovery import default_runner
 from atelier.collectors.fetch import USER_AGENT
 from atelier.collectors.openalex import load_api_key
@@ -79,7 +89,8 @@ def real_env(args: argparse.Namespace) -> Env:
     )
     now = datetime.now().astimezone()
     warnings: list[str] = []
-    key_path = Paths.under(Path(getattr(args, "root", None) or ROOT)).openalex_key
+    root = Path(getattr(args, "root", None) or ROOT)
+    key_path = Paths.under(root).openalex_key
     key = load_api_key(key_path, warnings=warnings)
     for warning in warnings:
         print(f"atelier: {warning}", file=sys.stderr)
@@ -91,7 +102,20 @@ def real_env(args: argparse.Namespace) -> Env:
         runner=runner,
         openalex_keyed=key is not None,
         setup_warnings=warnings,
+        browser=_browser(args, root),
     )
+
+
+def _browser(args: argparse.Namespace, root: Path) -> BrowserStep | None:
+    """The browser step when ``local/browser.toml`` enables it (or ``--browser``), unless
+    ``--no-browser`` (only full runs use it)."""
+    choice = getattr(args, "browser", None)
+    if choice is False:
+        return None
+    config = load_browser_config(root / CONFIG_FILE)
+    if choice:
+        config = replace(config, enabled=True)
+    return browser_step(config, root / PROFILE_DIR) if config.enabled else None
 
 
 def run_launchctl(args: list[str]) -> int:
@@ -126,6 +150,9 @@ class Hooks:
     which: Callable[[str], str | None] = shutil.which
     serve: Callable[[AtelierServer], None] = serve_until_interrupted
     server_running: Callable[[int], bool] = server_running
+    browser_login: Callable[[str, Path], int] = field(
+        default=lambda site, profile: browser_login(site, profile)
+    )
 
 
 def _open_browser(url: str) -> bool:
@@ -360,6 +387,10 @@ def cmd_install(args: argparse.Namespace, hooks: Hooks) -> int:
     return install(config, launchctl=None if args.no_load else hooks.launchctl, uid=hooks.uid)
 
 
+def cmd_browser_login(args: argparse.Namespace, hooks: Hooks) -> int:
+    return hooks.browser_login(args.site, Path(args.root) / PROFILE_DIR)
+
+
 def cmd_uninstall(args: argparse.Namespace, hooks: Hooks) -> int:
     launchctl = None if args.no_load else hooks.launchctl
     return uninstall(hooks.home, launchctl=launchctl, uid=hooks.uid)
@@ -400,7 +431,23 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--claude", help="absolute path of the claude CLI")
     run.add_argument("--port", type=int, default=DEFAULT_PORT, help="local server port to open")
     run.add_argument("--dry-run", action="store_true", help="wire everything with fakes")
+    reading = run.add_mutually_exclusive_group()
+    reading.add_argument(
+        "--browser",
+        action="store_true",
+        default=None,
+        help='read fetch = "browser" sources in Chrome this run (see local/browser.toml)',
+    )
+    reading.add_argument(
+        "--no-browser", dest="browser", action="store_false", help="skip the browser step"
+    )
     run.set_defaults(func=cmd_run)
+
+    login = sub.add_parser(
+        "browser-login", help="log in once in the atelier Chrome profile (e.g. handshake)"
+    )
+    login.add_argument("site", help="the site to log in to: handshake")
+    login.set_defaults(func=cmd_browser_login)
 
     profile = sub.add_parser("profile", help="backfill professor profiles, then rewrite the site")
     profile.add_argument("--budget", type=int, default=60, help="people profiled this time")

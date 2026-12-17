@@ -37,10 +37,19 @@ MAX_TEXT_CHARS = 200_000  # characters of body text kept per message
 MAX_FILE_BYTES = 25_000_000  # larger files (huge attachments) are skipped unread
 _STUB_RATIO = 0.2  # plain alternative shorter than this share of the HTML text is a stub
 _HEADER = re.compile(r"(subject|from|date|to|cc|sent)\s*:\s*(.*)", re.IGNORECASE)
-_FWD_SUBJECT = re.compile(r"(?:^|[\s:])fwd?\s*:", re.IGNORECASE)
-_RE_SUBJECT = re.compile(r"(?:^|[\s:])re\s*:", re.IGNORECASE)
-_RE_BODY = re.compile(
-    r"^[ \t>]*(?:\*?subject:\*?[ \t]*)?(?:fwd?[ \t]*:[ \t]*)*re[ \t]*:",
+# Forward and reply markers (privacy: a forward is labelled by its inner sender, and in a reply
+# thread the quoted sender may be the user, so those fall back to plain "listserv").
+# Subject rules are searched anywhere in a subject, so leading list tags ("[ugrad-list] Re:")
+# and Thunderbird's "[Fwd: ...]" are covered. Reply prefixes: English "Re", German "AW",
+# Scandinavian "SV", Dutch "Antw", Italian "RIF" and "R", Chinese "回复" (deliberately small).
+_FWD_SUBJECT = re.compile(r"\bfwd?\s*:", re.IGNORECASE)
+_RE_SUBJECT = re.compile(
+    r"(?<![^\s:\[\]()])(?:re|aw|sv|antw|rif|r)\s*:|回复\s*[:：]", re.IGNORECASE
+)
+_QUOTED_SUBJECT = re.compile(r"^[ \t>]*\*?subject:\*?[ \t]*(.*)$", re.IGNORECASE | re.MULTILINE)
+_RE_LINE = re.compile(r"^[ \t>]*re[ \t]*:", re.IGNORECASE | re.MULTILINE)
+_FWD_BODY = re.compile(
+    r"-{2,}\s*forwarded message\s*-{2,}|^[ \t>]*begin forwarded message:|-{2,}\s*original message\s*-{2,}",
     re.IGNORECASE | re.MULTILINE,
 )
 _INLINE_FROM = re.compile(r"^[ \t>]*\*?From:\*?[ \t]*(\S[^\n]*)$", re.IGNORECASE | re.MULTILINE)
@@ -166,11 +175,11 @@ def _read_file(path: Path, errors: list[str]) -> InboxMessage | None:
     if len(text) > MAX_TEXT_CHARS:
         text = text[:MAX_TEXT_CHARS]
         errors.append(f"{path.name}: text truncated to {MAX_TEXT_CHARS} characters")
-    forwarded = inner is not None or bool(_FWD_SUBJECT.search(subject))
+    forwarded = inner is not None or _is_forward(subject, text)
     if forwarded and inner is None:
         inner = _inline_forward_from(text)
-    if forwarded and _is_reply(subject, text):
-        inner = None  # in a reply thread the quoted sender may be the user
+    if forwarded and (_is_reply(subject, text) or _same_address(inner or "", sender)):
+        inner = None  # a reply thread or a self-forward may name the user
     return InboxMessage(path, subject, sender, sent, text, forwarded, _display_name(inner or ""))
 
 
@@ -189,9 +198,29 @@ def _inline_forward_from(text: str) -> str | None:
     return found[0].strip() if len(found) == 1 else None
 
 
+def _quoted_subjects(text: str) -> list[str]:
+    return [m.strip() for m in _QUOTED_SUBJECT.findall(text)]
+
+
+def _is_forward(subject: str, text: str) -> bool:
+    """A forward marker in the subject or a quoted subject, or an inline-forward body marker
+    ("---------- Forwarded message ---------", "Begin forwarded message:",
+    "-----Original Message-----")."""
+    subjects = [subject, *_quoted_subjects(text)]
+    return any(_FWD_SUBJECT.search(s) for s in subjects) or bool(_FWD_BODY.search(text))
+
+
 def _is_reply(subject: str, text: str) -> bool:
-    """A Re: marker in the subject, or a reply subject line in the body."""
-    return bool(_RE_SUBJECT.search(subject) or _RE_BODY.search(text))
+    """A reply prefix in the subject or in any quoted ``Subject:`` value, or a body line that
+    starts with ``Re:``."""
+    subjects = [subject, *_quoted_subjects(text)]
+    return any(_RE_SUBJECT.search(s) for s in subjects) or bool(_RE_LINE.search(text))
+
+
+def _same_address(inner: str, outer: str) -> bool:
+    """True when the forwarded sender's address is the outer sender's (a self-forward)."""
+    a, b = parseaddr(inner)[1].lower(), parseaddr(outer)[1].lower()
+    return bool(a) and a == b
 
 
 _Parsed = tuple[str, str, date | None, str, str | None]

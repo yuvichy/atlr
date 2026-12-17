@@ -22,13 +22,17 @@ Programs (FUNDING and POSITION items):
 
     prestige = 0.5 * pct(amount) + 0.3 * scope + 0.2 * selectivity
 
-* amount: the largest dollar figure in the verified ``evidence_quote``, as a percentile among
-  programs with an amount.
-* scope: national 1.0 (the quote or title says national/nationwide or open to any college or
-  university), campus 0.4 (it names UChicago or College students, or every source page is on
-  uchicago.edu), unknown 0.
-* selectivity: 1.0 when the verified quote states it (an acceptance rate, "N fellows are
-  selected", "competitive", "selective"), else 0.
+* amount: the largest dollar figure in the verified ``evidence_quote`` (decimals and k, M,
+  thousand or million suffixes understood), as a percentile among programs with an amount.
+* scope, checked in this order: campus 0.4 when the quote or title restricts eligibility to
+  UChicago ("UChicago students", "College undergraduates", "open only to ... UChicago");
+  national 1.0 on a positive national cue ("nationwide", "nationally competitive", "national
+  competition", "students from any U.S. institution"; the bare word "national" does not count,
+  since it also names Argonne National Laboratory, Fermilab, NSF and NIH); campus 0.4 when it
+  merely names UChicago or every source page is on uchicago.edu; else unknown 0.
+* selectivity: 1.0 when the verified quote states a selection cue (an acceptance rate, "N% of
+  applicants", "N fellows are selected", "N awards", "selective", "competitive selection",
+  "highly competitive"), else 0. Pay phrasing ("competitive salary/stipend/pay") never counts.
 
 Every component appears in ``prestige_parts`` as (component, contribution, human-readable
 value), e.g. ("h-index", 0.2273, "h-index 42 (91st pct)"); a component without data contributes
@@ -65,18 +69,40 @@ _OTHER_TITLE = re.compile(
     r"\b(?:emerit\w*|visiting|adjunct|clinical|instructional|lecturer|practice)\b"
 )
 _PROFESSOR = re.compile(r"\bprofessor\b")
-_DOLLARS = re.compile(r"\$\s?(\d{1,3}(?:,\d{3})+|\d+(?:\.\d+)?)\s?([kK])?\b")
-_NATIONAL = re.compile(
-    r"\b(?:national|nationally|nationwide|any (?:accredited )?(?:u\.s\. )?"
-    r"(?:college|university|institution))\b",
+_DOLLARS = re.compile(
+    r"\$\s?(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d{1,12}(?:\.\d+)?)\s?(million|thousand|k|m)?\b",
     re.IGNORECASE,
 )
-_CAMPUS = re.compile(r"\b(?:uchicago|university of chicago|college students)\b", re.IGNORECASE)
+_MULTIPLIERS = {"k": 1000, "thousand": 1000, "m": 1_000_000, "million": 1_000_000}
+# Positive national-programme cues only: the bare word "national" also names Argonne National
+# Laboratory, Fermi National Accelerator Laboratory, the National Science Foundation and the
+# National Institutes of Health, which say nothing about who may apply.
+_NATIONAL = re.compile(
+    r"\b(?:nationwide|nationally competitive|national (?:competition|search)"
+    r"|(?:students|undergraduates|applicants) (?:from|at) any (?:accredited )?(?:u\.s\. )?"
+    r"(?:college|university|institution|school)"
+    r"|any (?:accredited )?(?:u\.s\. )?(?:college or university|institution of higher education))\b",
+    re.IGNORECASE,
+)
+# Explicit campus-only eligibility: wins over any national cue.
+_CAMPUS_ONLY = re.compile(
+    r"\b(?:(?:uchicago|university of chicago)(?: college)? (?:students|undergraduates|undergrads)"
+    r"|college (?:students|undergraduates)"
+    r"|open only to [^.;]{0,30}\b(?:uchicago|university of chicago|college)\b"
+    r"|(?:current|enrolled) (?:uchicago|university of chicago|college) "
+    r"(?:students|undergraduates))\b",
+    re.IGNORECASE,
+)
+_CAMPUS_MENTION = re.compile(r"\b(?:uchicago|university of chicago)\b", re.IGNORECASE)
+_PAY = r"(?! (?:salary|salaries|stipends?|pay|compensation|wages?|benefits|rates?|package))"
 _SELECTIVE = re.compile(
     r"acceptance rate[^.;]{0,40}|\d+(?:\.\d+)?\s?% of applicants[^.;]{0,30}"
     r"|\b\d+ (?:students|fellows|scholars|awards|applicants|participants)\b[^.;]{0,40}?"
     r"\b(?:selected|chosen|awarded|admitted|accepted)\b"
-    r"|\b(?:highly |very |extremely )?(?:competitive|selective)\b",
+    r"|\b\d+ (?:awards|fellowships|scholarships)\b"
+    rf"|\b(?:highly |very |extremely )?selective\b{_PAY}"
+    r"|\bcompetitive (?:selection|application|admissions?|process|review)\b"
+    rf"|\b(?:highly|very|extremely) competitive\b{_PAY}",
     re.IGNORECASE,
 )
 
@@ -119,10 +145,11 @@ def title_rank(title: str | None) -> tuple[float, str | None]:
 
 
 def program_amount(item: Opportunity) -> int | None:
-    """The largest dollar figure in the verified evidence quote ("$5,000", "$1.5k")."""
+    """The largest dollar figure in the verified evidence quote ("$5,000", "$1.5k",
+    "$1.5 million", "$2M", "$2 thousand")."""
     amounts: list[int] = []
-    for number, k in _DOLLARS.findall(item.evidence_quote or ""):
-        value = Decimal(number.replace(",", "")) * (1000 if k else 1)
+    for number, suffix in _DOLLARS.findall(item.evidence_quote or ""):
+        value = Decimal(number.replace(",", "")) * _MULTIPLIERS.get(suffix.lower(), 1)
         amounts.append(int(value))
     return max(amounts) if amounts else None
 
@@ -130,13 +157,15 @@ def program_amount(item: Opportunity) -> int | None:
 def program_scope(item: Opportunity) -> str | None:
     """ "national", "campus" or None (see the module docstring)."""
     text = f"{item.title} {item.evidence_quote or ''}"
+    if _CAMPUS_ONLY.search(text):
+        return "campus"
     if _NATIONAL.search(text):
         return "national"
     hosts = [(urlsplit(u).hostname or "").lower() for u in item.source_urls]
     on_campus = bool(hosts) and all(
         h == "uchicago.edu" or h.endswith(".uchicago.edu") for h in hosts
     )
-    if _CAMPUS.search(text) or on_campus:
+    if _CAMPUS_MENTION.search(text) or on_campus:
         return "campus"
     return None
 

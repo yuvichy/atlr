@@ -270,6 +270,10 @@ def _count(value: object) -> int | None:
     return None
 
 
+class _RateLimited(SourceFailure):
+    """HTTP 429: rate limit or the free daily budget is used up."""
+
+
 def _author_batch(client: httpx.Client, ids: list[str]) -> AuthorStats:
     params = {
         "filter": f"ids.openalex:{'|'.join(ids)}",
@@ -281,7 +285,10 @@ def _author_batch(client: httpx.Client, ids: list[str]) -> AuthorStats:
         resp.raise_for_status()
         body = _as_dict(resp.json(), "body")
     except httpx.HTTPStatusError as exc:
-        raise _fail(f"HTTP {exc.response.status_code} for an author batch") from exc
+        status = exc.response.status_code
+        if status == 429:
+            raise _RateLimited("openalex: HTTP 429 for an author batch") from exc
+        raise _fail(f"HTTP {status} for an author batch") from exc
     except httpx.HTTPError as exc:
         raise _fail(f"author batch request failed: {exc}") from exc
     except ValueError as exc:
@@ -300,20 +307,27 @@ def author_stats(client: httpx.Client, urls: Iterable[str], *, warnings: list[st
     """h-index and citation count per OpenAlex author URL, ``AUTHOR_BATCH`` ids per request
     (ids de-duplicated and sorted; anything that is not an author URL is ignored). A value
     that is missing or malformed is None. A failed batch (HTTP error, 429, bad JSON or shape)
-    loses only its own authors; all failures together give one warning."""
+    loses only its own authors. After an HTTP 429 (rate limit or used-up daily budget) no
+    further batch is sent this run. All failures and skips together give one warning."""
     ids = sorted({m.group(1) for u in urls if (m := _AUTHOR_URL.fullmatch(u))})
     out: AuthorStats = {}
     errors: list[str] = []
     batches = [ids[i : i + AUTHOR_BATCH] for i in range(0, len(ids), AUTHOR_BATCH)]
-    for batch in batches:
+    skipped = 0
+    for n, batch in enumerate(batches):
         try:
             out.update(_author_batch(client, batch))
+        except _RateLimited as exc:
+            errors.append(str(exc))
+            skipped = len(batches) - n - 1
+            break
         except SourceFailure as exc:
             errors.append(str(exc))
     if errors:
+        stopped = f"; {skipped} remaining batches skipped after the rate limit" if skipped else ""
         warnings.append(
             f"OpenAlex author stats: {len(errors)} of {len(batches)} batches failed "
-            f"(first: {errors[0]}); those people show no citation data"
+            f"(first: {errors[0]}){stopped}; those people show no citation data"
         )
     return out
 

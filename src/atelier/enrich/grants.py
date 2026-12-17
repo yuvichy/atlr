@@ -25,6 +25,8 @@ fiscal year). Requests carry only the PI's name and the generic User-Agent.
 
 Failures never crash: each source collects its failures into one warning per run, and after
 ``MAX_CONSECUTIVE_FAILURES`` failures in a row it stops being queried for the rest of the run.
+At least ``REQUEST_DELAY`` (1 s) passes between two requests to the same API, both between
+people and between the pages of one lookup.
 """
 
 import time
@@ -33,7 +35,7 @@ from dataclasses import replace
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from functools import partial
-from typing import Any
+from typing import Any, Protocol
 
 import httpx
 
@@ -154,7 +156,14 @@ def _nsf_award(raw: object, key: str, today: date) -> Grant | None:
     return Grant("NSF", title, amount, end, NSF_AWARD_URL.format(id=award_id))
 
 
-def nsf_grants(client: httpx.Client, name: str, today: date) -> list[Grant]:
+def nsf_grants(
+    client: httpx.Client,
+    name: str,
+    today: date,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+    delay: float = REQUEST_DELAY,
+) -> list[Grant]:
     """Active NSF awards at the University of Chicago whose PI is exactly ``name`` (after
     normalisation). Raises SourceFailure on HTTP errors or an unexpected response shape."""
     parts = _key_parts(name)
@@ -163,6 +172,8 @@ def nsf_grants(client: httpx.Client, name: str, today: date) -> list[Grant]:
     key, first, last = parts
     grants: list[Grant] = []
     for page in range(MAX_PAGES):
+        if page:
+            sleep(delay)
         params = {
             "pdPIName": f"{first} {last}",
             "awardeeName": '"University of Chicago"',
@@ -223,7 +234,14 @@ def _nih_project(raw: object, key: str, today: date) -> tuple[str, int, set[obje
     return str(number), year if isinstance(year, int) else 0, ids, grant
 
 
-def nih_grants(client: httpx.Client, name: str, today: date) -> list[Grant]:
+def nih_grants(
+    client: httpx.Client,
+    name: str,
+    today: date,
+    *,
+    sleep: Callable[[float], None] = time.sleep,
+    delay: float = REQUEST_DELAY,
+) -> list[Grant]:
     """Active NIH projects at the University of Chicago with ``name`` (exact after
     normalisation) among the PIs, one per core project (latest fiscal year). Matching PIs
     with different profile ids mean two people: nothing is returned. Raises SourceFailure on
@@ -235,6 +253,8 @@ def nih_grants(client: httpx.Client, name: str, today: date) -> list[Grant]:
     found: dict[str, tuple[int, Grant]] = {}
     people: set[object] = set()
     for page in range(MAX_PAGES):
+        if page:
+            sleep(delay)
         payload = {
             "criteria": {
                 "pi_names": [{"first_name": first, "last_name": last}],
@@ -270,11 +290,23 @@ def nih_grants(client: httpx.Client, name: str, today: date) -> list[Grant]:
 # ---- per run -----------------------------------------------------------------------------
 
 
+class _Lookup(Protocol):
+    def __call__(
+        self,
+        client: httpx.Client,
+        name: str,
+        today: date,
+        *,
+        sleep: Callable[[float], None],
+        delay: float,
+    ) -> list[Grant]: ...
+
+
 class _Source:
     def __init__(
         self,
         name: str,
-        lookup: Callable[[httpx.Client, str, date], list[Grant]],
+        lookup: _Lookup,
         delay: float,
         sleep: Callable[[float], None],
     ) -> None:
@@ -297,7 +329,7 @@ class _Source:
             self.sleep(self.delay)
         self.calls += 1
         try:
-            found = self.lookup(client, person, today)
+            found = self.lookup(client, person, today, sleep=self.sleep, delay=self.delay)
         except SourceFailure as exc:
             self.streak += 1
             self.errors.append(str(exc))

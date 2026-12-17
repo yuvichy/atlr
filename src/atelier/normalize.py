@@ -46,6 +46,11 @@ def _newest_profile(a: LabProfile | None, b: LabProfile | None) -> LabProfile | 
     return b if b.checked > a.checked else a
 
 
+def _snapshot(a: date | None, b: date | None) -> date | None:
+    """An archived-copy mark survives only if every copy is archived (then the oldest)."""
+    return None if a is None or b is None else min(a, b)
+
+
 def _merge_pair(base: Opportunity, dup: Opportunity) -> Opportunity:
     """Combine two copies of one opportunity. Lists are unioned (order kept), single values
     come from the base unless it has none, and flags that mean "a problem" (needs_login,
@@ -68,6 +73,7 @@ def _merge_pair(base: Opportunity, dup: Opportunity) -> Opportunity:
         term=base.term or dup.term,
         needs_login=base.needs_login and dup.needs_login,
         stale=base.stale and dup.stale,
+        source_snapshot=_snapshot(base.source_snapshot, dup.source_snapshot),
         in_directory=base.in_directory or dup.in_directory,
         general=base.general or dup.general,
         deadline=src.deadline,

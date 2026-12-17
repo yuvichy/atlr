@@ -33,7 +33,7 @@ MAX_FORMER_IDS = 16  # aliases kept per item (newest first)
 DEFAULT_STATE_PATH = Path("data/state.json")
 DEFAULT_DISMISSED_PATH = Path("local/dismissed.json")
 
-_DATE_FIELDS = {"deadline", "first_seen", "last_checked"}
+_DATE_FIELDS = {"deadline", "first_seen", "last_checked", "source_snapshot"}
 _TUPLE_FIELDS = {
     "source_urls",
     "fields",

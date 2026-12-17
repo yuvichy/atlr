@@ -43,6 +43,7 @@ from atelier.models import (
     OppType,
     SourceFailure,
     canonical_url,
+    from_snapshot,
     make_id,
     make_opportunity,
     opportunity_id,
@@ -97,6 +98,7 @@ class _Card:
     source: Source
     department: str
     extra_fields: tuple[str, ...] = ()
+    snapshot: date | None = None  # read from a Wayback Machine snapshot of this date
 
 
 def _link(page_url: str, href: str | None) -> str | None:
@@ -255,9 +257,13 @@ def _sweep_source(source: Source, fetcher: Fetcher | BrowserPages) -> tuple[list
         try:
             text = fetcher.text(source.name, url)
             if source.adapter == "cqe_json":
-                cards.extend(_cqe_people(source, text))
+                found = _cqe_people(source, text)
             else:
-                cards.extend(_html_cards(source, url, text))
+                found = _html_cards(source, url, text)
+            taken = (
+                fetcher.snapshot(source.name, url) if isinstance(fetcher, BrowserPages) else None
+            )
+            cards.extend(replace(c, snapshot=taken) for c in found)
         except SourceFailure as exc:
             errors.append(str(exc))
         except ValueError as exc:  # defensive: unexpected data must not stop the sweep
@@ -344,7 +350,11 @@ def _record(group: list[_Card], today: date) -> Opportunity:
         sources=_union([c.source.name for c in group]),
         origin="directory",
     )
-    return replace(item, in_directory=True, departments=_union([c.department for c in group]))
+    item = replace(item, in_directory=True, departments=_union([c.department for c in group]))
+    taken = [c.snapshot for c in group]
+    if any(t is None for t in taken):  # listed on a live page somewhere
+        return item
+    return from_snapshot(item, min(t for t in taken if t is not None), today)
 
 
 def collect_faculty(

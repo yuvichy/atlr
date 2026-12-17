@@ -1,7 +1,7 @@
 """Core data models for the atelier pipeline."""
 
 import hashlib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from enum import StrEnum
 from typing import Literal
@@ -148,6 +148,8 @@ class Opportunity:
     (prestige, grants, connections, digest), if any. ``former_ids`` are ids this item had in
     earlier runs (newest first; set by ``carry_over`` when it matches a re-keyed item by URL),
     so the page can move the user's tracking from an old id to the current one.
+    ``source_snapshot`` is the date of the Wayback Machine snapshot the item was read from when
+    the live page was walled (None: read live); such an item is unconfirmed (``from_snapshot``).
     """
 
     id: str
@@ -182,6 +184,18 @@ class Opportunity:
     profile: LabProfile | None = None
     extras: Enrichment | None = None
     former_ids: tuple[str, ...] = ()
+    source_snapshot: date | None = None
+
+
+def from_snapshot(item: Opportunity, taken: date, today: date) -> Opportunity:
+    """``item`` parsed (as of ``taken``) from an archived copy of its page: marked with the
+    snapshot date, its deadline downgraded to unconfirmed, seen and checked ``today``."""
+    kind = (
+        DeadlineKind.UNCONFIRMED if item.deadline_kind is DeadlineKind.REAL else item.deadline_kind
+    )
+    return replace(
+        item, source_snapshot=taken, deadline_kind=kind, first_seen=today, last_checked=today
+    )
 
 
 # ---- id contract ------------------------------------------------------------------------

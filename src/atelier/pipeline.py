@@ -49,7 +49,13 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from atelier.collectors.browser import QUEUE_FILE, BrowserPages, BrowserStep, health_line
+from atelier.collectors.browser import (
+    QUEUE_FILE,
+    BrowserPages,
+    BrowserStep,
+    health_line,
+    registry_urls,
+)
 from atelier.collectors.discovery import (
     CCRF_HOST,
     DISCOVERY,
@@ -93,6 +99,7 @@ from atelier.models import (
     SourceFailure,
     Status,
     canonical_url,
+    from_snapshot,
 )
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates
 from atelier.profile import Profile, load_profile
@@ -504,6 +511,13 @@ class _Run:
             return " ".join(page_text(html) for html in result.pages.values())
         return page_text(self.page(source.name, source.url))
 
+    def source_snapshot(self, source: Source) -> date | None:
+        """The oldest Wayback Machine snapshot date among the pages ``source_text`` used."""
+        result = self.browser.result(source.name) if self.browser is not None else None
+        if result is None or source.fetch != "browser" or result.status != "ok":
+            return None
+        return min(result.snapshots.values(), default=None)
+
 
 # ---- collection -------------------------------------------------------------------------------
 
@@ -698,13 +712,23 @@ def _collect_ai(run: _Run, hintless: list[Source]) -> None:
             continue
         before = run.ai.failures
         nothing: list[Opportunity] = []
+        taken = run.source_snapshot(source)  # an archived copy: read as of its date
         found, ok = _guard(
             source.name,
-            partial(extract_from_page, run.ai, text, source, run.env.today, warnings=run.warnings),
+            partial(
+                extract_from_page,
+                run.ai,
+                text,
+                source,
+                taken or run.env.today,
+                warnings=run.warnings,
+            ),
             nothing,
             run.failed,
             run.warnings,
         )
+        if taken is not None:
+            found = [from_snapshot(i, taken, run.env.today) for i in found]
         run.items += found
         if not ok or run.ai.failures > before:
             run.unread.add(source.name)
@@ -979,7 +1003,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
 
 def feed_health(paths: Paths) -> list[str]:
     """Feed-health items for the site (not errors): pages waiting for `atelier unblock`."""
-    line = health_line(paths.needs_human)
+    line = health_line(paths.needs_human, registry_urls(paths.sources))
     return [line] if line else []
 
 

@@ -46,12 +46,14 @@ from atelier.collectors.browser import (
     health_line,
     load_browser_config,
     queue_listing,
+    registry_urls,
     unblock,
 )
 from atelier.collectors.discovery import default_runner
 from atelier.collectors.fetch import USER_AGENT
 from atelier.collectors.openalex import load_api_key
 from atelier.collectors.openalex import make_client as openalex_client
+from atelier.collectors.public import load_sources
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.models import Status
 from atelier.normalize import apply_status
@@ -158,8 +160,8 @@ class Hooks:
     browser_login: Callable[[str, Path], int] = field(
         default=lambda site, profile: browser_login(site, profile)
     )
-    unblock: Callable[[Path], dict[str, int]] = field(
-        default=lambda root: unblock(root, today=date.today())
+    unblock: Callable[[Path, Path], dict[str, int]] = field(
+        default=lambda root, registry: unblock(root, load_sources(registry), today=date.today())
     )
 
 
@@ -274,7 +276,8 @@ def cmd_run(args: argparse.Namespace, hooks: Hooks) -> int:
     except ValueError as exc:
         return _err(str(exc))
     print(f"site written: {index}")
-    health = health_line(_paths(args).needs_human)
+    paths = _paths(args)
+    health = health_line(paths.needs_human, registry_urls(paths.sources))
     if health:
         print(f"feed health: {health}")
     if not args.no_open:
@@ -405,9 +408,9 @@ def cmd_browser_login(args: argparse.Namespace, hooks: Hooks) -> int:
 def cmd_unblock(args: argparse.Namespace, hooks: Hooks) -> int:
     """``--list`` shows the queue (``--json`` for tools) without opening anything; otherwise
     one Chrome window handles the queue and the summary is printed as JSON."""
-    root = Path(args.root)
+    paths = _paths(args)
     if args.list:
-        items = queue_listing(_paths(args).needs_human)
+        items = queue_listing(paths.needs_human, registry_urls(paths.sources))
         if args.json:
             print(json.dumps(items, indent=2))
         elif not items:
@@ -416,7 +419,11 @@ def cmd_unblock(args: argparse.Namespace, hooks: Hooks) -> int:
             for item in items:
                 print(f"{item['priority']}  {item['kind']:<9}  {item['url']}")
         return 0
-    print(json.dumps(hooks.unblock(root), sort_keys=True))
+    try:
+        summary = hooks.unblock(Path(args.root), paths.sources)
+    except (OSError, ValueError) as exc:
+        return _err(str(exc))
+    print(json.dumps(summary, sort_keys=True))
     return 0
 
 

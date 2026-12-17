@@ -20,6 +20,9 @@ strict eligibility rule. Its answer is data only and is checked before anything 
   verified; a verified quote with any other label is kept with "not_mentioned" (the site shows
   any present ``undergrad_quote`` as "mentions undergrads"). No verified quote: no quote and
   "not_mentioned".
+* ``title`` (the person's academic title) and each of ``awards`` (at most ``MAX_AWARDS``,
+  de-duplicated) are quotes with a URL, verified and host-ruled exactly like ``own_words``;
+  an unverifiable one is dropped (prestige then shows "no data" for it).
 * ``email`` must appear on the person's faculty page (``contact_url``) or lab page
   (``lab_url``) as already fetched for quote checks (no page is fetched just for an email), and
   its local part must contain the person's first or last name. It is stored in the profile
@@ -64,6 +67,7 @@ from atelier.models import (
     LabProfile,
     Opportunity,
     OppType,
+    Quote,
     UndergradPolicy,
     canonical_url,
 )
@@ -88,6 +92,7 @@ MAX_TAGS = 8
 MAX_TAG = 60
 MAX_URL = 2000
 MAX_EMAIL = 254
+MAX_AWARDS = 5
 BACKFILL_WARNING = "{n} professors not yet profiled; run `atelier profile` to backfill"
 
 
@@ -374,6 +379,11 @@ with exactly these keys:
                        joining (e.g. "must be a junior or above"), or null. Soft preferences
                        ("typically", "preferred") are not strict rules.
   "strict_rule_url": the https URL of the page strict_rule_quote is copied from, or null
+  "title_quote": the person's academic title copied verbatim from their faculty page or lab
+                 site (e.g. "Associate Professor of Physics"), or null
+  "title_url": the https URL of the page title_quote is copied from, or null
+  "awards": up to 5 major honours or awards, each {"quote": text copied verbatim naming the
+            award, "url": the https URL of the page it is copied from}; [] if none
 Every quote is checked word for word against the page at its URL and dropped if it is not
 there. Use null rather than guess."""
 
@@ -428,6 +438,20 @@ def _email(
     return None
 
 
+def _awards(value: object, pages: _Pages, hosts: frozenset[str]) -> tuple[Quote, ...]:
+    if not isinstance(value, list):
+        return ()
+    out: list[Quote] = []
+    for entry in value[: MAX_AWARDS * 4]:
+        if len(out) >= MAX_AWARDS:
+            break
+        obj: dict[str, Any] = entry if isinstance(entry, dict) else {}
+        found = pages.verified(obj.get("quote"), obj.get("url"), hosts)
+        if found is not None and all(q.text.casefold() != found[0].casefold() for q in out):
+            out.append(Quote(*found))
+    return tuple(out)
+
+
 def _build(obj: dict[str, Any], item: Opportunity, today: date, pages: _Pages) -> LabProfile:
     lab_url = _url(obj.get("lab_url"))
     own_hosts = frozenset(
@@ -441,6 +465,7 @@ def _build(obj: dict[str, Any], item: Opportunity, today: date, pages: _Pages) -
         obj.get("undergrad_quote"), obj.get("undergrad_quote_url"), own_hosts
     )
     strict = pages.verified(obj.get("strict_rule_quote"), obj.get("strict_rule_url"), own_hosts)
+    title = pages.verified(obj.get("title_quote"), obj.get("title_url"), own_hosts)
     final: UndergradPolicy = "not_mentioned"
     if undergrad is not None and label in ("welcomes", "no"):
         final = "no" if label == "no" else "welcomes"
@@ -457,6 +482,8 @@ def _build(obj: dict[str, Any], item: Opportunity, today: date, pages: _Pages) -
         strict_rule_url=strict[1] if strict else None,
         checked=today,
         email=_email(obj, item, lab_url, pages),
+        title=Quote(*title) if title else None,
+        awards=_awards(obj.get("awards"), pages, own_hosts),
     )
 
 

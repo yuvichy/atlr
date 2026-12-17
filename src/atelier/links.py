@@ -63,6 +63,7 @@ import json
 import math
 import re
 import socket
+import threading
 import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
@@ -101,6 +102,7 @@ RETRY_AFTER_CAP_DAYS = 7
 # Hosts whose names must resolve on any working connection: if none does, a DNS failure means
 # we are offline (or DNS is down), not that a link is dead.
 PROBE_HOSTS = ("www.uchicago.edu", "www.wikipedia.org")
+RESOLVE_TIMEOUT = 5.0  # seconds per probe lookup
 _SNIPPET = 4096
 _NO_FALLBACK_HOSTS = frozenset({"openalex.org", "api.openalex.org"})
 _LOGIN = re.compile(
@@ -135,12 +137,22 @@ class LinkCheckAborted(Exception):
     """DNS fails for the known-good probe hosts too: offline, so nothing may be concluded."""
 
 
-def _resolves(host: str) -> bool:
+def _lookup(host: str, done: list[bool]) -> None:
     try:
         socket.getaddrinfo(host, 443)
     except OSError:
-        return False
-    return True
+        return
+    done.append(True)
+
+
+def _resolves(host: str) -> bool:
+    """Whether ``host`` resolves within ``RESOLVE_TIMEOUT`` seconds (getaddrinfo has no
+    timeout of its own, so it runs in a daemon thread that is abandoned if it hangs)."""
+    done: list[bool] = []
+    worker = threading.Thread(target=_lookup, args=(host, done), daemon=True)
+    worker.start()
+    worker.join(RESOLVE_TIMEOUT)
+    return bool(done)
 
 
 def make_link_client() -> httpx.Client:
@@ -244,13 +256,13 @@ def _retry_after_days(value: str | None, today: date) -> int:
     days = 1
     if value is not None:
         text = value.strip()
-        if text.isdigit():
-            days = math.ceil(int(text) / 86400)
-        else:
-            try:
+        try:
+            if text.isascii() and text.isdigit() and len(text) <= 10:
+                days = math.ceil(int(text) / 86400)
+            else:
                 days = (parsedate_to_datetime(text).date() - today).days
-            except (TypeError, ValueError):
-                days = 1
+        except (ValueError, TypeError, OverflowError):
+            days = 1
     return min(max(days, 1), RETRY_AFTER_CAP_DAYS)
 
 
@@ -552,7 +564,13 @@ def load_links(path: Path, *, today: date, warnings: list[str]) -> LinkCache:
         entries = data.get("links")
         if not isinstance(entries, dict):
             raise TypeError("links is not an object")
-        return {str(url): _result(raw) for url, raw in entries.items()}
+        cache: LinkCache = {}
+        for url, raw in entries.items():
+            result = _result(raw)
+            if result.final_url is not None and not _safe_target(str(url), result.final_url):
+                raise ValueError("cached redirect downgrades https or changes the port")
+            cache[str(url)] = result
+        return cache
     except (OSError, ValueError, KeyError, TypeError):
         back_up_corrupt(path, today, warnings)
         return {}

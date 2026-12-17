@@ -213,18 +213,71 @@ with exactly these keys:
   "contact_url": https URL of a UChicago faculty or lab page to contact, or null
 Return [] if there is nothing."""
 
-_EMAIL = re.compile(r"[\w.+'-]+@[\w-]+(?:\.[\w-]+)+")
+EMAIL_REMOVED = "[email removed]"
 _HEADER_LINE = re.compile(
     r"^[ \t>]*\*?(?:from|to|cc|bcc|reply-to|sent|sender)\*?[ \t]*:.*$",
     re.IGNORECASE | re.MULTILINE,
 )
 _HOST = re.compile(r"[a-z0-9.-]+")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
-_FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
+FENCE = "```"
+MAX_JSON_STARTS = 50  # '[' / '{' positions tried when looking for the JSON value
 
 
 def _is_inbox(source: Source) -> bool:
     return source.url.startswith(INBOX_SCHEME)
+
+
+def _is_local_char(ch: str) -> bool:
+    """``[\\w.+'-]``: a character of an address's local part (``\\w`` is ``isalnum`` or ``_``
+    for str patterns)."""
+    return ch.isalnum() or ch in "_.+'-"
+
+
+def _is_domain_char(ch: str) -> bool:
+    """``[\\w-]``: a character of a domain label."""
+    return ch.isalnum() or ch in "_-"
+
+
+def _domain_end(text: str, start: int) -> int | None:
+    """End of the domain ``[\\w-]+(?:\\.[\\w-]+)+`` (greedy) starting at ``start``, or None."""
+    n = len(text)
+    k = start
+    while k < n and _is_domain_char(text[k]):
+        k += 1
+    if k == start:
+        return None
+    labels = 0
+    while k + 1 < n and text[k] == "." and _is_domain_char(text[k + 1]):
+        k += 2
+        while k < n and _is_domain_char(text[k]):
+            k += 1
+        labels += 1
+    return k if labels else None
+
+
+def _remove_emails(text: str) -> str:
+    """``text`` with every address ``[\\w.+'-]+@[\\w-]+(?:\\.[\\w-]+)+`` replaced, exactly as
+    ``re.sub`` with that pattern would, in linear time. The regex itself backtracks
+    quadratically on long runs of word characters with no ``@``; this scan starts at each
+    ``@`` and expands left and right, and since neither class contains ``@`` every character
+    is visited at most twice."""
+    out: list[str] = []
+    done = 0  # end of the last replacement: a local part never reaches back past it
+    at = text.find("@")
+    while at >= 0:
+        start = at
+        while start > done and _is_local_char(text[start - 1]):
+            start -= 1
+        end = _domain_end(text, at + 1) if start < at else None
+        if end is None:
+            at = text.find("@", at + 1)
+            continue
+        out += (text[done:start], EMAIL_REMOVED)
+        done = end
+        at = text.find("@", end)
+    out.append(text[done:])
+    return "".join(out)
 
 
 def _clean_untrusted(text: str, *, inbox: bool) -> str:
@@ -232,7 +285,7 @@ def _clean_untrusted(text: str, *, inbox: bool) -> str:
     naming senders or recipients."""
     if inbox:
         text = _HEADER_LINE.sub("[header removed]", text)
-    return _EMAIL.sub("[email removed]", text)
+    return _remove_emails(text)
 
 
 def _untrusted_block(text: str) -> str:
@@ -265,21 +318,67 @@ def _extract_prompt(text: str, source: Source, today: date) -> str:
 # ---- output parsing and validation -------------------------------------------------------
 
 
-def _parse_json_list(text: str) -> list[object] | None:
-    """A JSON array from the model's text: fenced or surrounded by prose, or ``{"items": [...]}``.
-    None when there is no such value."""
-    fenced = _FENCE.search(text)
-    body = fenced.group(1) if fenced else text
-    starts = [i for i in (body.find("["), body.find("{")) if i >= 0]
-    if not starts:
-        return None
-    try:
-        value, _ = json.JSONDecoder().raw_decode(body, min(starts))
-    except ValueError:
-        return None
+def _fenced_blocks(text: str) -> list[str]:
+    """The bodies of the ```` ``` ```` / ```` ```json ```` blocks in ``text``, in order; an
+    unclosed last fence runs to the end. Plain ``str.find`` scans, so linear (the regex
+    ``(.*?)```  `` version was quadratic on an unclosed fence)."""
+    blocks: list[str] = []
+    pos = text.find(FENCE)
+    while pos >= 0 and len(blocks) < MAX_JSON_STARTS:
+        body = pos + len(FENCE)
+        if text.startswith("json", body):
+            body += len("json")
+        close = text.find(FENCE, body)
+        blocks.append(text[body:] if close < 0 else text[body:close])
+        pos = -1 if close < 0 else text.find(FENCE, close + len(FENCE))
+    return blocks
+
+
+def _json_starts(text: str) -> Iterable[int]:
+    """The first ``MAX_JSON_STARTS`` positions of ``[`` or ``{`` in ``text``."""
+    pos, found = 0, 0
+    while found < MAX_JSON_STARTS:
+        hits = [i for i in (text.find("[", pos), text.find("{", pos)) if i >= 0]
+        if not hits:
+            return
+        pos = min(hits)
+        yield pos
+        pos += 1
+        found += 1
+
+
+def _as_list(value: object) -> list[object] | None:
     if isinstance(value, dict) and isinstance(value.get("items"), list):
         value = value["items"]
     return value if isinstance(value, list) else None
+
+
+def _parse_json_list(text: str) -> list[object] | None:
+    """The JSON array in the model's text: fenced or surrounded by prose, or
+    ``{"items": [...]}``. None when there is no such value.
+
+    Candidates are tried in turn, each fenced block first, then the whole text: the value
+    starting at each of the first ``MAX_JSON_STARTS`` ``[`` / ``{`` positions. The first
+    non-empty list of objects wins; failing that, the first empty list, then the first list
+    of anything (its entries are then rejected one by one with warnings)."""
+    decoder = json.JSONDecoder()
+    empty: list[object] | None = None
+    other: list[object] | None = None
+    for body in [*_fenced_blocks(text), text]:
+        for start in _json_starts(body):
+            try:
+                value = _as_list(decoder.raw_decode(body, start)[0])
+            except (ValueError, RecursionError):  # deep nesting raises RecursionError
+                continue
+            if value is None:
+                continue
+            if value and all(isinstance(v, dict) for v in value):
+                return value
+            if not value:
+                empty = value if empty is None else empty
+            elif other is None:
+                other = value
+    return empty if empty is not None else other
 
 
 def _https_host(value: object) -> str | None:

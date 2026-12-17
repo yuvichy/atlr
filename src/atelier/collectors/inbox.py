@@ -35,6 +35,7 @@ SEEN_FILE = ".seen.json"
 SUFFIXES = (".eml", ".txt")
 MAX_TEXT_CHARS = 200_000  # characters of body text kept per message
 MAX_FILE_BYTES = 25_000_000  # larger files (huge attachments) are skipped unread
+MAX_LIST_LABEL = 100  # characters of a List-Id name kept in the source label
 _STUB_RATIO = 0.2  # plain alternative shorter than this share of the HTML text is a stub
 _HEADER = re.compile(r"(subject|from|date|to|cc|sent|list-id)\s*:\s*(.*)", re.IGNORECASE)
 
@@ -86,15 +87,19 @@ def inbox_source(msg: InboxMessage) -> Source:
 def list_label(list_id: str | None) -> str | None:
     """The human-readable name of a List-Id (RFC 2919), e.g. ``"UGrad Physics"`` for
     ``UGrad Physics <ugrad-physics.lists.uchicago.edu>``, else the list's local id
-    (``ugrad-physics``). None when there is no List-Id, or it contains an address."""
+    (``ugrad-physics``), at most ``MAX_LIST_LABEL`` characters. None when there is no List-Id,
+    it contains an address, or the name would come from an id that holds whitespace or quotes
+    (``Pat Student`` is a person's name, not a list id)."""
     if list_id is None or "@" in list_id:
         return None
     phrase, _, rest = list_id.partition("<")
-    ident = rest.partition(">")[0] if rest else phrase
+    ident = (rest.partition(">")[0] if rest else phrase).strip()
     name = " ".join(phrase.replace('"', " ").split()) if rest else ""
     if not name:
-        name = ident.strip().partition(".")[0]
-    return name or None
+        if any(c.isspace() or c in "\"'" for c in ident):
+            return None
+        name = ident.partition(".")[0]
+    return name[:MAX_LIST_LABEL].rstrip() or None
 
 
 def read_inbox(

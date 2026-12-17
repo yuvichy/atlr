@@ -13,7 +13,7 @@ for ``summary_stats.h_index`` and ``cited_by_count``. Co-authorship comes from t
 """
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from datetime import date
 from typing import Any
@@ -46,6 +46,10 @@ def make_client() -> httpx.Client:
 
 def _fail(msg: str) -> SourceFailure:
     return SourceFailure(f"openalex: {msg}")
+
+
+class _RateLimited(SourceFailure):
+    """HTTP 429: rate limit or the free daily budget is used up."""
 
 
 def _as_dict(value: object, what: str) -> dict[str, Any]:
@@ -84,7 +88,10 @@ def _fetch_page(client: httpx.Client, topic: str, cursor: str, since: date) -> d
         resp.raise_for_status()
         body = resp.json()
     except httpx.HTTPStatusError as exc:
-        raise _fail(f"HTTP {exc.response.status_code} for topic {topic!r}") from exc
+        status = exc.response.status_code
+        if status == 429:
+            raise _RateLimited(f"openalex: HTTP 429 for topic {topic!r}") from exc
+        raise _fail(f"HTTP {status} for topic {topic!r}") from exc
     except httpx.HTTPError as exc:
         raise _fail(f"request failed for topic {topic!r}: {exc}") from exc
     except ValueError as exc:
@@ -101,9 +108,10 @@ def _since(today: date, years: int) -> date:
 
 def _works(
     client: httpx.Client, topic: str, since: date, warnings: list[str]
-) -> tuple[list[dict[str, Any]], bool]:
-    """Works for one topic and whether the list is complete. A failure on the first page
-    raises; a failure on a later page keeps the earlier pages and warns."""
+) -> tuple[list[dict[str, Any]], bool, bool]:
+    """Works for one topic, whether the list is complete and whether a later page hit HTTP 429.
+    A failure on the first page raises; a failure on a later page keeps the earlier pages and
+    warns."""
     works: list[dict[str, Any]] = []
     cursor = "*"
     for page in range(MAX_PAGES):
@@ -115,16 +123,16 @@ def _works(
             if page == 0:
                 raise
             warnings.append(f"OpenAlex topic '{topic}': stopped after {len(works)} works: {exc}")
-            return works, False
+            return works, False, isinstance(exc, _RateLimited)
         works.extend(results)
         nxt = meta.get("next_cursor")
         if not isinstance(nxt, str) or not nxt:
-            return works, True
+            return works, True, False
         cursor = nxt
     count = meta.get("count")
     total = str(count) if isinstance(count, int) else "unknown"
     warnings.append(f"OpenAlex topic '{topic}': truncated at {len(works)} of {total} works")
-    return works, True
+    return works, True, False
 
 
 _Hit = tuple[str, str, str, str, str]  # author url, author name, work id, date, title
@@ -188,6 +196,8 @@ def collect_labs(
 
     Topics are isolated: a topic that fails (HTTP error, 429, malformed data) is reported in
     ``warnings`` and the others continue; ``SourceFailure`` is raised only if every topic fails.
+    HTTP 429 (rate limit or daily budget) is the exception: no further request is sent, the
+    labs gathered so far are kept, and the remaining topics are reported as failed (skipped).
     Truncation at MAX_PAGES is reported in ``warnings`` too. ``failed`` (when given) receives
     ``source_name(topic)`` for each topic that failed or stopped early, so callers can treat
     its labs as unavailable rather than vanished. ``coauthors`` (when given) receives, for each
@@ -201,15 +211,19 @@ def collect_labs(
     since = _since(today, since_years)
     authors: dict[str, _Author] = {}
     errors: list[str] = []
-    for topic in topics:
+    for index, topic in enumerate(topics):
+        limited = False
         try:
-            works, complete = _works(client, topic, since, warnings)
+            works, complete, limited = _works(client, topic, since, warnings)
             hits = _hits(works)
         except SourceFailure as exc:
             errors.append(f"{topic!r}: {exc}")
             warnings.append(f"OpenAlex topic '{topic}' failed: {exc}")
             if failed is not None:
                 failed.append(source_name(topic))
+            if isinstance(exc, _RateLimited):
+                _skip_rest(topics[index + 1 :], errors, warnings, failed)
+                break
             continue
         if not complete and failed is not None:
             failed.append(source_name(topic))
@@ -220,9 +234,25 @@ def collect_labs(
             entry.works[wid] = (when, title)
         if coauthors is not None:
             _record_coauthors(hits, coauthors)
+        if limited:
+            _skip_rest(topics[index + 1 :], errors, warnings, failed)
+            break
     if len(errors) == len(topics):
         raise _fail(f"every topic failed: {'; '.join(errors)}")
     return [_to_opportunity(a, today) for a in authors.values()]
+
+
+def _skip_rest(
+    rest: Sequence[str], errors: list[str], warnings: list[str], failed: list[str] | None
+) -> None:
+    """After HTTP 429: the topics not yet fetched are failed, without sending any request."""
+    if not rest:
+        return
+    errors.extend(f"{t!r}: skipped after HTTP 429" for t in rest)
+    names = ", ".join(f"'{t}'" for t in rest)
+    warnings.append(f"OpenAlex: HTTP 429 (rate limit or daily budget); skipped topics {names}")
+    if failed is not None:
+        failed.extend(source_name(t) for t in rest)
 
 
 def _to_opportunity(author: _Author, today: date) -> Opportunity:
@@ -268,10 +298,6 @@ def _count(value: object) -> int | None:
     if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
         return value
     return None
-
-
-class _RateLimited(SourceFailure):
-    """HTTP 429: rate limit or the free daily budget is used up."""
 
 
 def _author_batch(client: httpx.Client, ids: list[str]) -> AuthorStats:

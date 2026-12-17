@@ -9,6 +9,9 @@ dependencies = [
     "selectolax>=1.0.2",
 ]
 
+[project.scripts]
+atelier = "atelier.cli:main"
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

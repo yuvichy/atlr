@@ -1,0 +1,415 @@
+"""Local server for the site: static files plus the ``/api/state`` tracking store.
+
+``atelier serve`` binds 127.0.0.1 only. The page switches to server mode when it is loaded
+from ``http://127.0.0.1`` or ``http://localhost`` (see ``site/app.js``); it then keeps your
+tracking (statuses, dates, notes, your own entries) in ``local/tracking.json`` instead of only
+in the browser.
+
+Security:
+
+* Loopback only: the socket is bound to 127.0.0.1, never 0.0.0.0.
+* DNS-rebinding guard: every request must carry ``Host: 127.0.0.1:<port>`` or
+  ``localhost:<port>``; anything else gets 403.
+* Same origin only: no CORS headers are ever sent (a cross-origin PUT fails its preflight), an
+  ``Origin`` header on a PUT must be our own origin, and a PUT must be ``application/json``.
+* Only an allowlist of site files is served (no directory listing, no path walking).
+* Bodies over ``MAX_BODY`` are refused before they are read; bodies must be strict JSON (no
+  NaN, no duplicate keys) and pass the same v2 validation as the page's import.
+* Writes are atomic (temp file, fsync, rename), keep rotating backups (``keep_recent`` newest
+  plus the newest of each of the last ``keep_days`` days), and never overwrite a file that
+  cannot be read: it is moved aside to ``tracking.json.corrupt-<date>`` first and a notice is
+  logged (``atelier run`` also lists such files as a site warning).
+* Request logs carry the request line only, never a body.
+
+The /api/state contract (Task 10e): GET returns 200 with the v2 state, or 204 when there is
+none yet; PUT takes the full v2 state and answers 204.
+"""
+
+import json
+import re
+import shutil
+import sys
+import threading
+from collections.abc import Callable
+from datetime import date, datetime
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+from atelier.state import atomic_write_json, back_up_corrupt
+
+DEFAULT_PORT = 8765
+MAX_BODY = 5 * 1024 * 1024
+STATE_VERSION = 2
+LIMITS = {"id": 200, "note": 5000, "title": 300, "url": 2000, "items": 20000, "manual": 500}
+LEVELS = ("interested", "emailed", "replied")
+APPS = ("planning", "applied", "interview", "decision")
+KINDS = ("person", "position", "funding", "event", "other")
+BAD_KEYS = frozenset({"__proto__", "constructor", "prototype"})
+RECORD_KEYS = frozenset({"level", "app", "nfm", "nfm_at", "note", "dates"})
+MANUAL_KEYS = frozenset({"id", "title", "kind", "url", "added"})
+STATE_KEYS = frozenset({"version", "items", "manual"})
+_ISO = re.compile(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:?\d{2})?)?")
+
+STATIC = {
+    "/": ("index.html", "text/html; charset=utf-8"),
+    "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/data.js": ("data.js", "text/javascript; charset=utf-8"),
+    "/data.json": ("data.json", "application/json; charset=utf-8"),
+}
+API_STATE = "/api/state"
+CSP = (
+    "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
+    "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
+)
+
+
+# ---- validation (mirrors validateState in site/app.js) ---------------------------------------
+
+
+def _js_len(text: str) -> int:
+    """Length in UTF-16 code units, as the browser counts it."""
+    return len(text.encode("utf-16-le", errors="surrogatepass")) // 2
+
+
+def _key(value: object, what: str) -> str:
+    if not isinstance(value, str) or not value or _js_len(value) > LIMITS["id"]:
+        raise ValueError(f"bad {what}")
+    if value in BAD_KEYS:
+        raise ValueError(f"forbidden key {value!r}")
+    return value
+
+
+def _text(value: object, limit: int, what: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"{what} is not text")  # noqa: TRY004
+    if _js_len(value) > limit:
+        raise ValueError(f"{what} is too long")
+    return value
+
+
+def _iso(value: object, what: str) -> None:
+    if not isinstance(value, str) or not _ISO.fullmatch(value):
+        raise ValueError(f"{what} is not a date")
+    try:
+        if "T" in value:
+            datetime.fromisoformat(value)
+        else:
+            date.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"{what} is not a date") from None
+
+
+def _only(obj: dict[str, Any], allowed: frozenset[str], what: str) -> None:
+    for key in obj:
+        if key not in allowed:
+            raise ValueError(f"unknown field {key!r} in {what}")
+
+
+def _record(raw: object, item_id: str) -> None:
+    if not isinstance(raw, dict):
+        raise ValueError(f"record for {item_id} is not an object")  # noqa: TRY004
+    _only(raw, RECORD_KEYS, "record")
+    if "level" in raw and raw["level"] != "" and raw["level"] not in LEVELS:
+        raise ValueError("unknown status")
+    if "app" in raw and raw["app"] != "" and raw["app"] not in APPS:
+        raise ValueError("unknown application status")
+    if "nfm" in raw and not isinstance(raw["nfm"], bool):
+        raise ValueError("not-for-me is not true/false")
+    if raw.get("nfm_at") is not None:
+        _iso(raw["nfm_at"], "date")
+    if "note" in raw:
+        _text(raw["note"], LIMITS["note"], "note")
+    if "dates" in raw:
+        dates = raw["dates"]
+        if not isinstance(dates, dict):
+            raise ValueError("dates are not an object")
+        for key, value in dates.items():
+            if key not in LEVELS and key not in APPS:
+                raise ValueError(f"unknown date {key!r}")
+            _iso(value, "date")
+
+
+def _manual(raw: object) -> str:
+    if not isinstance(raw, dict):
+        raise ValueError("entry is not an object")  # noqa: TRY004
+    _only(raw, MANUAL_KEYS, "entry")
+    entry_id = _key(raw.get("id"), "entry id")
+    if not entry_id.startswith("manual:"):
+        raise ValueError("entry id must start with manual:")
+    if not _text(raw.get("title"), LIMITS["title"], "entry title").strip():
+        raise ValueError("entry has no title")
+    if raw.get("kind") not in KINDS:
+        raise ValueError("unknown entry kind")
+    _text(raw.get("url", ""), LIMITS["url"], "entry url")
+    _iso(raw.get("added"), "entry date")
+    return entry_id
+
+
+def validate_state(raw: object) -> dict[str, Any]:
+    """Return ``raw`` unchanged if it is a valid v2 tracking state; raise ValueError saying
+    what is wrong otherwise (unknown keys, bad values, forbidden keys, over-long text)."""
+    if not isinstance(raw, dict):
+        raise ValueError("state must be an object")  # noqa: TRY004
+    _only(raw, STATE_KEYS, "state")
+    if raw.get("version") != STATE_VERSION or isinstance(raw.get("version"), bool):
+        raise ValueError(f"not version {STATE_VERSION}")
+    items = raw.get("items", {})
+    manual = raw.get("manual", [])
+    if not isinstance(items, dict):
+        raise ValueError("items must be an object")  # noqa: TRY004
+    if not isinstance(manual, list):
+        raise ValueError("manual entries must be a list")  # noqa: TRY004
+    if len(items) > LIMITS["items"]:
+        raise ValueError("too many items")
+    if len(manual) > LIMITS["manual"]:
+        raise ValueError("too many entries")
+    for item_id, record in items.items():
+        _record(record, _key(item_id, "item id"))
+    seen: set[str] = set()
+    for entry in manual:
+        entry_id = _manual(entry)
+        if entry_id in seen:
+            raise ValueError("duplicate entry id")
+        seen.add(entry_id)
+    return raw
+
+
+def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in out:
+            raise ValueError(f"duplicate key {key!r}")
+        out[key] = value
+    return out
+
+
+def _no_constants(name: str) -> None:
+    raise ValueError(f"{name} is not valid JSON")
+
+
+def parse_json(body: bytes) -> object:
+    """Strict JSON: UTF-8, no NaN/Infinity, no duplicate keys, bounded nesting."""
+    try:
+        return json.loads(
+            body.decode("utf-8"),
+            object_pairs_hook=_no_duplicates,
+            parse_constant=_no_constants,
+        )
+    except RecursionError:
+        raise ValueError("JSON nested too deeply") from None
+
+
+# ---- the store --------------------------------------------------------------------------------
+
+
+def corrupt_tracking_files(path: Path) -> list[Path]:
+    """Files that an unreadable tracking file was moved aside to (newest name last)."""
+    if not path.parent.is_dir():
+        return []
+    return sorted(path.parent.glob(f"{path.name}.corrupt-*"))
+
+
+class TrackingStore:
+    """``local/tracking.json`` with atomic writes, rotating backups and corrupt-file guard."""
+
+    def __init__(
+        self,
+        path: Path,
+        *,
+        backups: Path,
+        clock: Callable[[], datetime] = datetime.now,
+        keep_recent: int = 5,
+        keep_days: int = 30,
+    ) -> None:
+        self.path = path
+        self.backups = backups
+        self.clock = clock
+        self.keep_recent = keep_recent
+        self.keep_days = keep_days
+        self.notices: list[str] = []
+        self._lock = threading.Lock()
+
+    def _load(self) -> dict[str, Any] | None:
+        """The stored state, None when there is none; a file that cannot be read or does not
+        validate is moved aside (ValueError naming the backup)."""
+        if not self.path.exists():
+            return None
+        try:
+            return validate_state(parse_json(self.path.read_bytes()))
+        except (OSError, ValueError):
+            before = len(self.notices)
+            back_up_corrupt(self.path, self.clock().date(), self.notices)
+            notice = self.notices[before]
+            print(f"atelier serve: {notice}", file=sys.stderr)
+            raise ValueError(notice) from None
+
+    def read(self) -> dict[str, Any] | None:
+        with self._lock:
+            return self._load()
+
+    def write(self, state: dict[str, Any]) -> None:
+        """Back up the current file (moved aside instead if unreadable), then write ``state``
+        atomically. ``state`` must already be validated."""
+        with self._lock:
+            try:
+                current = self._load()
+            except ValueError:
+                current = None
+            if current is not None:
+                self._backup()
+            atomic_write_json(self.path, state)
+
+    def _backup(self) -> None:
+        self.backups.mkdir(parents=True, exist_ok=True)
+        stamp = self.clock().strftime("%Y%m%dT%H%M%S%f")
+        target = self.backups / f"tracking-{stamp}.json"
+        n = 0
+        while target.exists():
+            n += 1
+            target = self.backups / f"tracking-{stamp}-{n}.json"
+        shutil.copyfile(self.path, target)
+        self._prune()
+
+    def _prune(self) -> None:
+        files = sorted(self.backups.glob("tracking-*.json"), key=lambda p: p.name, reverse=True)
+        keep = set(files[: self.keep_recent])
+        days: dict[str, Path] = {}
+        for p in files:  # newest first: the first file seen for a day is its newest
+            days.setdefault(p.name.split("-")[1][:8], p)
+        keep.update(days[d] for d in sorted(days, reverse=True)[: self.keep_days])
+        for p in files:
+            if p not in keep:
+                p.unlink()
+
+
+# ---- HTTP ---------------------------------------------------------------------------------------
+
+
+class AtelierServer(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def __init__(self, port: int, site_dir: Path, store: TrackingStore) -> None:
+        self.site_dir = site_dir
+        self.store = store
+        super().__init__(("127.0.0.1", port), _Handler)
+
+
+class _Handler(BaseHTTPRequestHandler):
+    server: AtelierServer
+    timeout = 15
+    server_version = "atelier"
+    sys_version = ""
+
+    # -- helpers --
+
+    def _send(
+        self, status: int, body: bytes = b"", ctype: str = "text/plain; charset=utf-8"
+    ) -> None:
+        self.send_response(status)
+        if body or status not in (HTTPStatus.NO_CONTENT, HTTPStatus.NOT_MODIFIED):
+            self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("X-Frame-Options", "DENY")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("Content-Security-Policy", CSP)
+        self.end_headers()
+        if self.command != "HEAD" and body:
+            self.wfile.write(body)
+
+    def _origins(self) -> tuple[str, ...]:
+        port = self.server.server_address[1]
+        return (f"127.0.0.1:{port}", f"localhost:{port}")
+
+    def _host_ok(self) -> bool:
+        return (self.headers.get("Host") or "").strip().lower() in self._origins()
+
+    def _path(self) -> str:
+        return self.path.split("?", 1)[0].split("#", 1)[0]
+
+    def _guard(self) -> bool:
+        if self._host_ok():
+            return True
+        self._send(HTTPStatus.FORBIDDEN, b"forbidden host\n")
+        return False
+
+    # -- methods --
+
+    def do_GET(self) -> None:
+        if not self._guard():
+            return
+        path = self._path()
+        if path == API_STATE:
+            self._get_state()
+            return
+        entry = STATIC.get(path)
+        file = self.server.site_dir / entry[0] if entry else None
+        if entry is None or file is None or not file.is_file():
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+        self._send(HTTPStatus.OK, file.read_bytes(), entry[1])
+
+    do_HEAD = do_GET
+
+    def _get_state(self) -> None:
+        try:
+            state = self.server.store.read()
+        except ValueError as exc:
+            self._send(HTTPStatus.INTERNAL_SERVER_ERROR, f"{exc}\n".encode())
+            return
+        if state is None:
+            self._send(HTTPStatus.NO_CONTENT)
+            return
+        body = json.dumps(state, sort_keys=True, ensure_ascii=True).encode()
+        self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
+
+    def do_PUT(self) -> None:
+        if not self._guard():
+            return
+        if self._path() != API_STATE:
+            self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
+            return
+        origin = self.headers.get("Origin")
+        if origin is not None and origin.lower() not in {f"http://{o}" for o in self._origins()}:
+            self._send(HTTPStatus.FORBIDDEN, b"forbidden origin\n")
+            return
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            self._send(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, b"expected application/json\n")
+            return
+        length_text = self.headers.get("Content-Length") or ""
+        if not length_text.isdigit():
+            self._send(HTTPStatus.LENGTH_REQUIRED, b"content length required\n")
+            return
+        length = int(length_text)
+        if length > MAX_BODY:
+            self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, b"body too large\n")
+            return
+        try:
+            state = validate_state(parse_json(self.rfile.read(length)))
+        except ValueError as exc:
+            self._send(HTTPStatus.BAD_REQUEST, f"invalid state: {exc}\n".encode())
+            return
+        try:
+            self.server.store.write(state)
+        except OSError as exc:
+            self._send(HTTPStatus.INTERNAL_SERVER_ERROR, f"not saved: {exc}\n".encode())
+            return
+        self._send(HTTPStatus.NO_CONTENT)
+
+    def _not_allowed(self) -> None:
+        if self._guard():
+            self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
+
+    do_POST = do_DELETE = do_OPTIONS = do_PATCH = _not_allowed
+
+
+def make_server(site_dir: Path, store: TrackingStore, *, port: int = DEFAULT_PORT) -> AtelierServer:
+    """A server bound to 127.0.0.1:``port`` (0 picks a free port)."""
+    return AtelierServer(port, site_dir, store)

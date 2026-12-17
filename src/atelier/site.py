@@ -14,13 +14,13 @@ import os
 import shutil
 import tempfile
 import unicodedata
-from dataclasses import fields
+from dataclasses import asdict, fields, is_dataclass
 from datetime import date, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from atelier.models import Opportunity
+from atelier.models import Coverage, Opportunity
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
 STATIC_FILES = ("index.html", "app.js", "style.css")
@@ -50,18 +50,27 @@ def _clean(value: Any) -> Any:
     return value
 
 
+def _plain(value: Any) -> Any:
+    """JSON-ready copy: enums by value, dates ISO, tuples as lists, dataclasses (the nested
+    ``LabProfile``) as objects of their fields."""
+    if isinstance(value, Enum):
+        return value.value
+    if isinstance(value, date):
+        return value.isoformat()
+    if isinstance(value, (tuple, list)):
+        return [_plain(v) for v in value]
+    if is_dataclass(value) and not isinstance(value, type):
+        return {f.name: _plain(getattr(value, f.name)) for f in fields(value)}
+    return value
+
+
 def _item_json(item: Opportunity) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for f in fields(Opportunity):
-        value = getattr(item, f.name)
-        if isinstance(value, Enum):
-            value = value.value
-        elif isinstance(value, date):
-            value = value.isoformat()
-        elif isinstance(value, tuple):
-            value = list(value)
-        out[f.name] = value
+    out: dict[str, Any] = _plain(item)
     return out
+
+
+def _coverage_json(row: Coverage) -> dict[str, Any]:
+    return asdict(row)
 
 
 def _sort_key(item: Opportunity) -> tuple[float, bool, date, str, str]:
@@ -72,12 +81,16 @@ def _sort_key(item: Opportunity) -> tuple[float, bool, date, str, str]:
 def build_payload(
     items: list[Opportunity],
     *,
+    coverage: list[Coverage],
     failed: list[str],
     needs_check: list[tuple[str, str]],
     warnings: list[str],
     now: datetime,
 ) -> dict[str, Any]:
     payload: dict[str, Any] = {
+        "coverage": [
+            _coverage_json(c) for c in sorted(coverage, key=lambda c: (c.unit, c.url, c.status))
+        ],
         "failed": list(failed),
         "items": [_item_json(i) for i in sorted(items, key=_sort_key)],
         "needs_check": [{"name": name, "url": url} for name, url in needs_check],
@@ -109,6 +122,7 @@ def _atomic_write(path: Path, text: str) -> None:
 def write_site(
     items: list[Opportunity],
     *,
+    coverage: list[Coverage],
     failed: list[str],
     needs_check: list[tuple[str, str]],
     warnings: list[str],
@@ -119,15 +133,22 @@ def write_site(
     it is not the repo's ``site/``) and return the path of ``index.html``.
 
     All items are written, whatever their status (active, past, dismissed), stale or maybe;
-    the UI decides where each one appears. Output is deterministic apart from
-    ``generated_at``: keys are sorted and items are ordered by ``_sort_key``.
+    the UI decides where each one appears. Each item carries its ``departments`` and deep
+    ``profile`` (or null); ``coverage`` lists every unit swept. Output is deterministic apart
+    from ``generated_at``: keys are sorted, items are ordered by ``_sort_key`` and coverage rows
+    by unit.
     """
     out_dir.mkdir(parents=True, exist_ok=True)
     if out_dir.resolve() != STATIC_DIR.resolve():
         for name in STATIC_FILES:
             shutil.copyfile(STATIC_DIR / name, out_dir / name)
     payload = build_payload(
-        items, failed=failed, needs_check=needs_check, warnings=warnings, now=now
+        items,
+        coverage=coverage,
+        failed=failed,
+        needs_check=needs_check,
+        warnings=warnings,
+        now=now,
     )
     _atomic_write(
         out_dir / "data.json",

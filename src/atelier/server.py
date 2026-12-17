@@ -51,7 +51,9 @@ RECORD_KEYS = frozenset({"level", "app", "nfm", "nfm_at", "note", "dates", "foll
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 MANUAL_KEYS = frozenset({"id", "title", "kind", "url", "added"})
 STATE_KEYS = frozenset({"version", "items", "manual"})
-_ISO = re.compile(r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:?\d{2})?)?")
+_ISO = re.compile(
+    r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:?(?P<off_min>\d{2}))?)?"
+)
 
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
@@ -93,7 +95,11 @@ def _text(value: object, limit: int, what: str) -> str:
 
 
 def _iso(value: object, what: str) -> None:
-    if not isinstance(value, str) or not _ISO.fullmatch(value):
+    if not isinstance(value, str):
+        raise ValueError(f"{what} is not a date")  # noqa: TRY004
+    match = _ISO.fullmatch(value)
+    # offset minutes 60+ are refused like the page does (Python would roll them over)
+    if not match or int(match.group("off_min") or 0) > 59:
         raise ValueError(f"{what} is not a date")
     try:
         if "T" in value:

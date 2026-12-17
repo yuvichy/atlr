@@ -1,6 +1,13 @@
 """OpenAlex collector: UChicago-affiliated authors with recent works on given topics.
 
-Endpoint: GET https://api.openalex.org/works (no key, no mailto, generic User-Agent).
+Endpoint: GET https://api.openalex.org/works (no mailto, generic User-Agent).
+
+API key (optional): ``load_api_key`` reads ``OPENALEX_API_KEY`` or ``local/openalex_key`` (one
+line; a group/world-readable file gets a warning). ``make_client(key)`` sends it as the
+documented ``api_key`` query parameter on every request (help.openalex.org/api/llm-quick-reference,
+checked 2026-12-17: "Send as ?api_key=KEY"; a key raises the free budget from $0.10 to $1 a
+day), and the caller raises the page cap to ``MAX_PAGES_WITH_KEY``. The key is never logged or
+written: error texts go through ``redact`` and httpx's request log through ``_RedactFilter``.
 Works are filtered by institution and topic text, then grouped by author locally. Work paging
 was chosen over ``group_by=authorships.author.id`` (see NOTES.md, 2026-12-16): grouped counts
 include every co-author of a matching work, not only UChicago ones, and return no titles.
@@ -12,10 +19,14 @@ for ``summary_stats.h_index`` and ``cited_by_count``. Co-authorship comes from t
 ``collect_labs`` already fetched; no extra requests.
 """
 
+import logging
+import os
 import re
-from collections.abc import Iterable, Sequence
+import stat
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -31,16 +42,93 @@ UCHICAGO_INSTITUTION_IDS: tuple[str, ...] = ("I40347166", "I4210087865", "I43900
 DEFAULT_SINCE_YEARS = 3
 # Cursor-paging cap per topic: bounds request volume against the free daily budget.
 MAX_PAGES = 5
+# With an API key the daily budget is ten times larger, so each topic may read more pages.
+MAX_PAGES_WITH_KEY = 20
 PER_PAGE = 50
 MAX_RECENT_WORKS = 5
 _SELECT = "id,display_name,publication_date,authorships"
 SOURCE_PREFIX = "OpenAlex: "
 
 
-def make_client() -> httpx.Client:
-    """HTTP client with a generic User-Agent and no personal details."""
+KEY_ENV = "OPENALEX_API_KEY"
+KEY_PARAM = "api_key"
+_KEY_IN_TEXT = re.compile(rf"({KEY_PARAM}=)[^&\s'\"]+")
+REDACTED = "REDACTED"
+
+
+def redact(text: str, key: str | None = None) -> str:
+    """``text`` with any ``api_key=...`` value (and the literal ``key``, when given) hidden."""
+    text = _KEY_IN_TEXT.sub(rf"\g<1>{REDACTED}", text)
+    return text.replace(key, REDACTED) if key else text
+
+
+class _RedactFilter(logging.Filter):
+    """Hides the key in httpx's "HTTP Request: GET <url>" log lines."""
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.getMessage()
+        clean = redact(message)
+        if clean != message:
+            record.msg, record.args = clean, ()
+        return True
+
+
+def _install_log_filter() -> None:
+    for name in ("httpx", "httpcore"):
+        logger = logging.getLogger(name)
+        if not any(isinstance(f, _RedactFilter) for f in logger.filters):
+            logger.addFilter(_RedactFilter())
+
+
+def _valid_key(text: str) -> bool:
+    return bool(text) and text.isprintable() and not any(c.isspace() for c in text)
+
+
+def load_api_key(
+    path: Path, *, environ: Mapping[str, str] | None = None, warnings: list[str]
+) -> str | None:
+    """The optional key: ``OPENALEX_API_KEY`` if set, else the one line of ``path``. A malformed
+    key is ignored and a group- or world-readable file is still used; both warn, and no warning
+    ever contains the key."""
+    env = os.environ if environ is None else environ
+    from_env = env.get(KEY_ENV, "").strip()
+    if from_env:
+        if _valid_key(from_env):
+            return from_env
+        warnings.append(f"OpenAlex: {KEY_ENV} is not a single-word key; ignored")
+        return None
+    if not path.exists():
+        return None
+    try:
+        mode = path.stat().st_mode
+        text = path.read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError) as exc:
+        warnings.append(f"OpenAlex: could not read {path} ({type(exc).__name__}); no key used")
+        return None
+    if not _valid_key(text):
+        warnings.append(f"OpenAlex: {path} does not hold a single-line key; ignored")
+        return None
+    if mode & (stat.S_IRWXG | stat.S_IRWXO):
+        warnings.append(
+            f"OpenAlex: {path} is readable by other users of this Mac; run `chmod 600 {path}`"
+        )
+    return text
+
+
+def make_client(
+    api_key: str | None = None, *, transport: httpx.BaseTransport | None = None
+) -> httpx.Client:
+    """HTTP client with a generic User-Agent and no personal details; with ``api_key`` every
+    request carries it as the ``api_key`` parameter."""
+    if api_key:
+        _install_log_filter()
     return httpx.Client(
-        base_url=BASE_URL, headers={"User-Agent": USER_AGENT}, timeout=30.0, follow_redirects=True
+        base_url=BASE_URL,
+        headers={"User-Agent": USER_AGENT},
+        params={KEY_PARAM: api_key} if api_key else None,
+        timeout=30.0,
+        follow_redirects=True,
+        transport=transport,
     )
 
 
@@ -93,7 +181,7 @@ def _fetch_page(client: httpx.Client, topic: str, cursor: str, since: date) -> d
             raise _RateLimited(f"openalex: HTTP 429 for topic {topic!r}") from exc
         raise _fail(f"HTTP {status} for topic {topic!r}") from exc
     except httpx.HTTPError as exc:
-        raise _fail(f"request failed for topic {topic!r}: {exc}") from exc
+        raise _fail(f"request failed for topic {topic!r}: {redact(str(exc))}") from exc
     except ValueError as exc:
         raise _fail(f"invalid JSON for topic {topic!r}") from exc
     return _as_dict(body, "body")
@@ -107,14 +195,14 @@ def _since(today: date, years: int) -> date:
 
 
 def _works(
-    client: httpx.Client, topic: str, since: date, warnings: list[str]
+    client: httpx.Client, topic: str, since: date, warnings: list[str], max_pages: int
 ) -> tuple[list[dict[str, Any]], bool, bool]:
     """Works for one topic, whether the list is complete and whether a later page hit HTTP 429.
     A failure on the first page raises; a failure on a later page keeps the earlier pages and
     warns."""
     works: list[dict[str, Any]] = []
     cursor = "*"
-    for page in range(MAX_PAGES):
+    for page in range(max_pages):
         try:
             body = _fetch_page(client, topic, cursor, since)
             results = [_as_dict(item, "work") for item in _as_list(body.get("results"), "results")]
@@ -187,6 +275,7 @@ def collect_labs(
     since_years: int = DEFAULT_SINCE_YEARS,
     failed: list[str] | None = None,
     coauthors: dict[str, set[str]] | None = None,
+    max_pages: int = MAX_PAGES,
 ) -> list[Opportunity]:
     """One LAB opportunity per UChicago-affiliated author with works on the topics.
 
@@ -198,7 +287,8 @@ def collect_labs(
     ``warnings`` and the others continue; ``SourceFailure`` is raised only if every topic fails.
     HTTP 429 (rate limit or daily budget) is the exception: no further request is sent, the
     labs gathered so far are kept, and the remaining topics are reported as failed (skipped).
-    Truncation at MAX_PAGES is reported in ``warnings`` too. ``failed`` (when given) receives
+    Truncation at ``max_pages`` (MAX_PAGES; MAX_PAGES_WITH_KEY with an API key) is reported
+    in ``warnings`` too. ``failed`` (when given) receives
     ``source_name(topic)`` for each topic that failed or stopped early, so callers can treat
     its labs as unavailable rather than vanished. ``coauthors`` (when given) receives, for each
     UChicago author, the other UChicago authors on the same fetched works (author URLs).
@@ -214,7 +304,7 @@ def collect_labs(
     for index, topic in enumerate(topics):
         limited = False
         try:
-            works, complete, limited = _works(client, topic, since, warnings)
+            works, complete, limited = _works(client, topic, since, warnings, max_pages)
             hits = _hits(works)
         except SourceFailure as exc:
             errors.append(f"{topic!r}: {exc}")
@@ -316,7 +406,7 @@ def _author_batch(client: httpx.Client, ids: list[str]) -> AuthorStats:
             raise _RateLimited("openalex: HTTP 429 for an author batch") from exc
         raise _fail(f"HTTP {status} for an author batch") from exc
     except httpx.HTTPError as exc:
-        raise _fail(f"author batch request failed: {exc}") from exc
+        raise _fail(f"author batch request failed: {redact(str(exc))}") from exc
     except ValueError as exc:
         raise _fail("invalid JSON for an author batch") from exc
     out: AuthorStats = {}

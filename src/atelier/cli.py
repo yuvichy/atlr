@@ -35,6 +35,7 @@ import httpx
 from atelier.check import check_items, load_known
 from atelier.collectors.discovery import default_runner
 from atelier.collectors.fetch import USER_AGENT
+from atelier.collectors.openalex import load_api_key
 from atelier.collectors.openalex import make_client as openalex_client
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.models import Status
@@ -63,7 +64,8 @@ _ID = re.compile(r"[0-9a-f]{16}")
 
 
 def real_env(args: argparse.Namespace) -> Env:
-    """Real HTTP clients (generic User-Agent; page GETs cached for the run) and the sandboxed
+    """Real HTTP clients (generic User-Agent; page GETs cached for the run; OpenAlex with the
+    optional API key from ``OPENALEX_API_KEY`` or ``local/openalex_key``) and the sandboxed
     ``claude`` runner (absolute path from ``--claude`` or PATH), unless ``--no-ai``."""
     runner = None
     if not getattr(args, "no_ai", False):
@@ -76,7 +78,20 @@ def real_env(args: argparse.Namespace) -> Env:
         transport=CachingTransport(httpx.HTTPTransport()),
     )
     now = datetime.now().astimezone()
-    return Env(today=now.date(), now=now, client=client, openalex=openalex_client(), runner=runner)
+    warnings: list[str] = []
+    key_path = Paths.under(Path(getattr(args, "root", None) or ROOT)).openalex_key
+    key = load_api_key(key_path, warnings=warnings)
+    for warning in warnings:
+        print(f"atelier: {warning}", file=sys.stderr)
+    return Env(
+        today=now.date(),
+        now=now,
+        client=client,
+        openalex=openalex_client(key),
+        runner=runner,
+        openalex_keyed=key is not None,
+        setup_warnings=warnings,
+    )
 
 
 def run_launchctl(args: list[str]) -> int:

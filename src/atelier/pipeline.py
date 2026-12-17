@@ -61,6 +61,8 @@ from atelier.collectors.faculty import collect_faculty, link_publications
 from atelier.collectors.fetch import DEFAULT_DELAY, Fetcher, page_text
 from atelier.collectors.inbox import InboxMessage, inbox_source, mark_seen, read_inbox
 from atelier.collectors.openalex import (
+    MAX_PAGES,
+    MAX_PAGES_WITH_KEY,
     AuthorStats,
     apply_author_stats,
     author_stats,
@@ -176,6 +178,7 @@ class Paths:
     known: Path
     last_run: Path
     lock: Path
+    openalex_key: Path
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -192,13 +195,16 @@ class Paths:
             known=root / "known.toml",
             last_run=root / "data" / "last_run.json",
             lock=root / "data" / "run.lock",
+            openalex_key=root / "local" / "openalex_key",
         )
 
 
 @dataclass
 class Env:
     """The outside world. ``client`` fetches pages and grant APIs (generic User-Agent),
-    ``openalex`` talks to OpenAlex; ``runner`` is the AI step (None: disabled, ``--no-ai``)."""
+    ``openalex`` talks to OpenAlex (``openalex_keyed``: it sends an API key, so the larger
+    budget applies); ``runner`` is the AI step (None: disabled, ``--no-ai``).
+    ``setup_warnings`` (e.g. a key file readable by others) are shown on the Coverage tab."""
 
     today: date
     now: datetime
@@ -208,6 +214,8 @@ class Env:
     delay: float = DEFAULT_DELAY
     sleep: Callable[[float], None] = time.sleep
     log: Callable[[str], None] = print
+    openalex_keyed: bool = False
+    setup_warnings: list[str] = field(default_factory=list)
 
 
 # ---- AI runner guard -------------------------------------------------------------------------
@@ -523,6 +531,7 @@ def _collect_people(run: _Run) -> None:
             warnings=run.warnings,
             failed=oa_failed,
             coauthors=run.coauthors,
+            max_pages=MAX_PAGES_WITH_KEY if env.openalex_keyed else MAX_PAGES,
         ),
         no_labs,
         [],
@@ -795,6 +804,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         ai=GuardedRunner(env.runner),
         fetcher=Fetcher(env.client, env.delay, sleep=env.sleep),
     )
+    run.warnings += env.setup_warnings
     previous = load_state(paths.state, today=today, warnings=run.warnings)
     dismissed = load_dismissed(paths.dismissed, today=today, warnings=run.warnings)
     _tracking_warnings(paths, run.warnings)

@@ -37,6 +37,8 @@ MAX_TEXT_CHARS = 200_000  # characters of body text kept per message
 MAX_FILE_BYTES = 25_000_000  # larger files (huge attachments) are skipped unread
 _STUB_RATIO = 0.2  # plain alternative shorter than this share of the HTML text is a stub
 _HEADER = re.compile(r"(subject|from|date|to|cc|sent)\s*:\s*(.*)", re.IGNORECASE)
+_FWD_SUBJECT = re.compile(r"\s*fwd?\s*:", re.IGNORECASE)
+_INLINE_FROM = re.compile(r"^[ \t>]*\*?From:\*?[ \t]*(\S[^\n]*)$", re.IGNORECASE | re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -46,6 +48,8 @@ class InboxMessage:
     sender: str
     date: date | None
     text: str
+    forwarded: bool = False
+    forwarded_from: str | None = None  # display name only (never an address)
 
     @property
     def content_hash(self) -> str:
@@ -65,13 +69,15 @@ def inbox_source(msg: InboxMessage) -> Source:
     fellowship postings; the extraction step still assigns each item its own type. ``url`` is
     an ``inbox:<hash>`` pseudo-URL (stable per message, no local path); it is not fetchable.
 
-    ``name`` is copied into published records, so it carries only the sender's display name
-    (``"listserv: <display name>"``) or the fixed ``"listserv"``; never an address, since a
-    forwarded email's From is the user's own address. The full sender stays on ``msg``.
+    ``name`` is copied into published records, so it carries only a display name
+    (``"listserv: <display name>"``) or the fixed ``"listserv"``; never an address. A forwarded
+    message (an rfc822 part, or a "Fwd:"/"FW:" subject) is labelled by the forwarded sender's
+    display name, or plain ``"listserv"`` when that is unknown: its outer From is the user, so
+    it is never used. The full sender stays on ``msg``.
     """
-    display = " ".join(parseaddr(msg.sender)[0].split())
+    display = msg.forwarded_from if msg.forwarded else _display_name(msg.sender)
     return Source(
-        name=f"listserv: {display}" if display and "@" not in display else "listserv",
+        name=f"listserv: {display}" if display else "listserv",
         url=f"inbox:{msg.content_hash[:16]}",
         kind=OppType.POSITION,
         gated=False,
@@ -144,7 +150,7 @@ def _read_file(path: Path, errors: list[str]) -> InboxMessage | None:
         return None
     parse = _parse_eml if path.suffix.lower() == ".eml" else _parse_txt
     try:
-        subject, sender, sent, text = parse(raw)
+        subject, sender, sent, text, inner = parse(raw)
     except Exception as exc:  # noqa: BLE001 - one bad file must never stop the run
         errors.append(f"{path.name}: malformed ({type(exc).__name__}); skipped")
         return None
@@ -155,14 +161,48 @@ def _read_file(path: Path, errors: list[str]) -> InboxMessage | None:
     if len(text) > MAX_TEXT_CHARS:
         text = text[:MAX_TEXT_CHARS]
         errors.append(f"{path.name}: text truncated to {MAX_TEXT_CHARS} characters")
-    return InboxMessage(path, subject, sender, sent, text)
+    forwarded = inner is not None or bool(_FWD_SUBJECT.match(subject))
+    if forwarded and inner is None:
+        inner = _inline_forward_from(text)
+    return InboxMessage(path, subject, sender, sent, text, forwarded, _display_name(inner or ""))
 
 
-def _parse_eml(raw: bytes) -> tuple[str, str, date | None, str]:
+def _display_name(sender: str) -> str | None:
+    """The display name of a From value with whitespace collapsed, or None when there is
+    none or it contains an address. A bare name with no address counts as a display name."""
+    sender = " ".join(sender.split())
+    if "<" not in sender and "@" not in sender:
+        display = sender
+    else:
+        display = " ".join(parseaddr(sender)[0].split())
+    if not display or "@" in display or display.lower() == "unknown":
+        return None
+    return display
+
+
+def _inline_forward_from(text: str) -> str | None:
+    """The first quoted ``From:`` line of an inline forward ("---- Forwarded message ----")."""
+    match = _INLINE_FROM.search(text)
+    return match.group(1).strip() if match else None
+
+
+_Parsed = tuple[str, str, date | None, str, str | None]
+
+
+def _parse_eml(raw: bytes) -> _Parsed:
+    """Subject, sender, date, body text and, for a message with a forwarded rfc822 part, the
+    inner message's From ("" when it has none); None when nothing is attached as rfc822."""
     msg = email.message_from_bytes(raw, policy=policy.default)
     subject = " ".join(str(msg.get("Subject", "")).split()) or "(no subject)"
     sender = " ".join(str(msg.get("From", "")).split()) or "unknown"
-    return subject, sender, _parse_date(str(msg.get("Date", ""))), _body_text(msg)
+    inner: str | None = None
+    for part in msg.walk():
+        if part.get_content_type() == "message/rfc822":
+            payload = part.get_payload()
+            first = payload[0] if isinstance(payload, list) and payload else None
+            inner = str(first.get("From", "")) if isinstance(first, MIMEPart) else ""
+            break
+    return subject, sender, _parse_date(str(msg.get("Date", ""))), _body_text(msg), inner
 
 
 def _body_text(part: MIMEPart) -> str:
@@ -212,7 +252,7 @@ def _part_text(part: MIMEPart) -> str:
         return payload.decode("utf-8", errors="replace") if isinstance(payload, bytes) else ""
 
 
-def _parse_txt(raw: bytes) -> tuple[str, str, date | None, str]:
+def _parse_txt(raw: bytes) -> _Parsed:
     """A pasted email: an optional leading ``Subject:`` / ``From:`` / ``Date:`` block (``To``,
     ``Cc`` and ``Sent`` are tolerated), a blank line, then the body.
 
@@ -231,7 +271,7 @@ def _parse_txt(raw: bytes) -> tuple[str, str, date | None, str]:
         i += 1  # skip the blank separator
     subject = headers.get("subject") or "(pasted email)"
     sender = headers.get("from") or "unknown"
-    return subject, sender, _parse_date(headers.get("date", "")), "\n".join(lines[i:])
+    return subject, sender, _parse_date(headers.get("date", "")), "\n".join(lines[i:]), None
 
 
 def _parse_date(value: str) -> date | None:

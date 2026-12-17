@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from datetime import date
 from email import policy
 from email.message import MIMEPart
-from email.utils import parseaddr, parsedate_to_datetime
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 
 from atelier.collectors.fetch import page_text
@@ -36,23 +36,7 @@ SUFFIXES = (".eml", ".txt")
 MAX_TEXT_CHARS = 200_000  # characters of body text kept per message
 MAX_FILE_BYTES = 25_000_000  # larger files (huge attachments) are skipped unread
 _STUB_RATIO = 0.2  # plain alternative shorter than this share of the HTML text is a stub
-_HEADER = re.compile(r"(subject|from|date|to|cc|sent)\s*:\s*(.*)", re.IGNORECASE)
-# Forward and reply markers (privacy: a forward is labelled by its inner sender, and in a reply
-# thread the quoted sender may be the user, so those fall back to plain "listserv").
-# Subject rules are searched anywhere in a subject, so leading list tags ("[ugrad-list] Re:")
-# and Thunderbird's "[Fwd: ...]" are covered. Reply prefixes: English "Re", German "AW",
-# Scandinavian "SV", Dutch "Antw", Italian "RIF" and "R", Chinese "回复" (deliberately small).
-_FWD_SUBJECT = re.compile(r"\bfwd?\s*:", re.IGNORECASE)
-_RE_SUBJECT = re.compile(
-    r"(?<![^\s:\[\]()])(?:re|aw|sv|antw|rif|r)\s*:|回复\s*[:：]", re.IGNORECASE
-)
-_QUOTED_SUBJECT = re.compile(r"^[ \t>]*\*?subject:\*?[ \t]*(.*)$", re.IGNORECASE | re.MULTILINE)
-_RE_LINE = re.compile(r"^[ \t>]*re[ \t]*:", re.IGNORECASE | re.MULTILINE)
-_FWD_BODY = re.compile(
-    r"-{2,}\s*forwarded message\s*-{2,}|^[ \t>]*begin forwarded message:|-{2,}\s*original message\s*-{2,}",
-    re.IGNORECASE | re.MULTILINE,
-)
-_INLINE_FROM = re.compile(r"^[ \t>]*\*?From:\*?[ \t]*(\S[^\n]*)$", re.IGNORECASE | re.MULTILINE)
+_HEADER = re.compile(r"(subject|from|date|to|cc|sent|list-id)\s*:\s*(.*)", re.IGNORECASE)
 
 
 @dataclass(frozen=True)
@@ -62,8 +46,7 @@ class InboxMessage:
     sender: str
     date: date | None
     text: str
-    forwarded: bool = False
-    forwarded_from: str | None = None  # display name only (never an address)
+    list_id: str | None = None  # the List-Id header, whitespace collapsed
 
     @property
     def content_hash(self) -> str:
@@ -83,13 +66,13 @@ def inbox_source(msg: InboxMessage) -> Source:
     fellowship postings; the extraction step still assigns each item its own type. ``url`` is
     an ``inbox:<hash>`` pseudo-URL (stable per message, no local path); it is not fetchable.
 
-    ``name`` is copied into published records, so it carries only a display name
-    (``"listserv: <display name>"``) or the fixed ``"listserv"``; never an address. A forwarded
-    message (an rfc822 part, or a "Fwd:"/"FW:" subject) is labelled by the forwarded sender's
-    display name, or plain ``"listserv"`` when that is unknown: its outer From is the user, so
-    it is never used. The full sender stays on ``msg``.
+    ``name`` is copied into published records. It comes from the ``List-Id`` header only
+    (``"listserv: <list name>"``), never from From, Sender, Reply-To or any quoted sender: a
+    saved or forwarded email's sender is often the user. Without a usable List-Id it is the
+    fixed ``"listserv"``. The full sender stays on ``msg`` locally and never reaches a label
+    or a prompt.
     """
-    display = msg.forwarded_from if msg.forwarded else _display_name(msg.sender)
+    display = list_label(msg.list_id)
     return Source(
         name=f"listserv: {display}" if display else "listserv",
         url=f"inbox:{msg.content_hash[:16]}",
@@ -98,6 +81,20 @@ def inbox_source(msg: InboxMessage) -> Source:
         selector_hint=None,
         automation="auto",
     )
+
+
+def list_label(list_id: str | None) -> str | None:
+    """The human-readable name of a List-Id (RFC 2919), e.g. ``"UGrad Physics"`` for
+    ``UGrad Physics <ugrad-physics.lists.uchicago.edu>``, else the list's local id
+    (``ugrad-physics``). None when there is no List-Id, or it contains an address."""
+    if list_id is None or "@" in list_id:
+        return None
+    phrase, _, rest = list_id.partition("<")
+    ident = rest.partition(">")[0] if rest else phrase
+    name = " ".join(phrase.replace('"', " ").split()) if rest else ""
+    if not name:
+        name = ident.strip().partition(".")[0]
+    return name or None
 
 
 def read_inbox(
@@ -164,7 +161,7 @@ def _read_file(path: Path, errors: list[str]) -> InboxMessage | None:
         return None
     parse = _parse_eml if path.suffix.lower() == ".eml" else _parse_txt
     try:
-        subject, sender, sent, text, inner = parse(raw)
+        subject, sender, sent, text, list_id = parse(raw)
     except Exception as exc:  # noqa: BLE001 - one bad file must never stop the run
         errors.append(f"{path.name}: malformed ({type(exc).__name__}); skipped")
         return None
@@ -175,71 +172,20 @@ def _read_file(path: Path, errors: list[str]) -> InboxMessage | None:
     if len(text) > MAX_TEXT_CHARS:
         text = text[:MAX_TEXT_CHARS]
         errors.append(f"{path.name}: text truncated to {MAX_TEXT_CHARS} characters")
-    forwarded = inner is not None or _is_forward(subject, text)
-    if forwarded and inner is None:
-        inner = _inline_forward_from(text)
-    if forwarded and (_is_reply(subject, text) or _same_address(inner or "", sender)):
-        inner = None  # a reply thread or a self-forward may name the user
-    return InboxMessage(path, subject, sender, sent, text, forwarded, _display_name(inner or ""))
-
-
-def _display_name(sender: str) -> str | None:
-    """The display name of a From value with whitespace collapsed, or None when there is none
-    or it contains an address. A bare name with no address gives None (it could be anyone,
-    including the user)."""
-    display = " ".join(parseaddr(sender)[0].split())
-    return display if display and "@" not in display else None
-
-
-def _inline_forward_from(text: str) -> str | None:
-    """The quoted ``From:`` line of an inline forward ("---- Forwarded message ----"), or None
-    when there is not exactly one (a quoted reply thread may name the user)."""
-    found = _INLINE_FROM.findall(text)
-    return found[0].strip() if len(found) == 1 else None
-
-
-def _quoted_subjects(text: str) -> list[str]:
-    return [m.strip() for m in _QUOTED_SUBJECT.findall(text)]
-
-
-def _is_forward(subject: str, text: str) -> bool:
-    """A forward marker in the subject or a quoted subject, or an inline-forward body marker
-    ("---------- Forwarded message ---------", "Begin forwarded message:",
-    "-----Original Message-----")."""
-    subjects = [subject, *_quoted_subjects(text)]
-    return any(_FWD_SUBJECT.search(s) for s in subjects) or bool(_FWD_BODY.search(text))
-
-
-def _is_reply(subject: str, text: str) -> bool:
-    """A reply prefix in the subject or in any quoted ``Subject:`` value, or a body line that
-    starts with ``Re:``."""
-    subjects = [subject, *_quoted_subjects(text)]
-    return any(_RE_SUBJECT.search(s) for s in subjects) or bool(_RE_LINE.search(text))
-
-
-def _same_address(inner: str, outer: str) -> bool:
-    """True when the forwarded sender's address is the outer sender's (a self-forward)."""
-    a, b = parseaddr(inner)[1].lower(), parseaddr(outer)[1].lower()
-    return bool(a) and a == b
+    return InboxMessage(path, subject, sender, sent, text, list_id)
 
 
 _Parsed = tuple[str, str, date | None, str, str | None]
 
 
 def _parse_eml(raw: bytes) -> _Parsed:
-    """Subject, sender, date, body text and, for a message with a forwarded rfc822 part, the
-    inner message's From ("" when it has none); None when nothing is attached as rfc822."""
+    """Subject, sender, date, body text and the List-Id header (None when absent)."""
     msg = email.message_from_bytes(raw, policy=policy.default)
     subject = " ".join(str(msg.get("Subject", "")).split()) or "(no subject)"
     sender = " ".join(str(msg.get("From", "")).split()) or "unknown"
-    inner: str | None = None
-    for part in msg.walk():
-        if part.get_content_type() == "message/rfc822":
-            payload = part.get_payload()
-            first = payload[0] if isinstance(payload, list) and payload else None
-            inner = str(first.get("From", "")) if isinstance(first, MIMEPart) else ""
-            break
-    return subject, sender, _parse_date(str(msg.get("Date", ""))), _body_text(msg), inner
+    raw_list = msg.get("List-Id")
+    list_id = " ".join(str(raw_list).split()) if raw_list is not None else None
+    return subject, sender, _parse_date(str(msg.get("Date", ""))), _body_text(msg), list_id
 
 
 def _body_text(part: MIMEPart) -> str:
@@ -290,8 +236,8 @@ def _part_text(part: MIMEPart) -> str:
 
 
 def _parse_txt(raw: bytes) -> _Parsed:
-    """A pasted email: an optional leading ``Subject:`` / ``From:`` / ``Date:`` block (``To``,
-    ``Cc`` and ``Sent`` are tolerated), a blank line, then the body.
+    """A pasted email: an optional leading ``Subject:`` / ``From:`` / ``Date:`` /
+    ``List-Id:`` block (``To``, ``Cc`` and ``Sent`` are tolerated), a blank line, then the body.
 
     The block counts only if it ends at a blank line or the end of the file; otherwise the
     lines are body text that merely look like headers ("Date: Thursday ...\\nTime: 4pm")."""
@@ -308,7 +254,9 @@ def _parse_txt(raw: bytes) -> _Parsed:
         i += 1  # skip the blank separator
     subject = headers.get("subject") or "(pasted email)"
     sender = headers.get("from") or "unknown"
-    return subject, sender, _parse_date(headers.get("date", "")), "\n".join(lines[i:]), None
+    list_id = headers.get("list-id")
+    body = "\n".join(lines[i:])
+    return subject, sender, _parse_date(headers.get("date", "")), body, list_id
 
 
 def _parse_date(value: str) -> date | None:

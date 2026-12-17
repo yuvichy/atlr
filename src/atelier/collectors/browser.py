@@ -1,63 +1,105 @@
-"""Opt-in browser reading: pages that refuse plain HTTP are rendered in a real Chrome.
+"""Opt-in browser reading with human assist for bot walls and logins.
 
-Sources marked ``fetch = "browser"`` in ``sources.toml`` are opened in
-Google Chrome through Playwright (``channel="chrome"``; the bundled Chromium when Chrome is not
-installed) with a persistent profile in the gitignored ``local/browser-profile/``, so cookies
-and sessions stay on this Mac and never reach git. The run is headed by default (bot challenges
-block headless browsers); ``headless = true`` in ``local/browser.toml`` changes that.
+Decided 2026-12-17: real Chrome for pages that answer 403 or a bot check, for pages robots.txt
+blocks and for sites behind the user's own login; no Chrome window opens during a run, and no
+"verify you are human" page is met without the user there.
 
-Human pace: one page at a time (one site at a time), at least ``MIN_DELAY`` seconds between
-pages and at most ``MAX_PAGES_CAP`` pages per run. The browser's own User-Agent is used. A bot
-challenge is waited out (never solved or evaded) for ``challenge_timeout`` seconds; if it does
-not clear the source is reported as needing a manual visit. robots.txt is honoured unless the
-source sets ``robots_override = true`` (an explicit, dated user approval in ``sources.toml``).
-Login sources (``login = "handshake"``) are read only after ``atelier browser-login handshake``
-recorded a login in the profile; otherwise, or when the session has expired, they are reported
-as "needs login". Nothing here ever types credentials.
+Tiers, so the user clicks as little as possible (coordinator design, 2026-12-17):
 
-The rendered HTML is handed to the usual parsers and AI extraction through ``BrowserPages``,
-which offers the same ``text(name, url)`` call as the HTTP ``Fetcher``. Every failure is
-isolated per source and ends up as a coverage row with a clear reason.
+0. Link checks: ``link_status`` calls a 403/503 with ``cf-ray`` or a "Just a moment" page
+   ``"bot_blocked"``: the server is up and reachable, just bot-walled. No human needed.
+1. Content pages: real headless Chrome (``channel="chrome"``, Chrome's new headless mode, never
+   chrome-headless-shell) on the persistent profile, which often passes a non-interactive
+   challenge by itself (a short passive wait, ``CHALLENGE_GRACE``; nothing is clicked or
+   retried). Still walled: a recent copy read by ``atelier unblock``, else a Wayback Machine
+   snapshot (availability API), stamped with its date and marked as possibly stale.
+2. Only pages still blocked go to ``local/needs_human.json`` for ``atelier unblock``, deadline
+   programs first, at most ``MAX_TABS`` tabs per session; the pages are read in that same
+   session (Cloudflare clearance usually lasts about 30 minutes, so reusing the cookie in a later
+   run is only a bonus).
+
+* Unattended runs (``atelier run`` with the step on) are **headless only**. Sources marked
+  ``fetch = "browser"`` are opened in Google Chrome through Playwright (``channel="chrome"``; the
+  bundled Chromium when Chrome is missing), with the Chrome sandbox on (``--no-sandbox`` is never
+  passed) and the persistent profile in the gitignored ``local/browser-profile/``. A page that
+  shows a bot challenge or a login wall is not retried and no window is opened: its URL goes
+  into ``local/needs_human.json`` (url, host, reason, first_seen) and the run moves on.
+* ``atelier unblock`` (run by the user while at the Mac) opens ONE headed Chrome window on the
+  same profile, one tab per queued host. The user clicks the checkbox (or logs in); the command
+  waits until no tab looks like a challenge or login any more, or until Enter, then reads the
+  queued pages right away into ``local/browser-pages.json`` and keeps the cookies in the profile.
+  It records the headed Chrome's User-Agent so later headless runs present the same UA from the
+  same Chrome binary (a ``cf_clearance`` cookie is tied to IP and UA) and reuse the clearance
+  while it lasts. A page read by ``unblock`` is used by the runs for ``STORED_DAYS`` days.
+* ``atelier browser-login handshake`` is the same flow for the Handshake login page.
+
+Human pace everywhere: one page at a time, at least ``MIN_DELAY`` seconds between page loads and
+at most ``MAX_PAGES_CAP`` pages per run. robots.txt is honoured unless the source sets a dated
+``robots_override = true``. Nothing here types credentials or solves a challenge.
+
+The rendered HTML is handed to the usual parsers and AI extraction through ``BrowserPages``
+(``text(name, url)``, like the HTTP ``Fetcher``). Every outcome is per source and becomes a
+coverage row; queued pages are a feed-health item ("N pages need a human click"), not errors.
 """
 
+import json
 import re
+import threading
 import time
 import tomllib
 from collections.abc import Callable, Iterable, Iterator, Mapping
-from contextlib import AbstractContextManager
-from dataclasses import dataclass, field
+from contextlib import AbstractContextManager, contextmanager
+from dataclasses import asdict, dataclass, field
+from datetime import date
 from pathlib import Path
 from typing import Any, Literal, Protocol
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from atelier.collectors.public import LOGIN_SITES, Source
-from atelier.models import SourceFailure
+from atelier.models import OppType, SourceFailure
+from atelier.state import atomic_write_json
 
 PROFILE_DIR = Path("local") / "browser-profile"
 CONFIG_FILE = Path("local") / "browser.toml"
+QUEUE_FILE = Path("local") / "needs_human.json"
+PAGES_FILE = Path("local") / "browser-pages.json"
+UA_FILE = ".user-agent"  # inside the profile folder
 MIN_DELAY = 10.0
 MAX_PAGES_CAP = 15
-DEFAULT_CHALLENGE_TIMEOUT = 45.0
+STORED_DAYS = 14
 NAV_TIMEOUT_MS = 60_000
 IDLE_TIMEOUT_MS = 15_000
 SETTLE_MS = 2_000
 LOOK_TRIES = 3
 LOOK_RETRY_MS = 500
+HUMAN_WAIT_SECONDS = 600.0
+UNBLOCK_HINT = "run `atelier unblock`"
+CHALLENGE_GRACE = 15.0  # seconds a non-interactive challenge may take to clear by itself
+MAX_TABS = 10
+WAYBACK_API = "https://archive.org/wayback/available"
+WAYBACK_MAX_AGE_DAYS = 400
+WAYBACK = "Wayback Machine"
 
-BrowserStatus = Literal["ok", "failed", "needs_login", "skipped"]
+BrowserStatus = Literal["ok", "failed", "needs_human", "skipped"]
+Reason = Literal["bot check", "needs login"]
+Kind = Literal["challenge", "login"]
 
-# Interstitials of bot-check services (Cloudflare and the DSI "Please wait... request is being
-# verified" page, NOTES.md 2026-12-16). Matched on the title and the start of the HTML.
-_CHALLENGE = re.compile(
-    r"just a moment|checking your browser|request is being verified|verify(?:ing)? you are "
-    r"(?:a )?human|attention required|cf-chl|challenge-platform|cf_chl_opt",
+# Interstitials of bot-check services: Cloudflare ("Just a moment...", Turnstile) and the DSI
+# "Please wait... request is being verified" page (NOTES.md 2026-12-16).
+_CHALLENGE_TITLE = re.compile(
+    r"just a moment|checking your browser|attention required|verify(?:ing)? you are (?:a )?human"
+    r"|^\s*please wait",
     re.IGNORECASE,
 )
-_CHALLENGE_TITLE = re.compile(r"^\s*please wait", re.IGNORECASE)
+_CHALLENGE_HTML = re.compile(
+    r"cf-chl|cf_chl_opt|challenge-platform|challenges\.cloudflare\.com/turnstile|cf-turnstile"
+    r"|request is being verified|verify(?:ing)? you are (?:a )?human",
+    re.IGNORECASE,
+)
+_CHALLENGE_SCAN = 50_000
 _LOGIN_PATH = re.compile(r"(?:^|/)(?:login|log_in|sign_in|signin|sso|saml|idp|shibboleth|auth)\b")
 _LOGIN_HOST = re.compile(r"(?:^|[.-])(?:login|sso|shibboleth|okta|idp|auth|cas)[.-]")
 _PASSWORD_FIELD = re.compile(r"<input[^>]+type=[\"']?password", re.IGNORECASE)
-_CHALLENGE_SCAN = 50_000
 
 
 class BrowserUnavailable(Exception):
@@ -69,27 +111,12 @@ class BrowserUnavailable(Exception):
 
 @dataclass(frozen=True)
 class BrowserConfig:
-    """``local/browser.toml``. Without the file the browser step is off."""
+    """``local/browser.toml``. Without the file the browser step is off. Runs are always
+    headless; only ``atelier unblock`` and ``atelier browser-login`` show a window."""
 
     enabled: bool = False
-    headless: bool = False
     max_pages: int = MAX_PAGES_CAP
     delay: float = MIN_DELAY
-    challenge_timeout: float = DEFAULT_CHALLENGE_TIMEOUT
-
-
-def _flag(data: dict[str, Any], key: str, default: bool) -> bool:
-    value = data.get(key, default)
-    if not isinstance(value, bool):
-        raise ValueError(f"browser.toml: {key} must be true or false")  # noqa: TRY004
-    return value
-
-
-def _seconds(data: dict[str, Any], key: str, default: float, low: float) -> float:
-    value = data.get(key, default)
-    if isinstance(value, bool) or not isinstance(value, int | float) or value < low:
-        raise ValueError(f"browser.toml: {key} must be a number of at least {low:g}")
-    return float(value)
 
 
 def load_browser_config(path: Path) -> BrowserConfig:
@@ -100,28 +127,115 @@ def load_browser_config(path: Path) -> BrowserConfig:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path}: invalid TOML: {exc}") from exc
-    unknown = sorted(
-        set(data) - {"enabled", "headless", "max_pages", "delay_seconds", "challenge_timeout"}
-    )
+    unknown = sorted(set(data) - {"enabled", "max_pages", "delay_seconds"})
     if unknown:
         raise ValueError(f"browser.toml: unknown settings: {', '.join(unknown)}")
+    enabled = data.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ValueError("browser.toml: enabled must be true or false")  # noqa: TRY004
     pages = data.get("max_pages", MAX_PAGES_CAP)
     if isinstance(pages, bool) or not isinstance(pages, int) or not 1 <= pages <= MAX_PAGES_CAP:
         raise ValueError(
             f"browser.toml: max_pages must be a whole number from 1 to {MAX_PAGES_CAP}"
         )
-    return BrowserConfig(
-        enabled=_flag(data, "enabled", True),
-        headless=_flag(data, "headless", False),
-        max_pages=pages,
-        delay=_seconds(data, "delay_seconds", MIN_DELAY, MIN_DELAY),
-        challenge_timeout=_seconds(data, "challenge_timeout", DEFAULT_CHALLENGE_TIMEOUT, 5.0),
-    )
+    delay = data.get("delay_seconds", MIN_DELAY)
+    if isinstance(delay, bool) or not isinstance(delay, int | float) or delay < MIN_DELAY:
+        raise ValueError(f"browser.toml: delay_seconds must be a number of at least {MIN_DELAY:g}")
+    return BrowserConfig(enabled=enabled, max_pages=pages, delay=float(delay))
 
 
 def login_marker(profile_dir: Path, site: str) -> Path:
     """Written by ``atelier browser-login SITE`` once the user has logged in (no secrets)."""
     return profile_dir / f".logged-in-{site}"
+
+
+# ---- the human queue and the pages read with human help ----------------------------------
+
+
+@dataclass(frozen=True)
+class NeedsHuman:
+    """A page that needs a human click (bot check) or login before it can be read.
+    ``priority``: 0 deadline programs (funding, positions), 1 events, 2 people lists."""
+
+    url: str
+    host: str
+    reason: str
+    first_seen: str  # ISO date
+    priority: int = 2
+    source: str = ""
+    login: str = ""  # the LOGIN_SITES entry a sign-in item belongs to
+
+
+def queue_priority(source: Source) -> int:
+    """Deadline programs first, then events, then people lists."""
+    return {OppType.FUNDING: 0, OppType.POSITION: 0, OppType.EVENT: 1}.get(source.kind, 2)
+
+
+def load_queue(path: Path) -> list[NeedsHuman]:
+    """The queue; a missing or unreadable file is an empty queue (it is rebuilt by runs)."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        entries = raw["pages"] if isinstance(raw, dict) else None
+        return [
+            NeedsHuman(
+                str(e["url"]),
+                str(e["host"]),
+                str(e["reason"]),
+                str(e["first_seen"]),
+                int(e.get("priority", 2)),
+                str(e.get("source", "")),
+                str(e.get("login", "")),
+            )
+            for e in entries or []
+        ]
+    except (OSError, ValueError, KeyError, TypeError):
+        return []
+
+
+def save_queue(path: Path, entries: Iterable[NeedsHuman]) -> None:
+    """Saved most important first (priority, then oldest)."""
+    ordered = sorted(entries, key=lambda e: (e.priority, e.first_seen))
+    atomic_write_json(path, {"version": 1, "pages": [asdict(e) for e in ordered]})
+
+
+def queue_page(
+    entries: list[NeedsHuman], url: str, reason: str, today: date, source: Source
+) -> list[NeedsHuman]:
+    """``entries`` with ``url`` queued (an entry already queued keeps its first_seen)."""
+    old = next((e for e in entries if e.url == url), None)
+    first = old.first_seen if old else today.isoformat()
+    host = urlsplit(url).hostname or ""
+    entry = NeedsHuman(
+        url, host, reason, first, queue_priority(source), source.name, source.login or ""
+    )
+    return [e for e in entries if e.url != url] + [entry]
+
+
+def health_line(path: Path) -> str | None:
+    """The feed-health item for the site and the CLI, or None when nothing waits."""
+    n = len(load_queue(path))
+    if not n:
+        return None
+    return (
+        f"{n} page{'s' if n > 1 else ''} need{'' if n > 1 else 's'} a human click — {UNBLOCK_HINT}"
+    )
+
+
+def load_pages(path: Path) -> dict[str, tuple[date, str]]:
+    """Pages read by ``atelier unblock``: url -> (read on, HTML). Unreadable file: none."""
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        return {
+            str(url): (date.fromisoformat(str(v["fetched"])), str(v["html"]))
+            for url, v in raw["pages"].items()
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def save_pages(path: Path, pages: Mapping[str, tuple[date, str]]) -> None:
+    payload = {u: {"fetched": d.isoformat(), "html": h} for u, (d, h) in pages.items()}
+    atomic_write_json(path, {"version": 1, "pages": payload})
 
 
 # ---- results handed to the parsers -------------------------------------------------------
@@ -163,7 +277,7 @@ class BrowserPages:
         return found.pages[url]
 
 
-# ---- reading pages -----------------------------------------------------------------------
+# ---- detection (pure) ----------------------------------------------------------------------
 
 
 @dataclass(frozen=True)
@@ -174,25 +288,15 @@ class Rendering:
     status: int | None  # HTTP status of the navigation, None when unknown
     title: str
     html: str
-
-
-class Renderer(Protocol):
-    def open(self, url: str) -> Rendering:
-        """Navigate to ``url`` and return the page once its document has loaded."""
-        ...
-
-    def settle(self) -> Rendering:
-        """Wait a moment (a challenge may be clearing) and look at the page again."""
-        ...
+    cf_ray: bool = False  # the response carried Cloudflare's cf-ray header
 
 
 def is_challenge(page: Rendering) -> bool:
+    """A bot check: a challenge title or markup (Cloudflare "Just a moment", Turnstile, the DSI
+    "request is being verified" page), or a Cloudflare 403/503 (cf-ray header)."""
     head = page.html[:_CHALLENGE_SCAN]
-    return bool(
-        _CHALLENGE.search(page.title)
-        or _CHALLENGE_TITLE.search(page.title)
-        or _CHALLENGE.search(head)
-    )
+    blocked = page.cf_ray and page.status in (403, 503)
+    return bool(blocked or _CHALLENGE_TITLE.search(page.title) or _CHALLENGE_HTML.search(head))
 
 
 def looks_like_login(page: Rendering) -> bool:
@@ -205,6 +309,70 @@ def looks_like_login(page: Rendering) -> bool:
     )
 
 
+def needs_human(page: Rendering, *, login: bool) -> Reason | None:
+    """Why a human must look at ``page`` first, or None when it can be read."""
+    if is_challenge(page):
+        return "bot check"
+    if login and looks_like_login(page):
+        return "needs login"
+    return None
+
+
+def link_status(status: int, headers: Mapping[str, str], body: str) -> str | None:
+    """Tier 0 for link checks: ``"bot_blocked"`` when a response is a bot wall (a 403/503 with
+    Cloudflare's ``cf-ray`` header, or a challenge page): the server is up and the link counts
+    as reachable. None for any other response."""
+    cf_ray = "cf-ray" in {k.lower() for k in headers}
+    title = re.search(
+        r"<title[^>]*>(.*?)</title>", body[:_CHALLENGE_SCAN], re.IGNORECASE | re.DOTALL
+    )
+    page = Rendering("", status, title.group(1) if title else "", body, cf_ray)
+    return "bot_blocked" if status in (403, 429, 503) and is_challenge(page) else None
+
+
+# ---- the Wayback Machine fallback ------------------------------------------------------------
+
+
+class PageFetcher(Protocol):
+    """The polite HTTP ``Fetcher``: robots.txt decisions and page text."""
+
+    def allowed(self, name: str, url: str) -> bool: ...
+
+    def text(self, name: str, url: str) -> str: ...
+
+
+def wayback_snapshot(fetcher: PageFetcher, url: str, today: date) -> tuple[date, str] | None:
+    """The closest Wayback Machine snapshot of ``url`` (its date and original HTML, through the
+    ``id_`` form that leaves out the archive's toolbar), or None when there is no usable one
+    (none, older than ``WAYBACK_MAX_AGE_DAYS``, or any failure)."""
+    try:
+        api = f"{WAYBACK_API}?url={quote(url, safe='')}"
+        closest = json.loads(fetcher.text(WAYBACK, api))["archived_snapshots"]["closest"]
+        stamp = str(closest["timestamp"])
+        if not closest.get("available") or str(closest.get("status", "200")) != "200":
+            return None
+        taken = date(int(stamp[:4]), int(stamp[4:6]), int(stamp[6:8]))
+        if (today - taken).days > WAYBACK_MAX_AGE_DAYS:
+            return None
+        html = fetcher.text(WAYBACK, f"https://web.archive.org/web/{stamp}id_/{url}")
+    except (SourceFailure, ValueError, KeyError, TypeError):
+        return None
+    return (taken, html) if html.strip() else None
+
+
+# ---- reading pages headlessly ----------------------------------------------------------------
+
+
+class Renderer(Protocol):
+    def open(self, url: str) -> Rendering:
+        """Navigate to ``url`` and return the page once its document has loaded."""
+        ...
+
+    def settle(self) -> Rendering:
+        """Wait a moment and look at the page again (without navigating)."""
+        ...
+
+
 class _Skip(Exception):
     def __init__(self, status: BrowserStatus, note: str) -> None:
         super().__init__(note)
@@ -212,57 +380,88 @@ class _Skip(Exception):
         self.note = note
 
 
+class _Queued(_Skip):
+    def __init__(self, reason: str, note: str) -> None:
+        super().__init__("needs_human", note)
+        self.reason = reason
+
+
 @dataclass
 class _Pace:
-    """Page budget and spacing shared by every source of the run."""
+    """Page budget and spacing shared by every page load of the run."""
 
-    config: BrowserConfig
+    max_pages: int
+    delay: float
     sleep: Callable[[float], None]
     used: int = 0
 
     def next_page(self) -> None:
-        if self.used >= self.config.max_pages:
+        if self.used >= self.max_pages:
             raise _Skip(
-                "skipped",
-                f"browser page budget ({self.config.max_pages} per run) used up; read next run",
+                "skipped", f"browser page budget ({self.max_pages} per run) used up; read next run"
             )
         if self.used:
-            self.sleep(self.config.delay)
+            self.sleep(self.delay)
         self.used += 1
 
 
-def _read(
-    renderer: Renderer,
-    url: str,
-    source: Source,
-    pace: _Pace,
-    clock: Callable[[], float],
-) -> str:
-    pace.next_page()
-    page = renderer.open(url)
-    deadline = clock() + pace.config.challenge_timeout
-    error: str | None = None
-    while is_challenge(page):
-        if clock() >= deadline:
-            last = f" (last browser error: {error})" if error else ""
-            raise _Skip(
-                "failed",
-                f"bot check did not clear within {pace.config.challenge_timeout:g} s; "
-                f"needs a manual visit{last}",
-            )
+@dataclass
+class _Run:
+    config: BrowserConfig
+    pace: _Pace
+    queue: list[NeedsHuman]
+    stored: dict[str, tuple[date, str]]
+    today: date
+    fetcher: PageFetcher
+    clock: Callable[[], float]
+    stored_used: list[str] = field(default_factory=list)
+
+
+def _note_for(reason: str, source: Source) -> str:
+    if reason == "needs login":
+        return f"needs login — run `atelier browser-login {source.login}` or `atelier unblock`"
+    return f"needs a human click (bot check) — {UNBLOCK_HINT}"
+
+
+def _passive_wait(renderer: Renderer, page: Rendering, run: _Run) -> Rendering:
+    """Let a non-interactive challenge finish by itself (no click, no reload by us)."""
+    deadline = run.clock() + CHALLENGE_GRACE
+    while is_challenge(page) and run.clock() < deadline:
         try:
             page = renderer.settle()
-        except Exception as exc:  # noqa: BLE001 - a reloading challenge page: look again
-            error = _describe(exc)
-    if source.login is not None and looks_like_login(page):
-        raise _Skip(
-            "needs_login",
-            f"needs login (session expired): run `atelier browser-login {source.login}`",
+        except Exception:  # noqa: BLE001, S112 - the challenge is reloading the page
+            continue
+    return page
+
+
+def _fallback(url: str, source: Source, reason: str, run: _Run) -> str:
+    """Tier 1 fallbacks for a walled page (a recent ``unblock`` copy, then the Wayback
+    Machine for bot checks), else tier 2: queue it for a human."""
+    stored = run.stored.get(url)
+    if stored is not None and (run.today - stored[0]).days <= STORED_DAYS:
+        run.stored_used.append(f"{url} read via `atelier unblock` on {stored[0]}")
+        return stored[1]
+    snapshot = wayback_snapshot(run.fetcher, url, run.today) if reason == "bot check" else None
+    if snapshot is not None:
+        run.stored_used.append(
+            f"{url} from a Wayback Machine snapshot of {snapshot[0]} (possibly stale)"
         )
+        return snapshot[1]
+    run.queue = queue_page(run.queue, url, reason, run.today, source)
+    raise _Queued(reason, _note_for(reason, source))
+
+
+def _read(renderer: Renderer, url: str, source: Source, run: _Run) -> str:
+    run.pace.next_page()
+    page = _passive_wait(renderer, renderer.open(url), run)
+    reason = needs_human(page, login=source.login is not None)
+    if reason is not None:
+        return _fallback(url, source, reason, run)
     if page.status is not None and page.status >= 400:
         raise _Skip("failed", f"HTTP {page.status} in the browser for {url}")
     if not page.html.strip():
         raise _Skip("failed", f"empty page in the browser for {url}")
+    run.queue = [e for e in run.queue if e.url != url]  # readable again: the clearance works
     return page.html
 
 
@@ -271,7 +470,7 @@ def _gate(
 ) -> tuple[BrowserStatus, str] | None:
     """Why ``source`` must not be opened at all, or None."""
     if source.login is not None and not login_marker(profile_dir, source.login).exists():
-        return "needs_login", f"needs login: run `atelier browser-login {source.login}` once"
+        return "needs_human", f"needs login — run `atelier browser-login {source.login}` once"
     if not source.robots_override:
         for url in (source.url, *source.pages):
             if not robots_allows(source.name, url):
@@ -285,32 +484,50 @@ def read_sources(
     *,
     config: BrowserConfig,
     profile_dir: Path,
-    robots_allows: Callable[[str, str], bool],
+    fetcher: PageFetcher,
+    queue_path: Path,
+    pages_path: Path,
+    today: date,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> BrowserPages:
-    """Read every ``fetch = "browser"`` source, one page at a time, and report each one.
+    """Read every ``fetch = "browser"`` source headlessly, one page at a time.
 
-    Sources that need a login nobody recorded, or that robots.txt forbids (without
-    ``robots_override``), are reported without opening the browser; the browser starts only if
-    something is left to read. A source with several URLs keeps the pages that loaded.
+    A source that needs a login nobody recorded, or that robots.txt forbids (without
+    ``robots_override``), is reported without opening the browser; the browser starts only if
+    something is left to read. A bot check or login wall queues the page for ``atelier unblock``
+    (or uses its copy from a recent ``unblock``). A source with several URLs keeps the pages that
+    loaded. ``queue_path`` is rewritten at the end (pages read fine leave the queue).
     """
     wanted = [s for s in sources if s.fetch == "browser"]
+    if not wanted:
+        return BrowserPages()
+    run = _Run(
+        config,
+        _Pace(config.max_pages, config.delay, sleep),
+        load_queue(queue_path),
+        load_pages(pages_path),
+        today,
+        fetcher,
+        clock,
+    )
     results: list[BrowserResult] = []
     to_read: list[Source] = []
     for source in wanted:
-        gate = _gate(source, profile_dir, robots_allows)
+        gate = _gate(source, profile_dir, fetcher.allowed)
         if gate is None:
             to_read.append(source)
-        else:
-            results.append(BrowserResult(source.name, gate[0], gate[1]))
+            continue
+        results.append(BrowserResult(source.name, gate[0], gate[1]))
+        if gate[0] == "needs_human":  # never signed in: the sign-in joins the unblock queue
+            run.queue = queue_page(run.queue, source.url, "needs login", today, source)
     if not to_read:
+        save_queue(queue_path, run.queue)
         return BrowserPages(results)
-    pace = _Pace(config, sleep)
     try:
         with open_renderer() as renderer:
             for source in to_read:
-                results.append(_read_source(renderer, source, pace, clock))
+                results.append(_read_source(renderer, source, run))
     except Exception as exc:  # noqa: BLE001 - start-up or shutdown failure: report, keep reads
         reason = str(exc) if isinstance(exc, BrowserUnavailable) else _describe(exc)
         done = {r.source for r in results}
@@ -319,29 +536,31 @@ def read_sources(
             for s in to_read
             if s.name not in done
         ]
+    save_queue(queue_path, run.queue)
     return BrowserPages(results)
 
 
-def _read_source(
-    renderer: Renderer, source: Source, pace: _Pace, clock: Callable[[], float]
-) -> BrowserResult:
+def _read_source(renderer: Renderer, source: Source, run: _Run) -> BrowserResult:
     pages: dict[str, str] = {}
     problems: list[str] = []
     status: BrowserStatus = "failed"
+    before = len(run.stored_used)
     for url in (source.url, *source.pages):
         try:
-            pages[url] = _read(renderer, url, source, pace, clock)
+            pages[url] = _read(renderer, url, source, run)
         except _Skip as skip:
             problems.append(skip.note)
             status = skip.status
-            if skip.status != "failed":  # no login or no budget: the other pages fare the same
+            if skip.status != "failed":  # a wall or no budget: the other pages fare the same
                 break
         except Exception as exc:  # noqa: BLE001 - a browser error must not stop the other sources
             problems.append(f"browser error for {url}: {_describe(exc)}")
     if pages:
         read = f"read in Chrome ({len(pages)} page{'s' if len(pages) > 1 else ''})"
-        return BrowserResult(source.name, "ok", "; ".join([read, *problems]), pages)
-    return BrowserResult(source.name, status, "; ".join(problems))
+        return BrowserResult(
+            source.name, "ok", "; ".join([read, *run.stored_used[before:], *problems]), pages
+        )
+    return BrowserResult(source.name, status, "; ".join(dict.fromkeys(problems)))
 
 
 def _describe(exc: Exception) -> str:
@@ -364,19 +583,35 @@ def _sync_playwright() -> AbstractContextManager[Any]:
     return sync_playwright()
 
 
-def launch_context(playwright: Any, profile_dir: Path, *, headless: bool) -> Any:
-    """A persistent context in Google Chrome, else the bundled Chromium."""
+def saved_user_agent(profile_dir: Path) -> str | None:
+    """The headed Chrome's User-Agent recorded by ``unblock``/``browser-login``, if any."""
+    try:
+        ua = (profile_dir / UA_FILE).read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return ua or None
+
+
+def launch_context(
+    playwright: Any, profile_dir: Path, *, headless: bool, user_agent: str | None = None
+) -> Any:
+    """A persistent context in Google Chrome, else the bundled Chromium, both in Chrome's new
+    headless mode when headless. The Chrome sandbox stays on (``chromium_sandbox=True``:
+    Playwright then does not pass ``--no-sandbox``)."""
     profile_dir.mkdir(parents=True, exist_ok=True)
     profile_dir.chmod(0o700)
     errors: list[str] = []
-    for channel in ("chrome", None):
-        options: dict[str, Any] = {"headless": headless}
-        if channel is not None:
-            options["channel"] = channel
+    # "chromium" (not the default) so the bundled browser also runs Chrome's new headless
+    # mode instead of chrome-headless-shell.
+    for channel in ("chrome", "chromium"):
+        options: dict[str, Any] = {"headless": headless, "chromium_sandbox": True}
+        options["channel"] = channel
+        if user_agent:
+            options["user_agent"] = user_agent
         try:
             return playwright.chromium.launch_persistent_context(str(profile_dir), **options)
         except Exception as exc:  # noqa: BLE001 - try the next browser, then report both
-            errors.append(f"{channel or 'chromium'}: {_first_line(exc)}")
+            errors.append(f"{channel}: {_first_line(exc)}")
     raise BrowserUnavailable(
         "could not start Chrome or Chromium (is another atelier browser open? "
         f"`uv run playwright install chromium` installs Chromium): {'; '.join(errors)}"
@@ -384,11 +619,12 @@ def launch_context(playwright: Any, profile_dir: Path, *, headless: bool) -> Any
 
 
 class PlaywrightRenderer:
-    """``Renderer`` over one Playwright page."""
+    """``Renderer`` over one Playwright page (one tab)."""
 
     def __init__(self, page: Any) -> None:
         self._page = page
         self._status: int | None = None
+        self._cf_ray = False
 
     def _look(self) -> Rendering:
         """The page now; retried while a navigation (e.g. a challenge reload) is under way."""
@@ -405,6 +641,7 @@ class PlaywrightRenderer:
             status=self._status,
             title=str(self._page.title()),
             html=str(self._page.content()),
+            cf_ray=self._cf_ray,
         )
 
     def _idle(self) -> None:
@@ -416,57 +653,274 @@ class PlaywrightRenderer:
     def open(self, url: str) -> Rendering:
         response = self._page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
         self._status = int(response.status) if response is not None else None
-        self._idle()  # let the page's own scripts fetch its data
+        headers = response.headers if response is not None else {}
+        self._cf_ray = "cf-ray" in {str(k).lower() for k in headers}
+        self._idle()  # let the page's own scripts fetch their data
         return self._look()
 
     def settle(self) -> Rendering:
         self._page.wait_for_timeout(SETTLE_MS)
-        self._status = None  # the challenge page's status no longer applies
+        self._status, self._cf_ray = None, False  # an earlier challenge response is over
         self._idle()
         return self._look()
 
+    def look(self) -> Rendering:
+        """The page as it is now (no navigation, no waiting)."""
+        return self._look()
 
-class _Session(AbstractContextManager[Renderer]):
-    def __init__(
-        self,
-        profile_dir: Path,
-        headless: bool,
-        start: Callable[[], AbstractContextManager[Any]],
-    ) -> None:
-        self._profile_dir = profile_dir
-        self._headless = headless
-        self._start = start
-        self._playwright: AbstractContextManager[Any] | None = None
-        self._context: Any = None
+    def close(self) -> None:
+        self._page.close()
 
-    def __enter__(self) -> Renderer:
-        self._playwright = self._start()
-        playwright = self._playwright.__enter__()
-        try:
-            self._context = launch_context(playwright, self._profile_dir, headless=self._headless)
-        except BrowserUnavailable:
-            self._playwright.__exit__(None, None, None)
-            raise
-        pages = self._context.pages
-        page = pages[0] if pages else self._context.new_page()
+    def user_agent(self) -> str:
+        """The browser's own User-Agent (recorded so headless runs present the same one)."""
+        return str(self._page.evaluate("navigator.userAgent"))
+
+
+class Window:
+    """One Chrome window (a persistent context); ``tab()`` gives its tabs in turn."""
+
+    def __init__(self, context: Any) -> None:
+        self._context = context
+        self._used = 0
+
+    def tab(self) -> PlaywrightRenderer:
+        pages = list(self._context.pages)
+        page = pages[0] if self._used == 0 and pages else self._context.new_page()
+        self._used += 1
         return PlaywrightRenderer(page)
 
-    def __exit__(self, *exc: object) -> None:
-        try:
-            self._context.close()
-        finally:
-            assert self._playwright is not None
-            self._playwright.__exit__(None, None, None)
 
-
-def chrome_session(
+@contextmanager
+def chrome_window(
     profile_dir: Path,
     *,
     headless: bool,
+    user_agent: str | None = None,
     start: Callable[[], AbstractContextManager[Any]] = _sync_playwright,
-) -> AbstractContextManager[Renderer]:
-    """One Chrome window for the whole run (closed afterwards, including on errors)."""
-    return _Session(profile_dir, headless, start)
+) -> Iterator[Window]:
+    """Chrome on the persistent profile, closed afterwards (also on errors)."""
+    with start() as playwright:
+        context = launch_context(playwright, profile_dir, headless=headless, user_agent=user_agent)
+        try:
+            yield Window(context)
+        finally:
+            context.close()
+
+
+@contextmanager
+def headless_tab(
+    profile_dir: Path, *, start: Callable[[], AbstractContextManager[Any]] = _sync_playwright
+) -> Iterator[Renderer]:
+    """The unattended runs' browser: headless, with the UA recorded by ``unblock``."""
+    ua = saved_user_agent(profile_dir)
+    with chrome_window(profile_dir, headless=True, user_agent=ua, start=start) as window:
+        yield window.tab()
+
+
+BrowserStep = Callable[[list[Source], PageFetcher], BrowserPages]
+
+
+def browser_step(
+    config: BrowserConfig,
+    root: Path,
+    *,
+    today: Callable[[], date] = date.today,
+) -> BrowserStep:
+    """The pipeline's browser step: ``step(sources, robots_allows)`` reads the browser sources
+    in one headless Chrome session on ``root``'s profile, queue and stored pages; ``fetcher`` is
+    the polite HTTP fetcher (robots.txt decisions and the Wayback Machine fallback)."""
+    profile_dir = root / PROFILE_DIR
+
+    def step(sources: list[Source], fetcher: PageFetcher) -> BrowserPages:
+        return read_sources(
+            sources,
+            lambda: headless_tab(profile_dir),
+            config=config,
+            profile_dir=profile_dir,
+            fetcher=fetcher,
+            queue_path=root / QUEUE_FILE,
+            pages_path=root / PAGES_FILE,
+            today=today(),
+        )
+
+    return step
+
+
+# ---- human assist: atelier unblock / atelier browser-login -----------------------------------
+
+
+def item_kind(entry: NeedsHuman) -> Kind:
+    """``"login"`` for sign-in pages, ``"challenge"`` for bot checks."""
+    return "login" if entry.reason == "needs login" else "challenge"
+
+
+def unblock_order(queue: Iterable[NeedsHuman], limit: int = MAX_TABS) -> list[NeedsHuman]:
+    """The items one ``unblock`` session opens: most important first (deadline programs, then
+    events, then people lists; oldest first within a priority), at most ``limit``."""
+    return sorted(queue, key=lambda e: (e.priority, e.first_seen, e.url))[:limit]
+
+
+def tab_passed(page: Rendering, kind: Kind) -> bool:
+    """A tab is done when it is no longer a challenge page and, for a sign-in, no longer a login
+    page (the page has text to read)."""
+    if not page.html.strip() or is_challenge(page):
+        return False
+    return kind == "challenge" or not looks_like_login(page)
+
+
+def queue_listing(path: Path) -> list[dict[str, object]]:
+    """``atelier unblock --list --json``: the queue in session order; opens nothing."""
+    return [
+        {"url": e.url, "host": e.host, "kind": item_kind(e), "priority": e.priority}
+        for e in unblock_order(load_queue(path), limit=len(load_queue(path)))
+    ]
+
+
+def enter_waiter(ask: Callable[[str], str], prompt: str) -> Callable[[], bool]:
+    """``pressed()`` turns true once the user pressed Enter (read on a background thread)."""
+    event = threading.Event()
+
+    def wait() -> None:
+        try:
+            ask(prompt)
+        except EOFError:  # no terminal: only the tabs and the timeout can end the session
+            return
+        event.set()
+
+    threading.Thread(target=wait, daemon=True).start()
+    return event.is_set
+
+
+@dataclass(frozen=True)
+class SessionResult:
+    """``done``: URL -> rendered HTML of every tab that passed; ``finished_by``: "done",
+    "enter" or "timeout"."""
+
+    done: Mapping[str, str]
+    open_left: tuple[str, ...]
+    finished_by: str
+    user_agent: str | None = None
+
+
+def human_session(
+    window: Any,
+    items: list[NeedsHuman],
+    *,
+    pressed: Callable[[], bool],
+    clock: Callable[[], float],
+    sleep: Callable[[float], None],
+    timeout: float = HUMAN_WAIT_SECONDS,
+) -> SessionResult:
+    """One tab per item in ``window``. Each round looks at every open tab: a tab that passed
+    (``tab_passed``) is read right away and closed. The session ends when every tab is done,
+    the user pressed Enter, or ``timeout`` seconds passed; the caller closes the window."""
+    tabs: dict[str, Any] = {}
+    kinds = {e.url: item_kind(e) for e in items}
+    for entry in items:
+        tab = window.tab()
+        try:
+            tab.open(entry.url)
+        except Exception:  # noqa: BLE001, S110 - a slow page: it is looked at again below
+            pass
+        tabs[entry.url] = tab
+    ua = _user_agent(next(iter(tabs.values())))
+    done: dict[str, str] = {}
+    deadline = clock() + timeout
+    while True:
+        for url, tab in list(tabs.items()):
+            try:
+                page = tab.look()
+            except Exception:  # noqa: BLE001, S112 - navigating: look again next round
+                continue
+            if tab_passed(page, kinds[url]):
+                done[url] = page.html
+                del tabs[url]
+                _close(tab)
+        if not tabs:
+            return SessionResult(done, (), "done", ua)
+        if pressed():
+            return SessionResult(done, tuple(tabs), "enter", ua)
+        if clock() >= deadline:
+            return SessionResult(done, tuple(tabs), "timeout", ua)
+        sleep(SETTLE_MS / 1000)
+
+
+def _close(tab: Any) -> None:
+    try:
+        tab.close()
+    except Exception:  # noqa: BLE001, S110 - the window closes it anyway
+        pass
+
+
+def _user_agent(tab: Any) -> str | None:
+    try:
+        return str(tab.user_agent()) or None
+    except Exception:  # noqa: BLE001 - keep the previously recorded one
+        return None
+
+
+def _save_user_agent(profile_dir: Path, result: SessionResult) -> None:
+    """Recorded only after a tab passed, so headless runs present the cleared browser's UA."""
+    if result.done and result.user_agent:
+        (profile_dir / UA_FILE).write_text(result.user_agent + "\n", encoding="utf-8")
+
+
+def unblock(
+    root: Path,
+    *,
+    today: date,
+    ask: Callable[[str], str] = input,
+    say: Callable[[str], None] = print,
+    start: Callable[[], AbstractContextManager[Any]] = _sync_playwright,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    pressed: Callable[[], bool] | None = None,
+) -> dict[str, int]:
+    """``atelier unblock``: open ONE headed Chrome window with a tab per queued item (bot checks
+    and sign-ins, at most ``MAX_TABS``, most important first), read each page the moment its
+    tab passes and close that tab, and close the window when every tab is done, on Enter or
+    after ``HUMAN_WAIT_SECONDS``. Returns the summary {done, still_blocked, timed_out}; whatever
+    did not pass stays queued. Sign-ins record the site's login marker; cookies stay in the
+    profile. Passwords are typed by the user into the page and never touched here."""
+    profile_dir, queue_path, pages_path = root / PROFILE_DIR, root / QUEUE_FILE, root / PAGES_FILE
+    queue = load_queue(queue_path)
+    items = unblock_order(queue)
+    summary = {"done": 0, "still_blocked": len(queue), "timed_out": 0}
+    if not items:
+        say("Nothing needs a human click.")
+        return summary
+    say(
+        f"Chrome opens {len(items)} tab{'s' if len(items) > 1 else ''}: click each checkbox or "
+        "sign in. Tabs close by themselves when done; press Enter to finish early."
+    )
+    try:
+        with chrome_window(profile_dir, headless=False, start=start) as window:
+            result = human_session(
+                window,
+                items,
+                pressed=pressed or enter_waiter(ask, ""),
+                clock=clock,
+                sleep=sleep,
+            )
+    except BrowserUnavailable as exc:
+        say(f"atelier: {exc}")
+        return summary
+    _save_user_agent(profile_dir, result)
+    stored = load_pages(pages_path)
+    for url, html in result.done.items():
+        stored[url] = (today, html)
+        entry = next(e for e in items if e.url == url)
+        if entry.login:
+            login_marker(profile_dir, entry.login).write_text("logged in via atelier unblock\n")
+    save_pages(pages_path, stored)
+    left = [e for e in queue if e.url not in result.done]
+    save_queue(queue_path, left)
+    timed_out = len(result.open_left) if result.finished_by == "timeout" else 0
+    return {
+        "done": len(result.done),
+        "still_blocked": len(left) - timed_out,
+        "timed_out": timed_out,
+    }
 
 
 def browser_login(
@@ -476,43 +930,34 @@ def browser_login(
     ask: Callable[[str], str] = input,
     say: Callable[[str], None] = print,
     start: Callable[[], AbstractContextManager[Any]] = _sync_playwright,
+    sleep: Callable[[float], None] = time.sleep,
+    clock: Callable[[], float] = time.monotonic,
+    pressed: Callable[[], bool] | None = None,
 ) -> int:
-    """Open ``site``'s login page in the persistent profile, headed, and wait until the user
-    says they are done. The login is recorded only when the page has left the login screen."""
+    """``atelier browser-login SITE``: the same session for one sign-in tab (the site's login
+    page). The login is recorded only when the tab has left the login screen."""
     url = LOGIN_SITES.get(site)
     if url is None:
         say(f"atelier: unknown site {site!r}; known: {', '.join(sorted(LOGIN_SITES))}")
         return 2
+    item = NeedsHuman(url, urlsplit(url).hostname or "", "needs login", "", 0, site, site)
+    say(f"Sign in to {site} in the Chrome window; it closes by itself afterwards.")
     try:
-        with chrome_session(profile_dir, headless=False, start=start) as renderer:
-            renderer.open(url)
-            ask(f"Log in to {site} in the Chrome window, then press Enter here: ")
-            page = renderer.settle()
+        with chrome_window(profile_dir, headless=False, start=start) as window:
+            result = human_session(
+                window,
+                [item],
+                pressed=pressed or enter_waiter(ask, "(or press Enter to give up) "),
+                clock=clock,
+                sleep=sleep,
+            )
     except BrowserUnavailable as exc:
         say(f"atelier: {exc}")
         return 1
-    if looks_like_login(page):
-        say(f"Still on a login page ({page.url}); nothing recorded. Try again.")
+    _save_user_agent(profile_dir, result)
+    if not result.done:
+        say("Still on the login page; nothing recorded. Try again.")
         return 1
     login_marker(profile_dir, site).write_text("logged in via atelier browser-login\n")
     say(f"Login to {site} recorded in {profile_dir} (cookies stay in that folder, never in git).")
     return 0
-
-
-BrowserStep = Callable[[list[Source], Callable[[str, str], bool]], BrowserPages]
-
-
-def browser_step(config: BrowserConfig, profile_dir: Path) -> BrowserStep:
-    """The pipeline's browser step: ``step(sources, robots_allows)`` reads the browser
-    sources in one Chrome session with ``config``."""
-
-    def step(sources: list[Source], robots_allows: Callable[[str, str], bool]) -> BrowserPages:
-        return read_sources(
-            sources,
-            lambda: chrome_session(profile_dir, headless=config.headless),
-            config=config,
-            profile_dir=profile_dir,
-            robots_allows=robots_allows,
-        )
-
-    return step

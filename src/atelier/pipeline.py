@@ -49,7 +49,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from atelier.collectors.browser import BrowserPages, BrowserStep
+from atelier.collectors.browser import QUEUE_FILE, BrowserPages, BrowserStep, health_line
 from atelier.collectors.discovery import (
     CCRF_HOST,
     DISCOVERY,
@@ -182,6 +182,7 @@ class Paths:
     last_run: Path
     lock: Path
     openalex_key: Path
+    needs_human: Path
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -199,6 +200,7 @@ class Paths:
             last_run=root / "data" / "last_run.json",
             lock=root / "data" / "run.lock",
             openalex_key=root / "local" / "openalex_key",
+            needs_human=root / QUEUE_FILE,
         )
 
 
@@ -515,7 +517,7 @@ def _collect_browser(run: _Run) -> None:
     nothing = BrowserPages()
     run.browser, _ = _guard(
         "Browser",
-        lambda: step(run.sources, run.fetcher.allowed),
+        lambda: step(run.sources, run.fetcher),
         nothing,
         run.failed,
         run.warnings,
@@ -955,6 +957,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         warnings=run.warnings,
         out_dir=paths.site,
         now=env.now,
+        health=feed_health(paths),
     )
     mark_seen(paths.inbox, run.seen)
     save_last_run(
@@ -972,6 +975,12 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
 
 
 # ---- light refresh, backfill, regenerate -----------------------------------------------------
+
+
+def feed_health(paths: Paths) -> list[str]:
+    """Feed-health items for the site (not errors): pages waiting for `atelier unblock`."""
+    line = health_line(paths.needs_human)
+    return [line] if line else []
 
 
 def regenerate_site(
@@ -998,6 +1007,7 @@ def regenerate_site(
         warnings=[w for w in last.warnings if not drop(w)] + saved + warnings,
         out_dir=paths.site,
         now=now,
+        health=feed_health(paths),
     )
     return index, last
 

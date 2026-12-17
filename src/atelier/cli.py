@@ -4,6 +4,7 @@ check coverage, and install the background jobs.
     atelier run [--no-ai] [--no-open] [--if-due] [--light] [--profile-budget N] [--dry-run]
                 [--browser | --no-browser]
     atelier browser-login SITE
+    atelier unblock [--list] [--json]
     atelier serve [--port N]
     atelier profile [--budget N]
     atelier dismiss [--undo] ID
@@ -18,6 +19,7 @@ Paths default to the repository layout (``--root``); ``--sources``, ``--profile`
 """
 
 import argparse
+import json
 import logging
 import os
 import re
@@ -41,7 +43,10 @@ from atelier.collectors.browser import (
     BrowserStep,
     browser_login,
     browser_step,
+    health_line,
     load_browser_config,
+    queue_listing,
+    unblock,
 )
 from atelier.collectors.discovery import default_runner
 from atelier.collectors.fetch import USER_AGENT
@@ -115,7 +120,7 @@ def _browser(args: argparse.Namespace, root: Path) -> BrowserStep | None:
     config = load_browser_config(root / CONFIG_FILE)
     if choice:
         config = replace(config, enabled=True)
-    return browser_step(config, root / PROFILE_DIR) if config.enabled else None
+    return browser_step(config, root) if config.enabled else None
 
 
 def run_launchctl(args: list[str]) -> int:
@@ -152,6 +157,9 @@ class Hooks:
     server_running: Callable[[int], bool] = server_running
     browser_login: Callable[[str, Path], int] = field(
         default=lambda site, profile: browser_login(site, profile)
+    )
+    unblock: Callable[[Path], dict[str, int]] = field(
+        default=lambda root: unblock(root, today=date.today())
     )
 
 
@@ -266,6 +274,9 @@ def cmd_run(args: argparse.Namespace, hooks: Hooks) -> int:
     except ValueError as exc:
         return _err(str(exc))
     print(f"site written: {index}")
+    health = health_line(_paths(args).needs_human)
+    if health:
+        print(f"feed health: {health}")
     if not args.no_open:
         _open_site(index, args.port, hooks)
     return 0
@@ -391,6 +402,24 @@ def cmd_browser_login(args: argparse.Namespace, hooks: Hooks) -> int:
     return hooks.browser_login(args.site, Path(args.root) / PROFILE_DIR)
 
 
+def cmd_unblock(args: argparse.Namespace, hooks: Hooks) -> int:
+    """``--list`` shows the queue (``--json`` for tools) without opening anything; otherwise
+    one Chrome window handles the queue and the summary is printed as JSON."""
+    root = Path(args.root)
+    if args.list:
+        items = queue_listing(_paths(args).needs_human)
+        if args.json:
+            print(json.dumps(items, indent=2))
+        elif not items:
+            print("Nothing needs a human click.")
+        else:
+            for item in items:
+                print(f"{item['priority']}  {item['kind']:<9}  {item['url']}")
+        return 0
+    print(json.dumps(hooks.unblock(root), sort_keys=True))
+    return 0
+
+
 def cmd_uninstall(args: argparse.Namespace, hooks: Hooks) -> int:
     launchctl = None if args.no_load else hooks.launchctl
     return uninstall(hooks.home, launchctl=launchctl, uid=hooks.uid)
@@ -448,6 +477,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     login.add_argument("site", help="the site to log in to: handshake")
     login.set_defaults(func=cmd_browser_login)
+
+    unblock_cmd = sub.add_parser(
+        "unblock", help="one Chrome window for pages that need a human click or sign-in"
+    )
+    unblock_cmd.add_argument("--list", action="store_true", help="show the queue, open nothing")
+    unblock_cmd.add_argument("--json", action="store_true", help="with --list: print JSON")
+    unblock_cmd.set_defaults(func=cmd_unblock)
 
     profile = sub.add_parser("profile", help="backfill professor profiles, then rewrite the site")
     profile.add_argument("--budget", type=int, default=60, help="people profiled this time")

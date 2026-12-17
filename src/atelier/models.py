@@ -148,6 +148,8 @@ class Opportunity:
     (prestige, grants, connections, digest), if any. ``former_ids`` are ids this item had in
     earlier runs (newest first; set by ``carry_over`` when it matches a re-keyed item by URL),
     so the page can move the user's tracking from an old id to the current one.
+    ``link_status`` holds ``(url, status)`` pairs for links the link check found broken,
+    wrong-landing or bot-blocked (``atelier.links.apply_links``; set only for the site data).
     """
 
     id: str
@@ -182,6 +184,7 @@ class Opportunity:
     profile: LabProfile | None = None
     extras: Enrichment | None = None
     former_ids: tuple[str, ...] = ()
+    link_status: tuple[tuple[str, str], ...] = ()
 
 
 # ---- id contract ------------------------------------------------------------------------

@@ -87,14 +87,6 @@ def _listing_keys(items: list[Opportunity]) -> set[str]:
     return shared
 
 
-def _url_mergeable(a: Opportunity, b: Opportunity) -> bool:
-    """Occurrences of a recurring event share a page but not a date: keep them apart."""
-    is_event = OppType.EVENT in (a.type, b.type)
-    return not (
-        is_event and a.deadline is not None and b.deadline is not None and a.deadline != b.deadline
-    )
-
-
 def merge_duplicates(
     items: list[Opportunity], *, listing_urls: Iterable[str] = ()
 ) -> list[Opportunity]:
@@ -113,6 +105,12 @@ def merge_duplicates(
     excluded = {f"{space}:{canonical_url(u)}" for u in listing_urls for space in ("lab", "item")}
     excluded |= _listing_keys(merged)
     parent = list(range(len(merged)))
+    # Per union-find root: does the group hold an event, and which dates does it hold?
+    # Occurrences of a recurring event share a page but not a date, so two groups that hold
+    # an event and different dates never unite (checked against the whole group, not one
+    # member, so the result does not depend on input order).
+    has_event = [item.type is OppType.EVENT for item in merged]
+    dates = [{item.deadline} if item.deadline is not None else set() for item in merged]
 
     def find(i: int) -> int:
         while parent[i] != i:
@@ -120,13 +118,21 @@ def merge_duplicates(
             i = parent[i]
         return i
 
-    owner: dict[str, int] = {}
+    def unite(i: int, j: int) -> None:
+        ri, rj = find(i), find(j)  # equal roots fall through harmlessly
+        if (has_event[ri] or has_event[rj]) and dates[ri] and dates[rj] and dates[ri] != dates[rj]:
+            return
+        root, child = min(ri, rj), max(ri, rj)
+        parent[child] = root
+        has_event[root] = has_event[root] or has_event[child]
+        dates[root] |= dates[child]
+
+    owners: dict[str, list[int]] = {}
     for i, item in enumerate(merged):
         for key in sorted(_url_keys(item) - excluded):
-            j = owner.setdefault(key, i)
-            if j != i and _url_mergeable(merged[j], item):
-                ri, rj = find(i), find(j)
-                parent[max(ri, rj)] = min(ri, rj)
+            for j in owners.setdefault(key, []):
+                unite(j, i)
+            owners[key].append(i)
 
     groups: dict[int, Opportunity] = {}
     for i, item in enumerate(merged):

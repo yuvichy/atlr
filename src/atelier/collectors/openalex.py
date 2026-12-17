@@ -184,6 +184,9 @@ def collect_labs(
     """
     if since_years < 1:
         raise ValueError(f"since_years must be at least 1, got {since_years}")
+    if not topics:
+        warnings.append("OpenAlex: no openalex_topics configured; no labs collected")
+        return []
     since = _since(today, since_years)
     authors: dict[str, _Author] = {}
     errors: list[str] = []
@@ -204,7 +207,7 @@ def collect_labs(
             if topic not in entry.fields:
                 entry.fields.append(topic)
             entry.works[wid] = (when, title)
-    if topics and len(errors) == len(topics):
+    if len(errors) == len(topics):
         raise _fail(f"every topic failed: {'; '.join(errors)}")
     return [_to_opportunity(a, today) for a in authors.values()]
 

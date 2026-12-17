@@ -78,8 +78,9 @@ class Opportunity:
 # of it (collectors disagree on types). The rules, applied by ``opportunity_id``:
 #   * labs: key_url = canonical contact_url if known, else the OpenAlex author URL;
 #   * events with a date: title + event date (a recurring seminar gives one record per date);
-#   * everything else: key_url = the item's own page when it has one, else the title alone.
-#     A deadline is an attribute (it can be extended), never part of the id.
+#   * everything else: key_url = the item's own page when it has one, else the title scoped by
+#     where it was found (e.g. the canonical listing URL), so equal headings on two listings
+#     stay apart. A deadline is an attribute (it can be extended), never part of the id.
 # A listing-page URL shared by several items must never be used as a key_url.
 
 
@@ -91,22 +92,41 @@ def canonical_url(url: str) -> str:
     return f"https://{parts.netloc.lower()}{path}{query}"
 
 
-def make_id(title: str, *, date: date | None = None, key_url: str | None = None) -> str:
-    """Deterministic id. With ``key_url`` the title is ignored (the URL is the identity);
-    otherwise the title is case- and whitespace-insensitive. ``date`` is appended when given."""
-    key = f"url:{canonical_url(key_url)}" if key_url else f"title:{' '.join(title.lower().split())}"
+def make_id(
+    title: str,
+    *,
+    date: date | None = None,
+    key_url: str | None = None,
+    scope: str | None = None,
+) -> str:
+    """Deterministic id. With ``key_url`` the title (and ``scope``) are ignored: the URL is the
+    identity. Otherwise the title is case- and whitespace-insensitive and ``scope`` (e.g. the
+    canonical listing URL of a page-less item) keeps equal titles in different places apart.
+    ``date`` is appended when given."""
+    if key_url:
+        key = f"url:{canonical_url(key_url)}"
+    else:
+        key = f"title:{' '.join(title.lower().split())}"
+        if scope:
+            key += f"#in={scope}"
     if date is not None:
         key += f"@{date.isoformat()}"
     return hashlib.sha256(key.encode()).hexdigest()[:16]
 
 
 def opportunity_id(
-    type: OppType, title: str, *, date: date | None = None, key_url: str | None = None
+    type: OppType,
+    title: str,
+    *,
+    date: date | None = None,
+    key_url: str | None = None,
+    scope: str | None = None,
 ) -> str:
-    """Apply the id contract above (callers pass the right key_url for the type)."""
+    """Apply the id contract above (callers pass the right key_url for the type). ``scope``
+    applies only to page-less items (no ``key_url``)."""
     if type is OppType.EVENT and date is not None:
-        return make_id(title, date=date)
-    return make_id(title, key_url=key_url)
+        return make_id(title, date=date, scope=None if key_url else scope)
+    return make_id(title, key_url=key_url, scope=scope)
 
 
 def make_opportunity(

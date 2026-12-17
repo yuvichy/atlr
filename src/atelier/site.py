@@ -1,0 +1,137 @@
+"""Static site lantern: writes ``data.json`` and ``data.js`` next to the static UI.
+
+The UI (``site/index.html``, ``app.js``, ``style.css``) is committed; the data files are
+gitignored because they hold the user's personal results. ``data.js`` exists because a page
+opened from disk (``file://``) cannot ``fetch`` a JSON file.
+
+Every displayed string has Unicode control (Cc) and format (Cf) characters removed here, so
+bidi overrides and zero-width characters never reach the page. ``app.js`` renders with
+``textContent`` only and checks link schemes itself.
+"""
+
+import json
+import os
+import shutil
+import tempfile
+import unicodedata
+from dataclasses import fields
+from datetime import date, datetime
+from enum import Enum
+from pathlib import Path
+from typing import Any
+
+from atelier.models import Opportunity
+
+STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
+STATIC_FILES = ("index.html", "app.js", "style.css")
+DATA_JS_PREFIX = "window.ATELIER_DATA = "
+
+_WHITESPACE_CONTROLS = {"\n", "\r", "\t", "\x0b", "\x0c"}
+
+
+def clean_text(text: str) -> str:
+    """Drop Cc/Cf characters; line breaks and tabs become a single space."""
+    out: list[str] = []
+    for ch in text:
+        if ch in _WHITESPACE_CONTROLS:
+            out.append(" ")
+        elif unicodedata.category(ch) not in ("Cc", "Cf"):
+            out.append(ch)
+    return "".join(out)
+
+
+def _clean(value: Any) -> Any:
+    if isinstance(value, str):
+        return clean_text(value)
+    if isinstance(value, list):
+        return [_clean(v) for v in value]
+    if isinstance(value, dict):
+        return {k: _clean(v) for k, v in value.items()}
+    return value
+
+
+def _item_json(item: Opportunity) -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for f in fields(Opportunity):
+        value = getattr(item, f.name)
+        if isinstance(value, Enum):
+            value = value.value
+        elif isinstance(value, date):
+            value = value.isoformat()
+        elif isinstance(value, tuple):
+            value = list(value)
+        out[f.name] = value
+    return out
+
+
+def _sort_key(item: Opportunity) -> tuple[float, bool, date, str, str]:
+    """Topical fit first (never ease or eligibility), then date, title and id for stability."""
+    return (-item.score, item.deadline is None, item.deadline or date.max, item.title, item.id)
+
+
+def build_payload(
+    items: list[Opportunity],
+    *,
+    failed: list[str],
+    needs_check: list[tuple[str, str]],
+    warnings: list[str],
+    now: datetime,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {
+        "failed": list(failed),
+        "items": [_item_json(i) for i in sorted(items, key=_sort_key)],
+        "needs_check": [{"name": name, "url": url} for name, url in needs_check],
+        "warnings": list(warnings),
+    }
+    cleaned: dict[str, Any] = _clean(payload)
+    cleaned["generated_at"] = now.isoformat()
+    return cleaned
+
+
+def data_js(payload: dict[str, Any]) -> str:
+    """A script that assigns the payload. ASCII-only JSON (so U+2028/9 are escaped) with every
+    ``</`` written as ``<\\/`` so no value can close a script element."""
+    body = json.dumps(payload, sort_keys=True, ensure_ascii=True).replace("</", "<\\/")
+    return f"{DATA_JS_PREFIX}{body};\n"
+
+
+def _atomic_write(path: Path, text: str) -> None:
+    fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as fh:
+            fh.write(text)
+        os.replace(tmp, path)
+    except BaseException:  # pragma: no cover - cleanup on a failed write
+        Path(tmp).unlink(missing_ok=True)
+        raise
+
+
+def write_site(
+    items: list[Opportunity],
+    *,
+    failed: list[str],
+    needs_check: list[tuple[str, str]],
+    warnings: list[str],
+    out_dir: Path,
+    now: datetime,
+) -> Path:
+    """Write ``data.json`` and ``data.js`` into ``out_dir`` (copying the static UI there when
+    it is not the repo's ``site/``) and return the path of ``index.html``.
+
+    All items are written, whatever their status (active, past, dismissed), stale or maybe;
+    the UI decides where each one appears. Output is deterministic apart from
+    ``generated_at``: keys are sorted and items are ordered by ``_sort_key``.
+    """
+    out_dir.mkdir(parents=True, exist_ok=True)
+    if out_dir.resolve() != STATIC_DIR.resolve():
+        for name in STATIC_FILES:
+            shutil.copyfile(STATIC_DIR / name, out_dir / name)
+    payload = build_payload(
+        items, failed=failed, needs_check=needs_check, warnings=warnings, now=now
+    )
+    _atomic_write(
+        out_dir / "data.json",
+        json.dumps(payload, sort_keys=True, indent=2, ensure_ascii=True) + "\n",
+    )
+    _atomic_write(out_dir / "data.js", data_js(payload))
+    return out_dir / "index.html"

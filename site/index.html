@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:">
+<meta name="referrer" content="no-referrer">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Research atelier</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <h1>Research atelier</h1>
+    <p id="updated" class="muted"></p>
+  </div>
+</header>
+<main class="wrap">
+  <details id="banner" class="banner" hidden>
+    <summary id="banner-summary"></summary>
+    <div id="banner-body"></div>
+  </details>
+
+  <section class="filters" aria-label="Filters">
+    <label>Type <select id="f-type"></select></label>
+    <label>Field <select id="f-field"></select></label>
+    <label>Term <select id="f-term"></select></label>
+    <label class="grow">Search <input id="f-text" type="search" placeholder="title, tag, person, paper..."></label>
+    <span id="showing" class="muted" aria-live="polite"></span>
+  </section>
+
+  <section aria-labelledby="h-best">
+    <h2 id="h-best">Best for you</h2>
+    <div id="best" class="best"></div>
+  </section>
+
+  <section aria-labelledby="h-timeline">
+    <h2 id="h-timeline">Timeline</h2>
+    <p class="legend muted">
+      <span class="date-chip kind-real">Deadline</span>
+      <span class="date-chip kind-unconfirmed">Deadline unconfirmed</span>
+      <span class="date-chip kind-placeholder">Suggested date (not a real deadline)</span>
+      <span class="date-chip kind-event">Event date</span>
+    </p>
+    <ol id="timeline" class="timeline"></ol>
+  </section>
+
+  <section aria-labelledby="h-people">
+    <h2 id="h-people">Suggested contacts</h2>
+    <div id="people" class="people"></div>
+    <button id="people-more" class="more" type="button" hidden></button>
+  </section>
+
+  <details id="past" class="archive">
+    <summary id="past-summary">Past</summary>
+    <ol id="past-list" class="timeline"></ol>
+  </details>
+
+  <details id="dismissed" class="archive">
+    <summary id="dismissed-summary">Dismissed</summary>
+    <ol id="dismissed-list" class="timeline"></ol>
+  </details>
+</main>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -4,8 +4,10 @@
 message) into opportunities; ``discover`` asks the model to search the web for UChicago
 opportunities that match the student's interests. Both treat the model's output purely as data:
 it is parsed as JSON and validated strictly (type in ``OppType``, ISO dates, https URLs on
-``uchicago.edu``), and every deadline is checked with ``verify_deadline`` against the exact text
-the model saw, so an invented date can only ever be shown as "unconfirmed".
+``uchicago.edu``), and every deadline is checked with ``verify_deadline``, so an invented date
+can only ever be shown as "unconfirmed". ``extract_from_page`` checks against the exact text the
+model saw; ``discover`` checks against our own fetch of the item's page (the model's WebFetch
+view is not available to us), and CCRF pages are never fetched for this.
 
 Prompts carry interests only (include fields and OpenAlex topics), never class year,
 citizenship, pay or any personal detail. Untrusted text (pages, messages) sits in a block
@@ -69,7 +71,8 @@ class RunnerError(Exception):
 # ``--permission-mode dontAsk`` with ``--permission-prompts none`` denies anything that would
 # prompt; ``--restricted`` ignores user/project/local settings (so no settings file can widen
 # the tool set or add hooks) and ``--strict-mcp-config`` with no config loads no MCP servers.
-# The CLI has no max-turns flag; the hard timeout bounds the run instead.
+# The CLI has no max-turns flag; the hard timeout bounds the run instead. The child gets a
+# minimal environment (``runner_env``).
 
 DEFAULT_TIMEOUT = 300.0
 ALLOWED_TOOLS = ("WebSearch", "WebFetch")
@@ -85,6 +88,17 @@ DISALLOWED_TOOLS = (
     "Agent",
     "Task",
 )
+
+
+# The child gets only these variables: nothing starting with CLAUDE (a parent Claude Code
+# session's socket, token and session id) or ANTHROPIC (an API key would switch billing away
+# from the subscription).
+ENV_ALLOWLIST = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SHELL")
+
+
+def runner_env() -> dict[str, str]:
+    """The minimal environment for the CLI, built from ``ENV_ALLOWLIST``."""
+    return {k: os.environ[k] for k in ENV_ALLOWLIST if k in os.environ}
 
 
 def runner_command(executable: str = "claude") -> list[str]:
@@ -112,12 +126,15 @@ def runner_command(executable: str = "claude") -> list[str]:
     ]
 
 
-def _run(args: list[str], *, cwd: str, input: str, timeout: float) -> tuple[int, str]:
+def _run(
+    args: list[str], *, cwd: str, input: str, timeout: float, env: dict[str, str]
+) -> tuple[int, str]:
     """Run ``args`` in its own process group; on timeout the whole group is killed (so a
     grandchild holding the pipes cannot stretch the limit) and TimeoutExpired is raised."""
     proc = subprocess.Popen(
         args,
         cwd=cwd,
+        env=env,
         stdin=subprocess.PIPE,
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -156,9 +173,15 @@ def default_runner(
     only WebSearch and WebFetch, in a fresh empty temporary directory, with a hard timeout.
     Returns the model's text; raises RunnerError on a missing binary, timeout, non-zero exit
     or bad envelope."""
-    with tempfile.TemporaryDirectory(prefix="atelier-ai-") as cwd:
+    with tempfile.TemporaryDirectory(prefix="atelier-ai-", ignore_cleanup_errors=True) as cwd:
         try:
-            code, stdout = _run(runner_command(executable), cwd=cwd, input=prompt, timeout=timeout)
+            code, stdout = _run(
+                runner_command(executable),
+                cwd=cwd,
+                input=prompt,
+                timeout=timeout,
+                env=runner_env(),
+            )
         except FileNotFoundError:
             raise RunnerError(f"claude CLI not found ({executable})") from None
         except subprocess.TimeoutExpired:
@@ -195,6 +218,7 @@ _HEADER_LINE = re.compile(
     r"^[ \t>]*\*?(?:from|to|cc|bcc|reply-to|sent|sender)\*?[ \t]*:.*$",
     re.IGNORECASE | re.MULTILINE,
 )
+_HOST = re.compile(r"[a-z0-9.-]+")
 _ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _FENCE = re.compile(r"```(?:json)?\s*(.*?)```", re.DOTALL)
 
@@ -259,15 +283,21 @@ def _parse_json_list(text: str) -> list[object] | None:
 
 
 def _https_host(value: object) -> str | None:
-    """The lower-case host of a plain https URL (no credentials, no whitespace), else None."""
+    """The lower-case host of a plain https URL, else None. Rejected: credentials, whitespace,
+    an explicit port, ``\\`` or ``%`` anywhere in the netloc (browsers read ``\\`` as ``/``,
+    so ``https://evil.com\\.uchicago.edu`` opens evil.com) and any host outside
+    ``[a-z0-9.-]``."""
     if not isinstance(value, str) or not value or any(c.isspace() for c in value):
         return None
     try:
         parts = urlsplit(value)
         host = parts.hostname
+        port = parts.port
     except ValueError:
         return None
-    if parts.scheme != "https" or not host or parts.username is not None:
+    if parts.scheme != "https" or not host or parts.username is not None or port is not None:
+        return None
+    if "\\" in parts.netloc or "%" in parts.netloc or not _HOST.fullmatch(host):
         return None
     return host
 
@@ -596,7 +626,9 @@ def discover(
         )
         if opp.deadline_kind is DeadlineKind.REAL:
             if url not in pages:
-                pages[url] = _fetch_text(fetch, url)
+                # CCRF blocks bots: never send it a verification request that would fail.
+                ccrf = urlsplit(url).hostname == CCRF_HOST
+                pages[url] = None if ccrf else _fetch_text(fetch, url)
             text = pages[url]
             if text is None:
                 warnings.append(

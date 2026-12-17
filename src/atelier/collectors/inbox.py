@@ -37,7 +37,12 @@ MAX_TEXT_CHARS = 200_000  # characters of body text kept per message
 MAX_FILE_BYTES = 25_000_000  # larger files (huge attachments) are skipped unread
 _STUB_RATIO = 0.2  # plain alternative shorter than this share of the HTML text is a stub
 _HEADER = re.compile(r"(subject|from|date|to|cc|sent)\s*:\s*(.*)", re.IGNORECASE)
-_FWD_SUBJECT = re.compile(r"\s*fwd?\s*:", re.IGNORECASE)
+_FWD_SUBJECT = re.compile(r"(?:^|[\s:])fwd?\s*:", re.IGNORECASE)
+_RE_SUBJECT = re.compile(r"(?:^|[\s:])re\s*:", re.IGNORECASE)
+_RE_BODY = re.compile(
+    r"^[ \t>]*(?:\*?subject:\*?[ \t]*)?(?:fwd?[ \t]*:[ \t]*)*re[ \t]*:",
+    re.IGNORECASE | re.MULTILINE,
+)
 _INLINE_FROM = re.compile(r"^[ \t>]*\*?From:\*?[ \t]*(\S[^\n]*)$", re.IGNORECASE | re.MULTILINE)
 
 
@@ -161,29 +166,32 @@ def _read_file(path: Path, errors: list[str]) -> InboxMessage | None:
     if len(text) > MAX_TEXT_CHARS:
         text = text[:MAX_TEXT_CHARS]
         errors.append(f"{path.name}: text truncated to {MAX_TEXT_CHARS} characters")
-    forwarded = inner is not None or bool(_FWD_SUBJECT.match(subject))
+    forwarded = inner is not None or bool(_FWD_SUBJECT.search(subject))
     if forwarded and inner is None:
         inner = _inline_forward_from(text)
+    if forwarded and _is_reply(subject, text):
+        inner = None  # in a reply thread the quoted sender may be the user
     return InboxMessage(path, subject, sender, sent, text, forwarded, _display_name(inner or ""))
 
 
 def _display_name(sender: str) -> str | None:
-    """The display name of a From value with whitespace collapsed, or None when there is
-    none or it contains an address. A bare name with no address counts as a display name."""
-    sender = " ".join(sender.split())
-    if "<" not in sender and "@" not in sender:
-        display = sender
-    else:
-        display = " ".join(parseaddr(sender)[0].split())
-    if not display or "@" in display or display.lower() == "unknown":
-        return None
-    return display
+    """The display name of a From value with whitespace collapsed, or None when there is none
+    or it contains an address. A bare name with no address gives None (it could be anyone,
+    including the user)."""
+    display = " ".join(parseaddr(sender)[0].split())
+    return display if display and "@" not in display else None
 
 
 def _inline_forward_from(text: str) -> str | None:
-    """The first quoted ``From:`` line of an inline forward ("---- Forwarded message ----")."""
-    match = _INLINE_FROM.search(text)
-    return match.group(1).strip() if match else None
+    """The quoted ``From:`` line of an inline forward ("---- Forwarded message ----"), or None
+    when there is not exactly one (a quoted reply thread may name the user)."""
+    found = _INLINE_FROM.findall(text)
+    return found[0].strip() if len(found) == 1 else None
+
+
+def _is_reply(subject: str, text: str) -> bool:
+    """A Re: marker in the subject, or a reply subject line in the body."""
+    return bool(_RE_SUBJECT.search(subject) or _RE_BODY.search(text))
 
 
 _Parsed = tuple[str, str, date | None, str, str | None]

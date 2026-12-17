@@ -105,12 +105,15 @@ def merge_duplicates(
     excluded = {f"{space}:{canonical_url(u)}" for u in listing_urls for space in ("lab", "item")}
     excluded |= _listing_keys(merged)
     parent = list(range(len(merged)))
-    # Per union-find root: does the group hold an event, and which dates does it hold?
-    # Occurrences of a recurring event share a page but not a date, so two groups that hold
-    # an event and different dates never unite (checked against the whole group, not one
-    # member, so the result does not depend on input order).
-    has_event = [item.type is OppType.EVENT for item in merged]
-    dates = [{item.deadline} if item.deadline is not None else set() for item in merged]
+    # Per union-find root: the dates of the group's EVENT members. Occurrences of a recurring
+    # event share a page but not a date, so two groups whose event-date sets are both non-empty
+    # and differ never unite. Checked against whole groups, so the result does not depend on
+    # input order. Non-event deadlines (e.g. an extended one) never block a merge, and an event
+    # and a non-event item on the same own page merge (same page, probably mistyped).
+    dates = [
+        {item.deadline} if item.type is OppType.EVENT and item.deadline is not None else set()
+        for item in merged
+    ]
 
     def find(i: int) -> int:
         while parent[i] != i:
@@ -120,11 +123,10 @@ def merge_duplicates(
 
     def unite(i: int, j: int) -> None:
         ri, rj = find(i), find(j)  # equal roots fall through harmlessly
-        if (has_event[ri] or has_event[rj]) and dates[ri] and dates[rj] and dates[ri] != dates[rj]:
+        if dates[ri] and dates[rj] and dates[ri] != dates[rj]:
             return
         root, child = min(ri, rj), max(ri, rj)
         parent[child] = root
-        has_event[root] = has_event[root] or has_event[child]
         dates[root] |= dates[child]
 
     owners: dict[str, list[int]] = {}

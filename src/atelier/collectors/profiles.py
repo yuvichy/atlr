@@ -43,7 +43,7 @@ citizenship, pay, exclusions or any other personal detail.
 
 import json
 import unicodedata
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
@@ -546,6 +546,36 @@ def _attach(item: Opportunity, profile: LabProfile | None) -> Opportunity:
     )
 
 
+def _unit(item: Opportunity) -> str:
+    """The unit a person is budgeted under: their first directory, else their first source."""
+    return (item.departments or item.sources or ("",))[0]
+
+
+def _round_robin(people: Iterable[Opportunity]) -> list[Opportunity]:
+    """Units take turns, one person each per round; inside a unit the best score goes first
+    (ties by id); the unit with the best person goes first in each round (ties by name)."""
+    units: dict[str, list[Opportunity]] = {}
+    for item in sorted(people, key=lambda i: (-i.score, i.id)):
+        units.setdefault(_unit(item), []).append(item)
+    queues = sorted(units.items(), key=lambda kv: (-kv[1][0].score, kv[0]))
+    out: list[Opportunity] = []
+    for rank in range(max((len(q) for _, q in queues), default=0)):
+        out += [q[rank] for _, q in queues if rank < len(q)]
+    return out
+
+
+def _fair_order(due: Iterable[Opportunity], cache: ProfileCache) -> list[Opportunity]:
+    """Budget order: every never-profiled person before any re-check of a stale profile, and
+    within each group the units share the budget round-robin. Without this, a few large matched
+    departments re-checking their stale profiles would take the whole budget every run, and the
+    people whose department alone does not match (Psychology, Philosophy, PME...) would stay
+    unprofiled, at the no-match score, indefinitely."""
+    due = list(due)
+    never = [i for i in due if i.id not in cache]
+    again = [i for i in due if i.id in cache]
+    return _round_robin(never) + _round_robin(again)
+
+
 def profile_people(
     runner: Runner,
     fetch: Callable[[str], str],
@@ -564,8 +594,9 @@ def profile_people(
 
     A cached profile younger than ``max_age_days`` is attached without a runner call (one
     dated in the future counts as stale). Of the
-    other people, at most ``budget`` (people, not batches) are profiled, highest score first,
-    ties by id, ``batch_size`` per runner call; the rest keep any older cached profile (or
+    other people, at most ``budget`` (people, not batches) are profiled in ``_fair_order``
+    (never-profiled people first, units taking turns, highest score first inside a unit),
+    ``batch_size`` per runner call; the rest keep any older cached profile (or
     none) and are counted in one warning. ``profile`` supplies the interest topics for the
     prompt (only its include fields and OpenAlex topics are used). ``fetch`` reads pages for
     quote verification (in production the robots-respecting ``Fetcher``); ``blocked_hosts``
@@ -587,7 +618,7 @@ def profile_people(
             or (today - cached.checked).days >= max_age_days
         ):
             due[item.id] = item
-    ordered = sorted(due.values(), key=lambda i: (-i.score, i.id))
+    ordered = _fair_order(due.values(), cache)
     chosen = ordered[: max(budget, 0)]
     if len(ordered) > len(chosen):
         warnings.append(BACKFILL_WARNING.format(n=len(ordered) - len(chosen)))
@@ -601,4 +632,22 @@ def profile_people(
     pages.report(warnings)
 
     out = [_attach(i, cache.get(i.id)) if i.type is OppType.LAB else i for i in items]
+    return out, cache
+
+
+def follow_former_ids(
+    items: list[Opportunity], cache: ProfileCache
+) -> tuple[list[Opportunity], ProfileCache]:
+    """Carry cached profiles across a re-key: a LAB item with no cache entry of its own takes
+    the entry of its newest former id that has one (set by ``carry_over``), attached at once,
+    so a re-keyed person keeps their profile without a new AI call."""
+    cache = dict(cache)
+    out: list[Opportunity] = []
+    for item in items:
+        if item.type is OppType.LAB and item.id not in cache:
+            old = next((cache[f] for f in item.former_ids if f in cache), None)
+            if old is not None:
+                cache[item.id] = old
+                item = _attach(item, old)
+        out.append(item)
     return out, cache

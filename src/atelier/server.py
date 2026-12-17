@@ -21,10 +21,17 @@ Security:
   logged (``atelier run`` also lists such files as a site warning).
 * Request logs carry the request line only, never a body.
 
-The /api/state contract (Task 10e): GET returns 200 with the v2 state, or 204 when there is
-none yet; PUT takes the full v2 state and answers 204.
+The /api/state contract (Task 10e, revisions from the final review I4): GET returns 200 with
+the v2 state, or 204 when there is none yet, and always an ``ETag`` naming the stored revision
+(a hash of the file, so it survives restarts and notices edits by hand). PUT takes the full v2
+state and must carry ``If-Match`` with the revision it was based on: no header is 428, a
+revision that is no longer current is 412 (with the current ``ETag``; nothing is written), and
+a save answers 204 with the new ``ETag``. So a second tab, or the same page opened as
+``localhost`` and as ``127.0.0.1`` (two separate browser storages), can never overwrite newer
+tracking with an older copy: the page re-reads, merges and saves again.
 """
 
+import hashlib
 import json
 import re
 import shutil
@@ -237,6 +244,20 @@ def parse_json(body: bytes) -> object:
 
 
 PIN_DROP = 0.2  # a save that removes more than this share of records pins a backup
+EMPTY_REVISION = '"empty"'
+
+
+class StaleRevision(Exception):
+    """A write was based on a revision that is no longer the stored one."""
+
+    def __init__(self, current: str) -> None:
+        super().__init__(f"stale revision; current is {current}")
+        self.current = current
+
+
+def _matches(if_match: str, current: str) -> bool:
+    """Whether an If-Match header value (one or more comma-separated ETags) names ``current``."""
+    return current in (part.strip() for part in if_match.split(","))
 
 
 def _size(state: dict[str, Any]) -> int:
@@ -289,23 +310,42 @@ class TrackingStore:
             print(f"atelier serve: {notice}", file=sys.stderr)
             raise ValueError(notice) from None
 
+    def _revision(self) -> str:
+        try:
+            data = self.path.read_bytes()
+        except FileNotFoundError:
+            return EMPTY_REVISION
+        return f'"{hashlib.sha256(data).hexdigest()[:32]}"'
+
     def read(self) -> dict[str, Any] | None:
         with self._lock:
             return self._load()
 
-    def write(self, state: dict[str, Any]) -> None:
+    def read_with_revision(self) -> tuple[dict[str, Any] | None, str]:
+        """The stored state (as ``read``) and its revision, read together."""
+        with self._lock:
+            state = self._load()
+            return state, self._revision()
+
+    def write(self, state: dict[str, Any], *, if_match: str | None = None) -> str:
         """Back up the current file (moved aside instead if unreadable), then write ``state``
-        atomically. ``state`` must already be validated."""
+        atomically and return the new revision. ``state`` must already be validated. With
+        ``if_match``, the write happens only if it names the stored revision (checked under
+        the same lock as the write); otherwise ``StaleRevision`` is raised and nothing
+        changes."""
         with self._lock:
             try:
                 current = self._load()
             except ValueError:
                 current = None
+            if if_match is not None and not _matches(if_match, self._revision()):
+                raise StaleRevision(self._revision())
             if current is not None:
                 self._backup()
                 if _drops_many(current, state):
                     self._pin()
             atomic_write_json(self.path, state)
+            return self._revision()
 
     def _target(self, prefix: str) -> Path:
         self.backups.mkdir(parents=True, exist_ok=True)
@@ -360,11 +400,18 @@ class _Handler(BaseHTTPRequestHandler):
     # -- helpers --
 
     def _send(
-        self, status: int, body: bytes = b"", ctype: str = "text/plain; charset=utf-8"
+        self,
+        status: int,
+        body: bytes = b"",
+        ctype: str = "text/plain; charset=utf-8",
+        *,
+        etag: str | None = None,
     ) -> None:
         self.send_response(status)
         if body or status not in (HTTPStatus.NO_CONTENT, HTTPStatus.NOT_MODIFIED):
             self.send_header("Content-Type", ctype)
+        if etag is not None:
+            self.send_header("ETag", etag)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
@@ -412,15 +459,15 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _get_state(self) -> None:
         try:
-            state = self.server.store.read()
+            state, revision = self.server.store.read_with_revision()
         except ValueError as exc:
             self._send(HTTPStatus.INTERNAL_SERVER_ERROR, f"{exc}\n".encode())
             return
         if state is None:
-            self._send(HTTPStatus.NO_CONTENT)
+            self._send(HTTPStatus.NO_CONTENT, etag=revision)
             return
         body = json.dumps(state, sort_keys=True, ensure_ascii=True).encode()
-        self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
+        self._send(HTTPStatus.OK, body, "application/json; charset=utf-8", etag=revision)
 
     def do_PUT(self) -> None:
         if not self._guard():
@@ -449,12 +496,22 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError as exc:
             self._send(HTTPStatus.BAD_REQUEST, f"invalid state: {exc}\n".encode())
             return
+        if_match = self.headers.get("If-Match")
+        if if_match is None:
+            self._send(
+                HTTPStatus.PRECONDITION_REQUIRED, b"If-Match with the revision read is required\n"
+            )
+            return
         try:
-            self.server.store.write(state)
+            revision = self.server.store.write(state, if_match=if_match)
+        except StaleRevision as exc:
+            body = b"the saved state changed since it was read; read it again\n"
+            self._send(HTTPStatus.PRECONDITION_FAILED, body, etag=exc.current)
+            return
         except OSError as exc:
             self._send(HTTPStatus.INTERNAL_SERVER_ERROR, f"not saved: {exc}\n".encode())
             return
-        self._send(HTTPStatus.NO_CONTENT)
+        self._send(HTTPStatus.NO_CONTENT, etag=revision)
 
     def _not_allowed(self) -> None:
         if self._guard():

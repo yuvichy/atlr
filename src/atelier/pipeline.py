@@ -4,8 +4,10 @@ Everything that touches the outside world is passed in through ``Env`` (HTTP cli
 runner, today's date, the clock, sleep and a step logger) and every file through ``Paths``, so
 tests run the whole pipeline against fakes.
 
-Full run, in this order (``FULL_STEPS``; each collector is isolated, so one failing source
-becomes a failed source and a warning while the run continues):
+Full run, in this order (``FULL_STEPS``; every collector and every enrichment step is
+isolated by ``_guard``, so one crashing step, including the AI steps that parse untrusted model
+output, becomes a failed source and a warning while the run continues to save the state and
+write the site):
 
 1. collect: faculty directories (``collect_faculty``), OpenAlex labs (``collect_labs``), link
    publications, contacts for OpenAlex-only people (``enrich_contacts``), public pages
@@ -39,6 +41,7 @@ from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
+from functools import partial
 from pathlib import Path
 from typing import TypeVar
 from urllib.parse import urlsplit
@@ -68,6 +71,7 @@ from atelier.collectors.openalex import (
 from atelier.collectors.profiles import (
     BACKFILL_WARNING,
     ProfileCache,
+    follow_former_ids,
     load_profiles,
     profile_people,
     save_profiles,
@@ -104,6 +108,7 @@ from atelier.state import (
 ROOT = Path(__file__).resolve().parents[2]
 FULL_INTERVAL_DAYS = 14
 AI_SOURCE = "AI discovery"
+INBOX_SOURCE = "Listserv inbox"
 DSI_HOST = "datascience.uchicago.edu"
 MAX_CONSECUTIVE_AI_FAILURES = 2
 _BACKFILL = re.compile(re.escape(BACKFILL_WARNING).replace(r"\{n\}", r"\d+"))
@@ -422,7 +427,7 @@ def _guard[T](
     try:
         return fn(), True
     except Exception as exc:  # noqa: BLE001 - one broken step must never stop the run
-        failed.append(name)
+        _add(failed, name)
         warnings.append(f"{name} failed: {type(exc).__name__}: {exc}")
         return fallback, False
 
@@ -530,7 +535,13 @@ def _collect_people(run: _Run) -> None:
     run.rate_limited = any("HTTP 429" in w for w in run.warnings)
 
     run.step(FULL_STEPS[2])
-    people = link_publications(directory, labs)
+    people, _ = _guard(
+        "Link publications",
+        lambda: link_publications(directory, labs),
+        directory + labs,
+        run.failed,
+        run.warnings,
+    )
 
     run.step(FULL_STEPS[3])
     linked = [p for p in people if p.in_directory]
@@ -577,7 +588,14 @@ def _collect_inbox(run: _Run, previous: list[Opportunity]) -> None:
     if not run.ai.available:
         return
     errors: list[str] = []
-    messages = read_inbox(run.paths.inbox, errors=errors)
+    no_messages: list[InboxMessage] = []
+    messages, _ = _guard(
+        INBOX_SOURCE,
+        lambda: read_inbox(run.paths.inbox, errors=errors),
+        no_messages,
+        run.failed,
+        run.warnings,
+    )
     run.warnings += [f"listserv inbox: {e}" for e in errors]
     for msg in messages:
         if not run.ai.available:
@@ -585,10 +603,24 @@ def _collect_inbox(run: _Run, previous: list[Opportunity]) -> None:
             # here and leave the remaining messages unseen for the next run.
             break
         before = run.ai.failures
-        run.items += extract_from_page(
-            run.ai, msg.text, inbox_source(msg), run.env.today, warnings=run.warnings
+        nothing: list[Opportunity] = []
+        found, ok = _guard(
+            INBOX_SOURCE,
+            partial(
+                extract_from_page,
+                run.ai,
+                msg.text,
+                inbox_source(msg),
+                run.env.today,
+                warnings=run.warnings,
+            ),
+            nothing,
+            run.failed,
+            run.warnings,
         )
-        if run.ai.failures == before:
+        run.items += found
+        # A message that crashed stays unseen, so the next run tries it again.
+        if ok and run.ai.failures == before:
             run.seen.append(msg)
 
 
@@ -606,8 +638,16 @@ def _collect_ai(run: _Run, hintless: list[Source]) -> None:
             run.unread.add(source.name)
             continue
         before = run.ai.failures
-        run.items += extract_from_page(run.ai, text, source, run.env.today, warnings=run.warnings)
-        if run.ai.failures > before:
+        nothing: list[Opportunity] = []
+        found, ok = _guard(
+            source.name,
+            partial(extract_from_page, run.ai, text, source, run.env.today, warnings=run.warnings),
+            nothing,
+            run.failed,
+            run.warnings,
+        )
+        run.items += found
+        if not ok or run.ai.failures > before:
             run.unread.add(source.name)
 
     run.step(FULL_STEPS[7])
@@ -615,16 +655,25 @@ def _collect_ai(run: _Run, hintless: list[Source]) -> None:
         run.unavailable.add(DISCOVERY)
         return
     before = run.ai.failures
-    run.items += discover(
-        run.ai,
-        run.profile,
-        _known_urls(run.items),
-        run.env.today,
-        fetch=lambda url: run.page(DISCOVERY, url),
-        warnings=run.warnings,
-        places=[s.url for s in ccrf_sources(run.sources)],
+    known = _known_urls(run.items)
+    no_finds: list[Opportunity] = []
+    found, ok = _guard(
+        AI_SOURCE,
+        lambda: discover(
+            run.ai,
+            run.profile,
+            known,
+            run.env.today,
+            fetch=lambda url: run.page(DISCOVERY, url),
+            warnings=run.warnings,
+            places=[s.url for s in ccrf_sources(run.sources)],
+        ),
+        no_finds,
+        run.failed,
+        run.warnings,
     )
-    if run.ai.failures > before:
+    run.items += found
+    if not ok or run.ai.failures > before:
         run.unavailable.add(DISCOVERY)
         _add(run.failed, AI_SOURCE)
 
@@ -698,21 +747,38 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
     run.step(FULL_STEPS[13])
     # Connections read item status (upcoming talks, open programs): compute it first; the
     # final status is recomputed after carry-over.
-    run.items = apply_connections(apply_status(run.items, today), coauthors=run.coauthors)
+    items = run.items
+    run.items, _ = _guard(
+        "Connections",
+        lambda: apply_connections(apply_status(items, today), coauthors=run.coauthors),
+        items,
+        run.failed,
+        run.warnings,
+    )
 
     run.step(FULL_STEPS[14])
-    run.items, cache = digest_people(
-        run.ai,
-        run.items,
-        cache,
-        today,
-        profile=run.profile,
-        budget=budget if run.ai.available else 0,
-        warnings=run.warnings,
+    items, before = run.items, cache
+    (run.items, cache), _ = _guard(
+        "Digest",
+        lambda: digest_people(
+            run.ai,
+            items,
+            before,
+            today,
+            profile=run.profile,
+            budget=budget if run.ai.available else 0,
+            warnings=run.warnings,
+        ),
+        (items, before),
+        run.failed,
+        run.warnings,
     )
 
     run.step(FULL_STEPS[15])
-    run.items = apply_prestige(run.items)
+    items = run.items
+    run.items, _ = _guard(
+        "Prestige", lambda: apply_prestige(items), items, run.failed, run.warnings
+    )
     return cache
 
 
@@ -751,16 +817,23 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
 
     run.step(FULL_STEPS[10])
     cache = load_profiles(paths.profiles, warnings=run.warnings, today=today)
-    run.items, cache = profile_people(
-        run.ai,
-        lambda url: run.page("ai-profiles", url),
-        run.items,
-        cache,
-        today,
-        profile=profile,
-        budget=profile_budget if run.ai.available else 0,
-        blocked_hosts=blocked_hosts(sources),
-        warnings=run.warnings,
+    ranked, loaded = run.items, cache
+    (run.items, cache), _ = _guard(
+        "Profiles",
+        lambda: profile_people(
+            run.ai,
+            lambda url: run.page("ai-profiles", url),
+            ranked,
+            loaded,
+            today,
+            profile=profile,
+            budget=profile_budget if run.ai.available else 0,
+            blocked_hosts=blocked_hosts(sources),
+            warnings=run.warnings,
+        ),
+        (ranked, loaded),
+        run.failed,
+        run.warnings,
     )
     cache = _enrich(run, cache, profile_budget)
     run.step(FULL_STEPS[16])
@@ -785,6 +858,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         unavailable=unavailable,
         listing_urls=listing,
     )
+    items, cache = follow_former_ids(items, cache)
     run.step(FULL_STEPS[18])
     items = apply_placeholders(items, today)
     run.step(FULL_STEPS[19])

@@ -190,7 +190,8 @@ class Fetcher:
 
     def text(self, name: str, url: str) -> str:
         """Page text after robots checks on every hop; raises SourceFailure (or its subclass
-        RobotsDisallowed) instead of returning anything for blocked or failed requests."""
+        RobotsDisallowed) instead of returning anything for blocked or failed requests and
+        for malformed URLs (``httpx.InvalidURL`` is not an ``httpx.HTTPError``)."""
         try:
             resp = self._fetch(name, url, check_robots=True)
             resp.raise_for_status()
@@ -198,4 +199,6 @@ class Fetcher:
             raise SourceFailure(f"HTTP {exc.response.status_code} for {url}") from exc
         except httpx.HTTPError as exc:
             raise SourceFailure(f"request failed for {url}: {exc}") from exc
+        except (httpx.InvalidURL, ValueError) as exc:  # a malformed link on a page
+            raise SourceFailure(f"invalid URL {url!r}: {exc}") from exc
         return resp.text

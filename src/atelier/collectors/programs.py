@@ -38,6 +38,7 @@ from urllib.parse import urljoin, urlsplit
 
 from selectolax.lexbor import LexborHTMLParser
 
+from atelier.collectors.discovery import _https_host
 from atelier.collectors.fetch import page_text
 from atelier.collectors.public import Source, deadline_mentions
 from atelier.eligibility import with_eligibility
@@ -68,10 +69,10 @@ def _https(url: str) -> str:
 
 
 def _trusted(url: str, hosts: frozenset[str]) -> bool:
-    """Whether ``url`` is an https page on uchicago.edu (or a subdomain) or one of ``hosts``."""
-    parts = urlsplit(url)
-    host = (parts.hostname or "").lower()
-    if parts.scheme != "https" or not host:
+    """Whether ``url`` is a plain https page (``discovery._https_host``: no credentials, port,
+    ``\\`` or ``%`` in the host) on uchicago.edu (or a subdomain) or one of ``hosts``."""
+    host = _https_host(url)
+    if host is None:
         return False
     return host in hosts or host == "uchicago.edu" or host.endswith(".uchicago.edu")
 

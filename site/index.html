@@ -8,41 +8,55 @@
 <title>research-atelier</title>
 <link rel="stylesheet" href="style.css">
 </head>
-<body data-tab="faculty">
-<header class="top glass-bar" id="top">
-  <div class="bar" id="toolbar" data-tb-row="0" role="toolbar" aria-label="Views and tools">
+<body>
+<header class="top">
+  <div class="headline" data-tb-row="0">
     <span class="brand">research-atelier</span>
-    <div class="tabs" role="tablist" aria-label="Views">
-      <button id="tab-faculty" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="true" aria-controls="panel-faculty" data-tab="faculty">People<span class="tab-count" id="count-faculty"></span></button>
-      <button id="tab-programs" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-programs" data-tab="programs">Timeline<span class="tab-count" id="count-programs"></span></button>
-    </div>
-    <label class="search" id="search-wrap"><span class="search-slash" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search people, areas, notes" aria-label="Search"></label>
-    <button id="area" class="menu-btn tb only-faculty" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Area filter">area ▾</button>
-    <button id="sort" class="menu-btn tb only-lists" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort">sort: fit ▾</button>
-    <span class="bar-end">
-      <button id="issues" class="issues tb" type="button" hidden></button>
-      <span id="disk-note" class="disk-note" role="status" title="not saved to disk (kept in this browser)" hidden>not saved to disk (kept in this browser)</span>
-      <span id="updated" class="updated"></span>
-      <button id="more" class="more-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="More: coverage, add entry, export, import, follow-ups, keys">⋯</button>
+    <span id="updated" class="dim"></span>
+    <span id="disk-note" class="disk-note" role="status" hidden></span>
+    <span id="msg" class="msg" role="status" aria-live="polite"></span>
+    <span class="head-tools">
+      <button id="unreadable-export" class="plain tb warn" type="button" hidden title="Download the saved state that could not be read, exactly as it was">export unreadable</button>
+      <button id="retry-sync" class="plain tb warn" type="button" hidden title="Ask the local server for its copy again">retry server</button>
+      <button id="start-fresh" class="plain tb warn" type="button" hidden>start fresh</button>
+      <button id="issues" class="plain tb" type="button" hidden></button>
+      <button id="export" class="plain tb" type="button">export</button>
+      <button id="import" class="plain tb" type="button">import</button>
+      <input id="import-file" type="file" accept=".json,application/json" hidden>
+      <button id="add-entry" class="plain tb" type="button">+ add entry</button>
+      <button id="help-open" class="plain tb" type="button">? keys</button>
     </span>
-    <input id="import-file" type="file" accept=".json,application/json" hidden>
   </div>
-  <div class="horizon only-programs" id="horizon" data-tb-row="1" role="toolbar" aria-label="Months ahead"></div>
+  <div class="toolbar" id="toolbar" data-tb-row="1" role="toolbar" aria-label="Views and tools">
+    <div class="tabs" role="tablist" aria-label="Views">
+      <button id="tab-people" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="true" aria-controls="panel-people">People <span class="tab-n" id="count-people"></span></button>
+      <button id="tab-deadlines" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-deadlines">Deadlines <span class="tab-n" id="count-deadlines"></span></button>
+      <button id="tab-starred" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-starred">Starred <span class="tab-n" id="count-starred"></span></button>
+      <span class="vsep" aria-hidden="true"></span>
+      <button id="tab-new" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-new">New <span class="tab-n" id="count-new"></span></button>
+      <button id="tab-coverage" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-coverage">Coverage</button>
+    </div>
+    <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search names, topics, notes" aria-label="Search"></label>
+    <button id="sort" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort">sort</button>
+    <button id="pin" class="toggle tb" type="button" aria-pressed="true" title="Starred rows first, then the sort (p)"></button>
+    <button id="talks" class="toggle tb" type="button" aria-pressed="false" title="Also list talks and colloquia on your lens topics (t)" hidden></button>
+  </div>
+  <div class="strip" id="lens-strip" data-tb-row="2" role="toolbar" aria-label="Lenses"></div>
 </header>
 <main id="main">
-  <div class="column">
-    <section class="upnext only-faculty" id="upnext" aria-label="Up next"></section>
-    <div class="listhead only-lists" id="listhead" data-tb-row="9" role="toolbar" aria-label="List filters"></div>
-    <section id="panel-faculty" class="panel" role="tabpanel" aria-labelledby="tab-faculty"></section>
-    <section id="panel-programs" class="panel" role="tabpanel" aria-labelledby="tab-programs" hidden></section>
-    <section id="panel-coverage" class="panel" role="region" aria-label="Coverage" hidden></section>
+  <div id="views" class="views">
+    <section id="panel-people" class="panel" role="tabpanel" aria-labelledby="tab-people"></section>
+    <section id="panel-deadlines" class="panel" role="tabpanel" aria-labelledby="tab-deadlines" hidden></section>
+    <section id="panel-starred" class="panel" role="tabpanel" aria-labelledby="tab-starred" hidden></section>
+    <section id="panel-new" class="panel" role="tabpanel" aria-labelledby="tab-new" hidden></section>
+    <section id="panel-coverage" class="panel" role="tabpanel" aria-labelledby="tab-coverage" hidden></section>
   </div>
+  <aside id="detail" class="detail" aria-label="Details of the current row" hidden></aside>
 </main>
-<aside id="drawer" class="drawer glass" role="region" aria-label="Details" hidden></aside>
-<p id="msg" class="msg" role="status" aria-live="polite"></p>
-<div id="menu" class="menu glass" role="listbox" hidden></div>
+<footer class="keys" id="keys" aria-hidden="true"></footer>
+<div id="menu" class="menu" role="listbox" hidden></div>
 <div id="entry" class="overlay" role="dialog" aria-modal="true" aria-labelledby="entry-heading" hidden>
-  <form id="entry-form" class="dialog-box glass entry-box" novalidate>
+  <form id="entry-form" class="dialog-box entry-box" novalidate>
     <h2 id="entry-heading">Add your own entry</h2>
     <label class="field"><span>name / title</span><input id="entry-title" type="text" autocomplete="off" maxlength="300"></label>
     <fieldset class="field kinds"><legend>kind</legend>
@@ -54,43 +68,49 @@
     </fieldset>
     <label class="field"><span>link</span><input id="entry-url" type="text" autocomplete="off" maxlength="2000" placeholder="https://…"></label>
     <label class="field"><span>note</span><textarea id="entry-note" rows="3" maxlength="5000"></textarea></label>
-    <p id="entry-error" class="entry-error" role="alert"></p>
-    <p class="entry-actions"><button id="entry-save" type="submit" class="btn primary">save</button> <button id="entry-cancel" type="button" class="btn">cancel</button> <span class="hint">↑↓ fields · ←→ kind · Enter saves · Esc cancels</span></p>
+    <p id="entry-error" class="msg error" role="alert"></p>
+    <p class="entry-actions"><button id="entry-save" type="submit" class="plain">save</button> <button id="entry-cancel" type="button" class="plain">cancel</button> <span class="dim">↑↓ fields · ←→ kind · Enter saves · Esc cancels</span></p>
+  </form>
+</div>
+<div id="lens-dialog" class="overlay" role="dialog" aria-modal="true" aria-labelledby="lens-heading" hidden>
+  <form id="lens-form" class="dialog-box entry-box" novalidate>
+    <h2 id="lens-heading">New lens</h2>
+    <p class="dim lens-rule">A lens is a list of topics. Someone shows up when one of their own topic tags equals a topic or contains it as whole words (“qubits” hits “superconducting qubits”). Nothing else is counted.</p>
+    <label class="field"><span>name</span><input id="lens-name" type="text" autocomplete="off" maxlength="40"></label>
+    <label class="field"><span>topics</span><textarea id="lens-topics" rows="8" maxlength="2400" placeholder="one per line"></textarea></label>
+    <p id="lens-error" class="msg error" role="alert"></p>
+    <p class="entry-actions"><button type="submit" class="plain">save</button> <button id="lens-delete" type="button" class="plain">delete lens</button> <button id="lens-cancel" type="button" class="plain">cancel</button> <span class="dim">Enter in the name or ⌘Enter saves · Esc cancels</span></p>
   </form>
 </div>
 <div id="help" class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
-  <div class="dialog-box glass help-box" tabindex="-1" id="help-box">
+  <div class="dialog-box help-box" tabindex="-1" id="help-box">
     <h2 id="help-title">Keys</h2>
-    <h3>Move</h3>
     <dl>
-      <dt>↑ ↓</dt><dd>previous / next card · ↑ from the first card goes to the top bar · ↓ from the top bar visits the bands on the way back</dd>
-      <dt>← →</dt><dd>the focused card's actions: open, status, email, lab, note, not for me</dd>
-      <dt>Home End</dt><dd>first or last card · PgUp PgDn jump 10</dd>
-      <dt>Tab</dt><dd>People ⇄ Timeline (in the top bar Tab moves focus as usual)</dd>
-      <dt>1 2</dt><dd>People · Timeline</dd>
+      <dt>↑ ↓</dt><dd>move between rows · ↑ on the first row stays there (/ or Esc reach the toolbar)</dd>
+      <dt>← →</dt><dd>move between cells, skipping empty ones; in links, each of lab, page, email is its own stop</dd>
+      <dt>⇧↑</dt><dd>star or unstar the current row (⇧↓ does nothing, on purpose). The cursor stays put even if the row moves to the top.</dd>
+      <dt>Space · i</dt><dd>show or hide the details panel on the right; it follows the cursor</dd>
+      <dt>Enter</dt><dd>do what the cell says: ☆ stars · a link opens · status advances · notes edits · “your ★” shows those people · anything else opens the details</dd>
+      <dt>⌘⏎</dt><dd><b>open the link under the cursor in a background tab</b> (Ctrl+Enter elsewhere). The browser does this itself, so it always works; ⌘-click and middle-click do the same.</dd>
+      <dt>l</dt><dd>best effort: open the row's link (the cell's, else lab, else faculty page) from any cell. Usually a background tab, but the browser decides.</dd>
+      <dt>o</dt><dd>sort by the column the cursor is in; again reverses. Clicking a header does the same.</dd>
+      <dt>p</dt><dd>starred rows first (on) or sorted with the rest (off)</dd>
+      <dt>[ ] · 0 · e</dt><dd>previous / next lens · no lens · edit the current lens (or make one)</dd>
+      <dt>1 2 3 · Tab</dt><dd>People · Deadlines · Starred · Tab steps through the views</dd>
+      <dt>s</dt><dd>advance the status (people: interested → emailed → replied; deadlines: planning → applied → interview → decision); the panel sets any stage directly</dd>
+      <dt>t</dt><dd>in Deadlines: also list talks on your lens topics (off by default)</dd>
+      <dt>n · x</dt><dd>write a note · not for me (greys the row and moves it to the bottom; nothing is hidden)</dd>
+      <dt>Status</dt><dd>People: blank → interested → emailed → replied. Deadlines: blank → planning → applied → interview → decision. Each change is dated.</dd>
+      <dt>/</dt><dd>search everything in the view (Enter or Esc returns to the table)</dd>
+      <dt>Esc</dt><dd>close a menu, then a “your ★” filter, then the details panel, then go up to the toolbar</dd>
+      <dt>⌘Z ⇧⌘Z</dt><dd>undo / redo anything: stars, status, notes, sort, lens, search, imports</dd>
+      <dt>⌘C</dt><dd>with no text selected: copy the current row as plain text</dd>
+      <dt>Home End</dt><dd>first / last row · PgUp PgDn jump 10 rows</dd>
+      <dt>Toolbar</dt><dd>← → between controls · ↑ ↓ between the toolbar rows · Enter activates · Esc back to the table</dd>
+      <dt>?</dt><dd>show or hide this sheet</dd>
     </dl>
-    <h3>Act</h3>
-    <dl>
-      <dt>Enter</dt><dd>do the focused action · on open: show the details on the right (they follow ↑ ↓) · Enter again moves into the details</dd>
-      <dt>⌥↑ ⌥↓</dt><dd>previous / next card while reading the details</dd>
-      <dt>Esc</dt><dd>close a menu · stop editing a note (it saves) · leave the details · close the details · leave the top bar</dd>
-      <dt>e l</dt><dd>email · open the lab site</dd>
-    </dl>
-    <h3>Track</h3>
-    <dl>
-      <dt>Space</dt><dd>next status: interested → emailed → replied → blank (Timeline: planning → applied → interview → decision), each change dated</dd>
-      <dt>x</dt><dd>not for me: greys the card and moves it to the bottom (never removed)</dd>
-      <dt>n</dt><dd>Notes: edit the note in place · Enter or Esc saves · Shift+Enter new line</dd>
-      <dt>Follow-ups</dt><dd>emailed and no reply after 14 days: a quiet “follow up?” in the Timeline. Snooze, pick a date or turn it off per person; change the default in ⋯</dd>
-    </dl>
-    <h3>Anywhere</h3>
-    <dl>
-      <dt>⌘Z ⇧⌘Z</dt><dd>undo / redo anything you changed</dd>
-      <dt>⌘C</dt><dd>with no text selected: copy the focused card as plain text</dd>
-      <dt>/</dt><dd>search · a: add your own entry · ?: this help</dd>
-    </dl>
-    <p class="hint">Statuses, notes, follow-ups and your own entries stay on this computer (localStorage, or the local server's file when served by <code>atelier</code>). Back them up with ⋯ → Export.</p>
-    <p class="hint">Esc or ? closes.</p>
+    <p class="dim">Colour means one thing each: red with ! is a confirmed deadline within 7 days you have not applied to; green with ✓ is good news (welcomes undergrads, replied, 1st-years eligible). Stars, statuses, notes and lenses are saved only in this browser (or the local server's file when served by <code>atelier</code>). Export / import backs them up.</p>
+    <p class="dim">Esc or ? closes.</p>
   </div>
 </div>
 <script src="data.js"></script>

@@ -8,14 +8,18 @@ defects". The answer is data only and is checked before anything is kept (``chec
 
 * Cc/Cf characters are removed, whitespace collapsed and a final full stop dropped;
 * at most ``MAX_ONE_LINER`` characters and at least two words;
-* it must not contain any part of the person's name (whole words, any case) and must not open
-  with a role or a pronoun ("Professor…", "Dr.…", "He…"): the row already says who it is.
+* it must not name the person and must not open with a role or a pronoun ("Professor…",
+  "Dr.…", "He…"): the row already says who it is. A part of the name (a whole word, any case)
+  is refused when it opens the line, is capitalised, is possessive ("Redacted's") or stands
+  next to another part of the name or a word like "lab" or "group"; written in lowercase
+  inside the line it is an ordinary word ("magnetic field imaging" for Professor Field).
 
 A refused line is stored as None with its key (so it is not asked again until the summary
 changes); the site then falls back to its own heuristic over the summary.
 
 The line is cached on the person's ``LabProfile`` (``one_liner``, ``one_liner_key`` = a hash of
-the name and summary): it is regenerated only when the summary (or the name) changes. One runner
+the name, the summary and ``RULES_VERSION``): it is regenerated only when the summary (or the
+name) changes, or once when the rules above change (bump ``RULES_VERSION`` then). One runner
 call per ``batch_size`` people (the Task 10b rules: the sandboxed runner, a nonce-delimited
 untrusted block, person ids per batch, at most ``MAX_ITEMS`` answer objects); at most ``budget``
 people per run, highest fit first; one failed batch is a warning and the others go on. Prompts
@@ -45,6 +49,10 @@ LABEL = "ai-one-liners"
 MAX_ONE_LINER = 80
 DEFAULT_BUDGET = 200
 DEFAULT_BATCH = 20
+RULES_VERSION = 2  # bump when check_one_liner or the prompt changes: every line is re-asked
+_NAME_CONTEXT = frozenset(
+    {"s", "lab", "labs", "laboratory", "group", "team", "center", "centre", "et"}
+)
 _ROLE = re.compile(
     r"^(?:professor|prof\b|dr\b|assistant\b|associate\b|lecturer|instructor|researcher|"
     r"scientist|postdoc|fellow\b|chair\b|director\b|he\b|she\b|they\b|his\b|her\b|their\b)",
@@ -67,15 +75,30 @@ def check_one_liner(value: object, item: Opportunity) -> str | None:
     text = text.rstrip(". ").strip()
     if len(text) > MAX_ONE_LINER or len(text.split()) < 2 or _ROLE.match(text):
         return None
-    words = {w.casefold() for w in re.findall(r"[^\W\d_]+", text)}
-    if any(part in words for part in _name_parts(item)):
+    if _names_the_person(text, set(_name_parts(item))):
         return None
     return text
 
 
+def _names_the_person(text: str, parts: set[str]) -> bool:
+    """True when a part of the name is used as a name (see the module rules)."""
+    words = re.findall(r"[^\W\d_]+", text)
+    folded = [w.casefold() for w in words]
+    for i, word in enumerate(words):
+        if folded[i] not in parts:
+            continue
+        near = folded[max(i - 1, 0) : i] + folded[i + 1 : i + 2]
+        if i == 0 or word[0].isupper() or any(n in parts or n in _NAME_CONTEXT for n in near):
+            return True
+    return False
+
+
 def one_liner_key(item: Opportunity, profile: LabProfile) -> str:
-    """Stable hash of what the line is written from: the person's name and summary."""
-    body = json.dumps([item.contact_name or item.title, profile.summary], ensure_ascii=False)
+    """Stable hash of what the line is written from (the person's name and summary) and of
+    the rules it is checked by."""
+    body = json.dumps(
+        [item.contact_name or item.title, profile.summary, RULES_VERSION], ensure_ascii=False
+    )
     return hashlib.sha256(body.encode()).hexdigest()[:16]
 
 

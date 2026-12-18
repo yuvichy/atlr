@@ -79,7 +79,7 @@ a:hover { text-decoration-color: var(--ink); }
 .top .tb:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 2px; border-radius: 2px; }
 
 .strip { display: flex; align-items: center; gap: 8px; height: 36px; white-space: nowrap; min-width: 0; }
-.strip-label { color: var(--ink-3); width: 5ch; flex: 0 0 auto; }
+.strip-label { color: var(--ink-3); width: 6ch; flex: 0 0 auto; }
 .chip {
   flex: 0 0 auto; border: 1px solid var(--rule); border-radius: 3px; background: var(--bg);
   padding: 1px 8px; line-height: 20px; cursor: pointer; color: var(--ink-2);

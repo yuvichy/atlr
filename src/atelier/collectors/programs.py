@@ -22,9 +22,10 @@ such date: a hub page listing several programs' deadlines gives no date and no e
 That date fills a missing deadline: real only when the cue names an application ("application
 deadline", "apply by", "applications close") and is stated plainly, else unconfirmed. For an
 item that already has a deadline it becomes a claim (``normalize.with_claims``), so a page that
-disagrees with a listing surfaces as a disagreement. Without a disagreement the page's claim is
-still kept, alone, as the date's provenance, so a light refresh that re-reads a listing without
-a date keeps the page's date (``normalize.refresh_deadline``). The item's eligibility tags are added from
+disagrees with a listing surfaces as a disagreement. A date that filled a missing deadline
+keeps the page's claim alone as its provenance, so a light refresh that re-reads a listing
+without a date keeps the page's date (``normalize.refresh_deadline``); a page that merely
+agrees with the listing leaves the listing in charge of the date. The item's eligibility tags are added from
 the same text (``atelier.eligibility``). A page date is never in the past, so it never makes an
 item past.
 """
@@ -52,9 +53,16 @@ from atelier.models import (
     canonical_url,
     opportunity_id,
 )
-from atelier.normalize import FORMER_IDS_CAP, claims_of, title_key, title_words, with_claims
+from atelier.normalize import (
+    FORMER_IDS_CAP,
+    PROGRAM_PAGES,
+    claims_of,
+    title_key,
+    title_words,
+    with_claims,
+)
 
-LABEL = "program pages"
+LABEL = PROGRAM_PAGES
 DEFAULT_BUDGET = 25
 _SKIPPED_TYPES = (OppType.LAB, OppType.EVENT)
 
@@ -201,13 +209,16 @@ def _read(item: Opportunity, html: str, url: str, today: date) -> Opportunity:
         kind = DeadlineKind.REAL if plain else DeadlineKind.UNCONFIRMED
         claim = DeadlineClaim(when, kind, quote, url, LABEL)
         if item.deadline_kind in (DeadlineKind.NONE, DeadlineKind.PLACEHOLDER):
+            # the page filled the deadline: its claim alone records where the date came from
             item = replace(
-                item, deadline=when, deadline_kind=kind, evidence_quote=quote, deadline_claims=()
+                item,
+                deadline=when,
+                deadline_kind=kind,
+                evidence_quote=quote,
+                deadline_claims=(claim,),
             )
         else:
             item = with_claims(item, (*claims_of(item), claim), today)
-        if not item.deadline_claims:  # no disagreement: the page's claim records provenance
-            item = replace(item, deadline_claims=(claim,))
     return with_eligibility(item, text)
 
 

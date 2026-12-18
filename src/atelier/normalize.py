@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import date, timedelta
 
 from atelier.models import (
+    DeadlineClaim,
     DeadlineKind,
     LabProfile,
     Opportunity,
@@ -35,6 +36,73 @@ def _deadline_source(base: Opportunity, dup: Opportunity) -> Opportunity:
     return base
 
 
+_CLAIM_KINDS = (DeadlineKind.REAL, DeadlineKind.UNCONFIRMED)
+
+
+def claims_of(item: Opportunity) -> tuple[DeadlineClaim, ...]:
+    """The deadline statements behind ``item``: its stored claims, else its own dated
+    deadline (real or unconfirmed; never an event date or a placeholder)."""
+    if item.deadline_claims:
+        return item.deadline_claims
+    if item.deadline is None or item.deadline_kind not in _CLAIM_KINDS:
+        return ()
+    if item.type is OppType.EVENT:
+        return ()
+    url = item.source_urls[0] if item.source_urls else ""
+    source = item.sources[0] if item.sources else ""
+    return (DeadlineClaim(item.deadline, item.deadline_kind, item.evidence_quote, url, source),)
+
+
+def _resolve(
+    claims: tuple[DeadlineClaim, ...], today: date | None
+) -> tuple[DeadlineClaim, DeadlineKind, tuple[DeadlineClaim, ...]] | None:
+    """The shown claim, its kind and the claims to keep, when sources disagree: two claims
+    from different sources (source name or page) with different dates. The safe date is the
+    earliest one (on or after ``today`` when one is), always unconfirmed. None when they
+    agree."""
+    unique = tuple(dict.fromkeys(claims))
+    origins = {(c.source, c.url) for c in unique}
+    if len({c.deadline for c in unique}) < 2 or len(origins) < 2:
+        return None
+    ordered = tuple(sorted(unique, key=lambda c: (c.deadline, -_KIND_RANK[c.kind], c.source)))
+    upcoming = [c for c in ordered if today is None or c.deadline >= today]
+    shown = upcoming[0] if upcoming else ordered[0]
+    return shown, DeadlineKind.UNCONFIRMED, ordered
+
+
+def _with_claims(
+    item: Opportunity, claims: tuple[DeadlineClaim, ...], today: date | None
+) -> Opportunity:
+    resolved = _resolve(claims, today)
+    if resolved is None:
+        return replace(item, deadline_claims=())
+    shown, kind, kept = resolved
+    return replace(
+        item,
+        deadline=shown.deadline,
+        deadline_kind=kind,
+        evidence_quote=shown.quote,
+        deadline_claims=kept,
+    )
+
+
+def refresh_deadline(item: Opportunity, again: Opportunity, today: date) -> Opportunity:
+    """``item``'s deadline after a fresh read ``again`` of one of its sources: that source's
+    claim is replaced and any disagreement with the other sources' claims is resolved again;
+    without a disagreement the fresh deadline wins."""
+    fresh = replace(
+        item,
+        deadline=again.deadline,
+        deadline_kind=again.deadline_kind,
+        evidence_quote=again.evidence_quote,
+        deadline_claims=(),
+    )
+    if not item.deadline_claims:
+        return fresh
+    others = tuple(c for c in item.deadline_claims if c.source not in again.sources)
+    return _with_claims(fresh, (*claims_of(again), *others), today)
+
+
 def _union(a: tuple[str, ...], b: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*a, *b)))
 
@@ -51,13 +119,14 @@ def _snapshot(a: date | None, b: date | None) -> date | None:
     return None if a is None or b is None else min(a, b)
 
 
-def _merge_pair(base: Opportunity, dup: Opportunity) -> Opportunity:
+def _merge_pair(base: Opportunity, dup: Opportunity, today: date | None = None) -> Opportunity:
     """Combine two copies of one opportunity. Lists are unioned (order kept), single values
     come from the base unless it has none, and flags that mean "a problem" (needs_login,
-    stale) survive only if every copy has them."""
+    stale) survive only if every copy has them. When the copies' sources state different
+    deadlines, the earliest (upcoming) one is shown as unconfirmed and every claim is kept."""
     src = _deadline_source(base, dup)
     status = Status.DISMISSED if Status.DISMISSED in (base.status, dup.status) else base.status
-    return replace(
+    merged = replace(
         base,
         source_urls=_union(base.source_urls, dup.source_urls),
         fields=_union(base.fields, dup.fields),
@@ -84,6 +153,7 @@ def _merge_pair(base: Opportunity, dup: Opportunity) -> Opportunity:
         score=max(base.score, dup.score),
         status=status,
     )
+    return _with_claims(merged, (*claims_of(base), *claims_of(dup)), today)
 
 
 # Which copy names a merged group: directory copies first, then parsed pages, OpenAlex, AI.
@@ -144,7 +214,7 @@ def _listing_keys(items: list[Opportunity]) -> set[str]:
 
 
 def merge_duplicates(
-    items: list[Opportunity], *, listing_urls: Iterable[str] = ()
+    items: list[Opportunity], *, listing_urls: Iterable[str] = (), today: date | None = None
 ) -> list[Opportunity]:
     """Merge items sharing an id, then items sharing a canonical item-level URL.
 
@@ -152,13 +222,14 @@ def merge_duplicates(
     page URLs) and any URL one source attaches to several distinct items. Order follows each
     group's first occurrence; the first copy is the merge base for the other single values,
     but the id, type and title come from the preferred copy (``_with_identity``), whatever
-    the input order.
+    the input order. ``today`` lets a disagreement between sources prefer an upcoming date
+    over a passed one (``_resolve``).
     """
     by_id: dict[str, Opportunity] = {}
     copies: dict[str, list[Opportunity]] = {}
     for item in items:
         existing = by_id.get(item.id)
-        by_id[item.id] = item if existing is None else _merge_pair(existing, item)
+        by_id[item.id] = item if existing is None else _merge_pair(existing, item, today)
         copies.setdefault(item.id, []).append(item)
     merged = list(by_id.values())
     members = [copies[m.id] for m in merged]
@@ -201,7 +272,7 @@ def merge_duplicates(
     group_copies: dict[int, list[Opportunity]] = {}
     for i, item in enumerate(merged):
         root = find(i)
-        groups[root] = item if root not in groups else _merge_pair(groups[root], item)
+        groups[root] = item if root not in groups else _merge_pair(groups[root], item, today)
         group_copies.setdefault(root, []).extend(members[i])
     return [_with_identity(g, group_copies[root]) for root, g in groups.items()]
 

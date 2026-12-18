@@ -15,6 +15,7 @@ from typing import Any
 
 from atelier.models import (
     UNDERGRAD_POLICIES,
+    DeadlineClaim,
     DeadlineKind,
     DigestItem,
     Enrichment,
@@ -142,6 +143,17 @@ def _grant(raw: object) -> Grant:
         amount=_opt_int(obj["amount"], "grant amount"),
         end=date.fromisoformat(_text(obj["end"], "grant end")),
         url=_text(obj["url"], "grant url"),
+    )
+
+
+def _claim(raw: object) -> DeadlineClaim:
+    obj = _obj(raw, "deadline claim")
+    return DeadlineClaim(
+        deadline=date.fromisoformat(_text(obj["deadline"], "claim deadline")),
+        kind=DeadlineKind(obj["kind"]),
+        quote=_opt_text(obj["quote"], "claim quote"),
+        url=_text(obj["url"], "claim url"),
+        source=_text(obj["source"], "claim source"),
     )
 
 
@@ -274,6 +286,8 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
             value = _str_tuple(value, "former_ids")
         elif f.name == "link_status":
             value = _pairs(value, "link_status")
+        elif f.name == "deadline_claims":
+            value = tuple(_claim(c) for c in _list(value, "deadline_claims"))
         changes[f.name] = value
     return replace(base, **changes)
 

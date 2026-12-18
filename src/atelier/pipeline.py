@@ -107,7 +107,7 @@ from atelier.models import (
     canonical_url,
     from_snapshot,
 )
-from atelier.normalize import apply_placeholders, apply_status, merge_duplicates
+from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
 from atelier.profile import Profile, load_profile
 from atelier.rank import rank
 from atelier.server import corrupt_tracking_files
@@ -971,7 +971,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
 
     run.step(FULL_STEPS[9])
     listing = _listing_urls(sources)
-    run.items = merge_duplicates(run.items, listing_urls=listing)
+    run.items = merge_duplicates(run.items, listing_urls=listing, today=today)
     run.step(FULL_STEPS[10])
     run.items = rank(run.items, profile)
 
@@ -1124,19 +1124,13 @@ def run_light(paths: Paths, env: Env) -> Path:
     _add(failed, *pub_failed)
 
     env.log(LIGHT_STEPS[1])
-    found = {f.id: f for f in merge_duplicates(fresh, listing_urls=_listing_urls(sources))}
+    merged = merge_duplicates(fresh, listing_urls=_listing_urls(sources), today=today)
+    found = {f.id: f for f in merged}
     items: list[Opportunity] = []
     for item in previous:
         again = found.pop(item.id, None)
         if again is not None:
-            item = replace(
-                item,
-                deadline=again.deadline,
-                deadline_kind=again.deadline_kind,
-                evidence_quote=again.evidence_quote,
-                last_checked=today,
-                stale=False,
-            )
+            item = replace(refresh_deadline(item, again, today), last_checked=today, stale=False)
         if item.id in dismissed:
             item = replace(item, status=Status.DISMISSED)
         items.append(item)

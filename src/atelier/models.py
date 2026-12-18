@@ -126,6 +126,19 @@ class Enrichment:
 
 
 @dataclass(frozen=True)
+class DeadlineClaim:
+    """One source's statement of an item's deadline: the date, how sure we are of it, the
+    quote and page it came from and the source (registry name or collector) that read it.
+    Kept on an item only while its sources disagree (``normalize.merge_duplicates``)."""
+
+    deadline: date
+    kind: DeadlineKind
+    quote: str | None
+    url: str
+    source: str
+
+
+@dataclass(frozen=True)
 class Coverage:
     """One unit (directory or hand-checked page) in the coverage panel: how many people were
     found there, or why it failed, was empty, or was skipped."""
@@ -152,6 +165,8 @@ class Opportunity:
     the live page was walled (None: read live); such an item is unconfirmed (``from_snapshot``).
     ``link_status`` holds ``(url, status)`` pairs for links the link check found broken,
     wrong-landing or bot-blocked (``atelier.links.apply_links``; set only for the site data).
+    ``deadline_claims`` lists each source's date while two sources disagree (earliest first);
+    the item then shows the earliest (upcoming) date as unconfirmed. Empty when they agree.
     """
 
     id: str
@@ -188,6 +203,7 @@ class Opportunity:
     former_ids: tuple[str, ...] = ()
     source_snapshot: date | None = None
     link_status: tuple[tuple[str, str], ...] = ()
+    deadline_claims: tuple[DeadlineClaim, ...] = ()
 
 
 def from_snapshot(item: Opportunity, taken: date, today: date) -> Opportunity:

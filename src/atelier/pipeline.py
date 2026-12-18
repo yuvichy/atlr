@@ -55,11 +55,13 @@ from urllib.parse import urlsplit
 import httpx
 
 from atelier.collectors.browser import (
+    PAGES_FILE,
     QUEUE_FILE,
     BrowserPages,
     BrowserStep,
     health_line,
     registry_urls,
+    saved_pages,
 )
 from atelier.collectors.discovery import (
     CCRF_HOST,
@@ -204,6 +206,7 @@ class Paths:
     openalex_key: Path
     needs_human: Path
     links: Path
+    browser_pages: Path
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -223,6 +226,7 @@ class Paths:
             openalex_key=root / "local" / "openalex_key",
             needs_human=root / QUEUE_FILE,
             links=root / "data" / "links.json",
+            browser_pages=root / PAGES_FILE,
         )
 
 
@@ -583,10 +587,15 @@ class _Run:
 
 
 def _collect_browser(run: _Run) -> None:
-    """Render the ``fetch = "browser"`` sources in Chrome (opt-in; at human pace)."""
+    """Render the ``fetch = "browser"`` sources in Chrome (opt-in; at human pace). Without the
+    browser step, the sources with pages the user saved (``atelier ingest``) are still served
+    from those copies."""
     run.step(FULL_STEPS[0])
     step = run.env.browser
-    if step is None or not any(s.fetch == "browser" for s in run.sources):
+    if step is None:
+        run.browser = saved_pages(run.sources, run.paths.browser_pages, run.env.today)
+        return
+    if not any(s.fetch == "browser" for s in run.sources):
         return
     nothing = BrowserPages()
     run.browser, _ = _guard(

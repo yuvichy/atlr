@@ -57,7 +57,7 @@ from contextlib import AbstractContextManager, contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Any, Literal, Protocol, Self
+from typing import Any, Literal, NamedTuple, Protocol, Self
 from urllib.parse import quote, urlsplit
 
 from atelier.challenge import CHALLENGE_MARK, challenge_page
@@ -108,15 +108,19 @@ _SIGN_IN_BUTTON = re.compile(
 @dataclass(frozen=True)
 class SignedIn:
     """What a signed-in page of a LOGIN_SITES site looks like: one of ``hosts`` and a path
-    under one of ``paths``."""
+    under one of ``paths``. ``saved_paths``: the paths a page the user saved from that site
+    (``atelier ingest``) may have, e.g. a filtered Handshake job search."""
 
     hosts: frozenset[str]
     paths: tuple[str, ...]
+    saved_paths: tuple[str, ...] = ()
 
 
 SIGNED_IN = {
     "handshake": SignedIn(
-        frozenset({"uchicago.joinhandshake.com", "app.joinhandshake.com"}), ("/stu/",)
+        frozenset({"uchicago.joinhandshake.com", "app.joinhandshake.com"}),
+        ("/stu/",),
+        ("/stu/", "/job-search/", "/jobs/"),
     ),
 }
 
@@ -195,6 +199,43 @@ def queue_urls(sources: Iterable[Source]) -> frozenset[str]:
     return frozenset(url for s in sources if s.fetch == "browser" for url in (s.url, *s.pages))
 
 
+def _under(path: str, prefix: str) -> bool:
+    """``path`` is ``prefix`` or below it, segment-wise (``/a/b`` is under ``/a``, ``/ab`` is
+    not)."""
+    base = prefix.rstrip("/")
+    return path.rstrip("/") == base or path.startswith(base + "/")
+
+
+def saved_page_source(url: str, sources: Iterable[Source]) -> tuple[Source, str] | None:
+    """The configured browser source a page the user saved belongs to, with the configured URL
+    it matched, or None. Like the queue (``queue_urls``), only http(s) pages of configured
+    browser sources count: the same host and a path at or below one of the source's URLs (any
+    query string, e.g. a filtered search or ``?page=2``), or, for a sign-in site, one of its
+    ``saved_paths`` on one of its hosts. The longest matching path wins."""
+    got = urlsplit(url)
+    if got.scheme not in ("http", "https") or not got.hostname:
+        return None
+    host = got.hostname.lower()
+    best: tuple[int, Source, str] | None = None
+    for source in sources:
+        if source.fetch != "browser":
+            continue
+        for page in (source.url, *source.pages):
+            want = urlsplit(page)
+            if (
+                (want.hostname or "").lower() == host
+                and _under(got.path, want.path)
+                and (best is None or len(want.path) > best[0])
+            ):
+                best = (len(want.path), source, page)
+        rule = SIGNED_IN.get(source.login or "")
+        if rule is not None and host in rule.hosts:
+            for prefix in rule.saved_paths:
+                if _under(got.path, prefix) and (best is None or len(prefix) > best[0]):
+                    best = (len(prefix), source, source.url)
+    return (best[1], best[2]) if best is not None else None
+
+
 def registry_urls(path: Path) -> frozenset[str]:
     """``queue_urls`` of the registry at ``path``; none when it cannot be read."""
     try:
@@ -264,23 +305,63 @@ def health_line(path: Path, allowed: Collection[str]) -> str | None:
     )
 
 
-def load_pages(path: Path) -> dict[str, tuple[date, str]]:
-    """Pages read by ``atelier unblock``: url -> (read on, HTML). Unreadable file: none."""
+UNBLOCKED = "unblock"
+SAVED = "saved"
+
+
+class StoredPage(NamedTuple):
+    """A page kept in ``browser-pages.json``. ``origin``: ``"unblock"`` (read by ``atelier
+    unblock``, keyed by the configured URL and used when the live page is walled) or
+    ``"saved"`` (saved by the user in their own Chrome and read by ``atelier ingest``, keyed
+    by the URL it was saved from; ``source`` names the source it belongs to)."""
+
+    fetched: date
+    html: str
+    origin: str = UNBLOCKED
+    source: str = ""
+
+
+def _stored(v: Any) -> StoredPage:
+    origin = str(v.get("origin", UNBLOCKED))
+    if origin not in (UNBLOCKED, SAVED):
+        raise ValueError(f"unknown origin {origin!r}")
+    fetched = date.fromisoformat(str(v["fetched"]))
+    return StoredPage(fetched, str(v["html"]), origin, str(v.get("source", "")))
+
+
+def load_pages(path: Path) -> dict[str, StoredPage]:
+    """Pages read by ``atelier unblock`` or saved by the user (``atelier ingest``): url ->
+    ``StoredPage``. Unreadable file: none."""
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-        return {
-            str(url): (date.fromisoformat(str(v["fetched"])), str(v["html"]))
-            for url, v in raw["pages"].items()
-        }
+        return {str(url): _stored(v) for url, v in raw["pages"].items()}
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return {}
 
 
-def save_pages(path: Path, pages: Mapping[str, tuple[date, str]]) -> None:
+def save_pages(path: Path, pages: Mapping[str, StoredPage]) -> None:
     """Written owner-only (mode 600): pages read while signed in can be personal."""
-    payload = {u: {"fetched": d.isoformat(), "html": h} for u, (d, h) in pages.items()}
+    payload: dict[str, dict[str, str]] = {}
+    for url, page in pages.items():
+        entry = {"fetched": page.fetched.isoformat(), "html": page.html}
+        if page.origin == SAVED:
+            entry |= {"origin": SAVED, "source": page.source}
+        payload[url] = entry
     atomic_write_json(path, {"version": 1, "pages": payload})
     os.chmod(path, 0o600)
+
+
+def saved_copies(
+    stored: Mapping[str, StoredPage], source: Source, today: date
+) -> dict[str, StoredPage]:
+    """The pages of ``source`` the user saved in the last ``STORED_DAYS`` days."""
+    return {
+        url: page
+        for url, page in stored.items()
+        if page.origin == SAVED
+        and page.source == source.name
+        and 0 <= (today - page.fetched).days <= STORED_DAYS
+    }
 
 
 # ---- results handed to the parsers -------------------------------------------------------
@@ -314,6 +395,11 @@ class BrowserPages:
         """True when ``source`` is a browser source that was read this run."""
         found = self._results.get(source.name)
         return source.fetch == "browser" and found is not None and found.status == "ok"
+
+    def pages(self, name: str) -> Mapping[str, str]:
+        """Every page read for source ``name`` (URL -> HTML); none when it was not read."""
+        found = self._results.get(name)
+        return found.pages if found is not None and found.status == "ok" else {}
 
     def text(self, name: str, url: str) -> str:
         found = self._results.get(name)
@@ -452,7 +538,7 @@ class _Run:
     config: BrowserConfig
     pace: _Pace
     queue: list[NeedsHuman]
-    stored: dict[str, tuple[date, str]]
+    stored: dict[str, StoredPage]
     today: date
     fetcher: PageFetcher
     clock: Callable[[], float]
@@ -482,9 +568,13 @@ def _fallback(url: str, source: Source, reason: str, run: _Run) -> str:
     Machine for bot checks), else tier 2. A page read from a snapshot stays queued too: only a
     human (or the live page loading again) clears it."""
     stored = run.stored.get(url)
-    if stored is not None and (run.today - stored[0]).days <= STORED_DAYS:
-        run.stored_used.append(f"{url} read via `atelier unblock` on {stored[0]}")
-        return stored[1]
+    if (
+        stored is not None
+        and stored.origin == UNBLOCKED
+        and 0 <= (run.today - stored.fetched).days <= STORED_DAYS
+    ):
+        run.stored_used.append(f"{url} read via `atelier unblock` on {stored.fetched}")
+        return stored.html
     run.queue = queue_page(run.queue, url, reason, run.today, source)
     snapshot = wayback_snapshot(run.fetcher, url, run.today) if reason == "bot check" else None
     if snapshot is not None:
@@ -525,6 +615,27 @@ def _gate(
     return None
 
 
+def saved_result(source: Source, copies: Mapping[str, StoredPage]) -> BrowserResult:
+    """The result of a source served from the copies the user saved (``saved_copies``)."""
+    days = sorted({p.fetched for p in copies.values()})
+    when = str(days[0]) if len(days) == 1 else f"{days[0]} to {days[-1]}"
+    many = f" ({len(copies)} pages)" if len(copies) > 1 else ""
+    note = f"from your saved cop{'ies' if many else 'y'}{many}, {when}"
+    return BrowserResult(source.name, "ok", note, {u: p.html for u, p in copies.items()})
+
+
+def saved_pages(sources: Iterable[Source], pages_path: Path, today: date) -> BrowserPages | None:
+    """The browser sources served from the user's saved copies, for runs without the browser
+    step; None when there are none."""
+    stored = load_pages(pages_path)
+    results = [
+        saved_result(s, copies)
+        for s in sources
+        if s.fetch == "browser" and (copies := saved_copies(stored, s, today))
+    ]
+    return BrowserPages(results) if results else None
+
+
 def read_sources(
     sources: Iterable[Source],
     open_renderer: Callable[[], AbstractContextManager[Renderer]],
@@ -544,7 +655,9 @@ def read_sources(
     ``robots_override``), is reported without opening the browser; the browser starts only if
     something is left to read. A bot check or login wall queues the page for ``atelier unblock``
     (or uses its copy from a recent ``unblock``). A source with several URLs keeps the pages that
-    loaded. ``queue_path`` is rewritten at the end (pages read fine leave the queue).
+    loaded. ``queue_path`` is rewritten at the end (pages read fine leave the queue). A source
+    with pages the user saved in the last ``STORED_DAYS`` days (``atelier ingest``) is served
+    from those copies: it is not opened and not queued.
     """
     wanted = [s for s in sources if s.fetch == "browser"]
     if not wanted:
@@ -561,6 +674,10 @@ def read_sources(
     results: list[BrowserResult] = []
     to_read: list[Source] = []
     for source in wanted:
+        copies = saved_copies(run.stored, source, today)
+        if copies:
+            results.append(saved_result(source, copies))
+            continue
         gate = _gate(source, profile_dir, fetcher.allowed)
         if gate is None:
             to_read.append(source)
@@ -1022,7 +1139,7 @@ def unblock(
         return summary
     stored = load_pages(pages_path)
     for url, html in result.done.items():
-        stored[url] = (today, html)
+        stored[url] = StoredPage(today, html)
         entry = next(e for e in items if e.url == url)
         if entry.login:
             login_marker(profile_dir, entry.login).write_text("logged in via atelier unblock\n")

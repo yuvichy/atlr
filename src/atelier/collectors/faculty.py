@@ -241,7 +241,8 @@ def _browser_row(source: Source, result: BrowserResult) -> Coverage:
     status: CoverageStatus
     if result.status == "ok":
         status = "ok"
-        parsed = source.selector_hint is not None  # an opportunity page with a selector
+        # an opportunity page with a selector or a listing adapter
+        parsed = source.selector_hint is not None or source.adapter is not None
         note = result.note if parsed else f"{result.note}; items extracted by the AI step"
     else:
         status = "failed" if result.status == "failed" else "skipped"

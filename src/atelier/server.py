@@ -43,6 +43,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from atelier.state import atomic_write_json, back_up_corrupt
 
@@ -173,6 +174,20 @@ def _record(raw: object, item_id: str) -> dict[str, Any]:
     return raw
 
 
+def _entry_url(url: str) -> None:
+    """safeUrl in site/app.js: an entry link is empty, or an http/https link with a host, or
+    a mailto link with an address. Anything else (javascript:, inbox:, plain text) is refused."""
+    raw = url.strip()
+    if not raw:
+        return
+    parts = urlsplit(raw)
+    ok = (parts.scheme in ("http", "https") and parts.netloc) or (
+        parts.scheme == "mailto" and parts.path
+    )
+    if not ok:
+        raise ValueError("entry url must be an http, https or mailto link")
+
+
 def _manual(raw: object) -> str:
     if not isinstance(raw, dict):
         raise ValueError("entry is not an object")  # noqa: TRY004
@@ -184,7 +199,7 @@ def _manual(raw: object) -> str:
         raise ValueError("entry has no title")
     if raw.get("kind") not in KINDS:
         raise ValueError("unknown entry kind")
-    _text(raw.get("url", ""), LIMITS["url"], "entry url")
+    _entry_url(_text(raw.get("url", ""), LIMITS["url"], "entry url"))
     _iso(raw.get("added"), "entry date")
     return entry_id
 

@@ -12,8 +12,9 @@ rule adds no limit for it. Class years a sentence excludes ("not open to", "not 
 them); a major or a mentor rule in such a sentence ("do not need to be Neuroscience majors",
 "mentors are provided", "not required") adds nothing; citizenship that is "not required" reads
 "US citizenship not required", "non-US citizens are ineligible" still means US citizens only,
-and any other negated citizenship mention adds nothing. Majors in a sentence that states a
-preference read "preferred: biology majors".
+and any other negated citizenship mention adds nothing. Class years and majors in a sentence
+that states a preference ("preferred", "prioritizes", "encouraged", "ideal", "strongly
+considered") read "preferred: 2nd–3rd years" or "preferred: biology majors".
 """
 
 import re
@@ -55,7 +56,9 @@ _WAIVED = re.compile(
     r"\b(?:not\s+required|need\s+not|regardless\s+of|do(?:es)?\s+not\s+(?:need|have)\s+to)\b",
     re.IGNORECASE,
 )
-_PREFER = re.compile(r"\bprefer", re.IGNORECASE)
+_PREFER = re.compile(
+    r"\b(?:prefer|priorit|encourag|ideal)|\bstrongly\s+considered\b", re.IGNORECASE
+)
 
 _MAJOR_IN = re.compile(
     r"\bmajoring(?P<minor>\s+or\s+minoring)?\s+in\s+(?P<m>[A-Za-z][A-Za-z &]{1,40}?)"

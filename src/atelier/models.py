@@ -150,6 +150,8 @@ class Opportunity:
     so the page can move the user's tracking from an old id to the current one.
     ``source_snapshot`` is the date of the Wayback Machine snapshot the item was read from when
     the live page was walled (None: read live); such an item is unconfirmed (``from_snapshot``).
+    ``saved_copy``: that copy is a page the user saved from their own Chrome (``atelier
+    ingest``), not a Wayback Machine snapshot.
     ``link_status`` holds ``(url, status)`` pairs for links the link check found broken,
     wrong-landing or bot-blocked (``atelier.links.apply_links``; set only for the site data).
     """
@@ -187,17 +189,26 @@ class Opportunity:
     extras: Enrichment | None = None
     former_ids: tuple[str, ...] = ()
     source_snapshot: date | None = None
+    saved_copy: bool = False
     link_status: tuple[tuple[str, str], ...] = ()
 
 
-def from_snapshot(item: Opportunity, taken: date, today: date) -> Opportunity:
-    """``item`` parsed (as of ``taken``) from an archived copy of its page: marked with the
-    snapshot date, its deadline downgraded to unconfirmed, seen and checked ``today``."""
+def from_snapshot(
+    item: Opportunity, taken: date, today: date, *, saved: bool = False
+) -> Opportunity:
+    """``item`` parsed (as of ``taken``) from a copy of its page (an archived snapshot, or
+    one the user saved when ``saved``): marked with the copy's date, its deadline downgraded
+    to unconfirmed, seen and checked ``today``."""
     kind = (
         DeadlineKind.UNCONFIRMED if item.deadline_kind is DeadlineKind.REAL else item.deadline_kind
     )
     return replace(
-        item, source_snapshot=taken, deadline_kind=kind, first_seen=today, last_checked=today
+        item,
+        source_snapshot=taken,
+        saved_copy=saved,
+        deadline_kind=kind,
+        first_seen=today,
+        last_checked=today,
     )
 
 

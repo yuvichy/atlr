@@ -313,12 +313,14 @@ class StoredPage(NamedTuple):
     """A page kept in ``browser-pages.json``. ``origin``: ``"unblock"`` (read by ``atelier
     unblock``, keyed by the configured URL and used when the live page is walled) or
     ``"saved"`` (saved by the user in their own Chrome and read by ``atelier ingest``, keyed
-    by the URL it was saved from; ``source`` names the source it belongs to)."""
+    by the URL it was saved from; ``source`` names the source it belongs to and ``page`` the
+    configured URL of that source it stands for)."""
 
     fetched: date
     html: str
     origin: str = UNBLOCKED
     source: str = ""
+    page: str = ""
 
 
 def _stored(v: Any) -> StoredPage:
@@ -326,7 +328,18 @@ def _stored(v: Any) -> StoredPage:
     if origin not in (UNBLOCKED, SAVED):
         raise ValueError(f"unknown origin {origin!r}")
     fetched = date.fromisoformat(str(v["fetched"]))
-    return StoredPage(fetched, str(v["html"]), origin, str(v.get("source", "")))
+    source, page = str(v.get("source", "")), str(v.get("page", ""))
+    return StoredPage(fetched, str(v["html"]), origin, source, page)
+
+
+def fresh(page: StoredPage, today: date) -> bool:
+    """Read in the last ``STORED_DAYS`` days and not dated after ``today``."""
+    return 0 <= (today - page.fetched).days <= STORED_DAYS
+
+
+def prune_saved(stored: Mapping[str, StoredPage], today: date) -> dict[str, StoredPage]:
+    """``stored`` without saved copies that are no longer ``fresh`` (old or future-dated)."""
+    return {u: p for u, p in stored.items() if p.origin != SAVED or fresh(p, today)}
 
 
 def load_pages(path: Path) -> dict[str, StoredPage]:
@@ -345,7 +358,7 @@ def save_pages(path: Path, pages: Mapping[str, StoredPage]) -> None:
     for url, page in pages.items():
         entry = {"fetched": page.fetched.isoformat(), "html": page.html}
         if page.origin == SAVED:
-            entry |= {"origin": SAVED, "source": page.source}
+            entry |= {"origin": SAVED, "source": page.source, "page": page.page}
         payload[url] = entry
     atomic_write_json(path, {"version": 1, "pages": payload})
     os.chmod(path, 0o600)
@@ -358,9 +371,7 @@ def saved_copies(
     return {
         url: page
         for url, page in stored.items()
-        if page.origin == SAVED
-        and page.source == source.name
-        and 0 <= (today - page.fetched).days <= STORED_DAYS
+        if page.origin == SAVED and page.source == source.name and fresh(page, today)
     }
 
 
@@ -370,13 +381,17 @@ def saved_copies(
 @dataclass(frozen=True)
 class BrowserResult:
     """What happened to one source: ``pages`` maps each URL read to its rendered HTML;
-    ``snapshots`` maps the URLs that came from a Wayback Machine snapshot to its date."""
+    ``snapshots`` maps the URLs that are copies (a Wayback Machine snapshot or a page the user
+    saved) to the copy's date; ``saved`` holds the URLs that are the user's saved copies, and
+    ``aliases`` maps a configured URL to the saved copy that stands for it."""
 
     source: str
     status: BrowserStatus
     note: str
     pages: Mapping[str, str] = field(default_factory=dict)
     snapshots: Mapping[str, date] = field(default_factory=dict)
+    saved: frozenset[str] = frozenset()
+    aliases: Mapping[str, str] = field(default_factory=dict)
 
 
 class BrowserPages:
@@ -405,14 +420,27 @@ class BrowserPages:
         found = self._results.get(name)
         if found is None:
             raise SourceFailure(f"{url} was not read in the browser")
+        url = found.aliases.get(url, url)
         if url not in found.pages:
             raise SourceFailure(found.note if found.status != "ok" else f"{url} was not read")
         return found.pages[url]
 
     def snapshot(self, name: str, url: str) -> date | None:
-        """The Wayback Machine snapshot date of a page read from the archive, else None."""
+        """The date of the copy (Wayback Machine snapshot or saved page) a page came from,
+        else None (read live)."""
         found = self._results.get(name)
-        return found.snapshots.get(url) if found is not None else None
+        return found.snapshots.get(found.aliases.get(url, url)) if found is not None else None
+
+    def oldest_snapshot(self, name: str) -> date | None:
+        """The oldest copy date among the pages read for source ``name``, else None."""
+        found = self._results.get(name)
+        return min(found.snapshots.values(), default=None) if found is not None else None
+
+    def from_saved(self, name: str) -> bool:
+        """True when every copy among the source's pages is one the user saved (the site then
+        says "your saved copy" instead of "archived copy")."""
+        found = self._results.get(name)
+        return found is not None and bool(found.saved) and set(found.snapshots) <= found.saved
 
 
 # ---- detection (pure) ----------------------------------------------------------------------
@@ -615,18 +643,59 @@ def _gate(
     return None
 
 
-def saved_result(source: Source, copies: Mapping[str, StoredPage]) -> BrowserResult:
-    """The result of a source served from the copies the user saved (``saved_copies``)."""
+def _source_urls(source: Source) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((source.url, *source.pages)))
+
+
+def unsaved_urls(source: Source, copies: Mapping[str, StoredPage]) -> tuple[str, ...]:
+    """The configured URLs of ``source`` that no saved copy stands for."""
+    covered = {p.page or source.url for p in copies.values()}
+    return tuple(u for u in _source_urls(source) if u not in covered)
+
+
+def saved_result(
+    source: Source,
+    copies: Mapping[str, StoredPage],
+    live: BrowserResult | None = None,
+    extra: str = "",
+) -> BrowserResult:
+    """The result of a source served from the copies the user saved (``saved_copies``), merged
+    with what was read live for its other configured URLs (``live``) or why they were not read
+    (``extra``). Saved copies are copies: their date is a snapshot date."""
     days = sorted({p.fetched for p in copies.values()})
     when = str(days[0]) if len(days) == 1 else f"{days[0]} to {days[-1]}"
     many = f" ({len(copies)} pages)" if len(copies) > 1 else ""
     note = f"from your saved cop{'ies' if many else 'y'}{many}, {when}"
-    return BrowserResult(source.name, "ok", note, {u: p.html for u, p in copies.items()})
+    urls = _source_urls(source)
+    left = unsaved_urls(source, copies)
+    if left:
+        note = f"partial (saved copy for {len(urls) - len(left)} of {len(urls)} pages): {note}"
+    aliases: dict[str, str] = {}
+    for url, page in sorted(copies.items()):
+        aliases.setdefault(page.page or source.url, url)
+    pages = {u: p.html for u, p in copies.items()}
+    snapshots = {u: p.fetched for u, p in copies.items()}
+    notes = [note]
+    if live is not None:
+        if live.status == "ok":
+            pages = {**live.pages, **pages}
+            snapshots = {**live.snapshots, **snapshots}
+        notes.append(live.note)
+    notes.append(extra)
+    return BrowserResult(
+        source.name,
+        "ok",
+        "; ".join(n for n in notes if n),
+        pages,
+        snapshots,
+        frozenset(copies),
+        {k: v for k, v in aliases.items() if k != v},
+    )
 
 
 def saved_pages(sources: Iterable[Source], pages_path: Path, today: date) -> BrowserPages | None:
     """The browser sources served from the user's saved copies, for runs without the browser
-    step; None when there are none."""
+    step (their other configured URLs are not read); None when there are none."""
     stored = load_pages(pages_path)
     results = [
         saved_result(s, copies)
@@ -657,7 +726,8 @@ def read_sources(
     (or uses its copy from a recent ``unblock``). A source with several URLs keeps the pages that
     loaded. ``queue_path`` is rewritten at the end (pages read fine leave the queue). A source
     with pages the user saved in the last ``STORED_DAYS`` days (``atelier ingest``) is served
-    from those copies: it is not opened and not queued.
+    from those copies; only its configured URLs that no saved copy stands for are read (a
+    source saved completely is not opened and leaves the queue).
     """
     wanted = [s for s in sources if s.fetch == "browser"]
     if not wanted:
@@ -672,44 +742,55 @@ def read_sources(
         clock,
     )
     results: list[BrowserResult] = []
-    to_read: list[Source] = []
+    to_read: list[tuple[Source, tuple[str, ...], dict[str, StoredPage]]] = []
     for source in wanted:
         copies = saved_copies(run.stored, source, today)
-        if copies:
+        left = unsaved_urls(source, copies) if copies else _source_urls(source)
+        if not left:  # saved completely: served from the copies, nothing waits for a human
             results.append(saved_result(source, copies))
+            run.queue = [e for e in run.queue if e.source != source.name]
             continue
         gate = _gate(source, profile_dir, fetcher.allowed)
         if gate is None:
-            to_read.append(source)
-            continue
-        results.append(BrowserResult(source.name, gate[0], gate[1]))
-        if gate[0] == "needs_human":  # never signed in: the sign-in joins the unblock queue
-            run.queue = queue_page(run.queue, source.url, "needs login", today, source)
+            to_read.append((source, left, copies))
+        elif copies:  # the saved copies stand; the other pages cannot be read
+            results.append(saved_result(source, copies, extra=gate[1]))
+        else:
+            results.append(BrowserResult(source.name, gate[0], gate[1]))
+            if gate[0] == "needs_human":  # never signed in: the sign-in joins the unblock queue
+                run.queue = queue_page(run.queue, source.url, "needs login", today, source)
     if not to_read:
         save_queue(queue_path, run.queue)
         return BrowserPages(results)
     try:
         with open_renderer() as renderer:
-            for source in to_read:
-                results.append(_read_source(renderer, source, run))
+            for source, left, copies in to_read:
+                live = _read_source(renderer, source, run, left)
+                results.append(saved_result(source, copies, live) if copies else live)
     except Exception as exc:  # noqa: BLE001 - start-up or shutdown failure: report, keep reads
         reason = str(exc) if isinstance(exc, BrowserUnavailable) else _describe(exc)
         done = {r.source for r in results}
-        results += [
-            BrowserResult(s.name, "failed", f"browser unavailable: {reason}")
-            for s in to_read
-            if s.name not in done
-        ]
+        for source, _left, copies in to_read:
+            if source.name in done:
+                continue
+            note = f"browser unavailable: {reason}"
+            results.append(
+                saved_result(source, copies, extra=note)
+                if copies
+                else BrowserResult(source.name, "failed", note)
+            )
     save_queue(queue_path, run.queue)
     return BrowserPages(results)
 
 
-def _read_source(renderer: Renderer, source: Source, run: _Run) -> BrowserResult:
+def _read_source(
+    renderer: Renderer, source: Source, run: _Run, urls: tuple[str, ...]
+) -> BrowserResult:
     pages: dict[str, str] = {}
     problems: list[str] = []
     status: BrowserStatus = "failed"
     before = len(run.stored_used)
-    for url in (source.url, *source.pages):
+    for url in urls:
         try:
             pages[url] = _read(renderer, url, source, run)
         except _Skip as skip:
@@ -1076,13 +1157,14 @@ def _headed_session(
     sleep: Callable[[float], None],
     clock: Callable[[], float],
     timeout: float,
+    hard_limit: Callable[[float], HardLimit] = HardLimit,
 ) -> SessionResult:
     """One visible window for ``items``; always closed, also at the hard limit and on Ctrl-C
     (then ``finished_by`` is "timeout" or "interrupted" and ``done`` keeps what passed). The
     hard limit starts once the window is open (a slow Chrome start does not eat the user's
     time), and its interrupt unwinds through ``chrome_window``, which closes the window."""
     done: dict[str, str] = {}
-    limit = HardLimit(timeout)
+    limit = hard_limit(timeout)
     try:
         with chrome_window(profile_dir, headless=False, start=start) as window, limit:
             return human_session(
@@ -1137,7 +1219,7 @@ def unblock(
     except BrowserUnavailable as exc:
         say(f"atelier: {exc}")
         return summary
-    stored = load_pages(pages_path)
+    stored = prune_saved(load_pages(pages_path), today)
     for url, html in result.done.items():
         stored[url] = StoredPage(today, html)
         entry = next(e for e in items if e.url == url)

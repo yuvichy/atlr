@@ -98,7 +98,8 @@ class _Card:
     source: Source
     department: str
     extra_fields: tuple[str, ...] = ()
-    snapshot: date | None = None  # read from a Wayback Machine snapshot of this date
+    snapshot: date | None = None  # read from a copy of this date (Wayback or saved by you)
+    saved: bool = False  # that copy is one the user saved
 
 
 def _link(page_url: str, href: str | None) -> str | None:
@@ -261,10 +262,11 @@ def _sweep_source(source: Source, fetcher: Fetcher | BrowserPages) -> tuple[list
                 found = _cqe_people(source, text)
             else:
                 found = _html_cards(source, url, text)
-            taken = (
-                fetcher.snapshot(source.name, url) if isinstance(fetcher, BrowserPages) else None
-            )
-            cards.extend(replace(c, snapshot=taken) for c in found)
+            taken, saved = None, False
+            if isinstance(fetcher, BrowserPages):
+                taken = fetcher.snapshot(source.name, url)
+                saved = fetcher.from_saved(source.name)
+            cards.extend(replace(c, snapshot=taken, saved=saved) for c in found)
         except SourceFailure as exc:
             errors.append(str(exc))
         except ValueError as exc:  # defensive: unexpected data must not stop the sweep
@@ -376,7 +378,8 @@ def _record(group: list[_Card], today: date) -> Opportunity:
     taken = [c.snapshot for c in group]
     if any(t is None for t in taken):  # listed on a live page somewhere
         return item
-    return from_snapshot(item, min(t for t in taken if t is not None), today)
+    saved = all(c.saved for c in group)
+    return from_snapshot(item, min(t for t in taken if t is not None), today, saved=saved)
 
 
 def collect_faculty(

@@ -25,6 +25,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from email import policy
 from email.message import EmailMessage
+from email.utils import parsedate_to_datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
@@ -35,8 +36,10 @@ from atelier.collectors.browser import (
     SAVED,
     STORED_DAYS,
     StoredPage,
+    fresh,
     load_pages,
     load_queue,
+    prune_saved,
     queue_urls,
     save_pages,
     save_queue,
@@ -84,13 +87,39 @@ def _declared_url(html: str) -> str | None:
     return None
 
 
-def _mhtml(data: bytes) -> tuple[str | None, str]:
-    """(Snapshot-Content-Location, decoded HTML of the main document) of an MHTML file."""
+def _site(host: str) -> str:
+    """The last two labels of a host (``news.fnal.gov`` -> ``fnal.gov``): links within one
+    institution count as its own."""
+    return ".".join(host.lower().split(".")[-2:])
+
+
+def _links_agree(html: str, host: str) -> bool:
+    """More than half of the page's absolute http(s) links point to ``host``'s site. A page
+    without absolute links cannot vouch for a canonical link and fails."""
+    hosts: list[str] = []
+    for link in LexborHTMLParser(html).css("a[href]"):
+        href = (link.attributes.get("href") or "").strip()
+        parts = urlsplit(href)
+        if parts.scheme in ("http", "https") or href.startswith("//"):
+            hosts.append(_site(parts.hostname or ""))
+    return bool(hosts) and 2 * hosts.count(_site(host)) > len(hosts)
+
+
+def _mhtml(data: bytes) -> tuple[str | None, str, date | None]:
+    """(Snapshot-Content-Location, decoded HTML of the main document, the Date: header's local
+    date) of an MHTML file. With a Snapshot-Content-Location, the document is the part saved
+    from that location; there must be one."""
     message: Any = email.message_from_bytes(data, policy=policy.default)
     location = str(message.get("Snapshot-Content-Location") or "").strip() or None
     parts = [p for p in message.walk() if p.get_content_type() == "text/html"]
-    main = next((p for p in parts if p.get("Content-Location") == location), None)
-    part: EmailMessage | None = main or (parts[0] if parts else None)
+    if location is not None:
+        part: EmailMessage | None = next(
+            (p for p in parts if str(p.get("Content-Location") or "").strip() == location), None
+        )
+        if part is None:
+            raise SavedPageError("no part of the .mhtml file was saved from its snapshot location")
+    else:
+        part = parts[0] if parts else None
     if part is None:
         raise SavedPageError("no HTML document inside the .mhtml file")
     # Chrome leaves the charset out of the part header (it is in the page's meta tag) and
@@ -101,27 +130,44 @@ def _mhtml(data: bytes) -> tuple[str | None, str]:
         html = bytes(payload).decode(charset, errors="replace")
     except LookupError:
         raise SavedPageError(f"cannot decode the .mhtml file: unknown charset {charset}") from None
-    return location, html
+    try:
+        stamp = parsedate_to_datetime(str(message.get("Date") or ""))
+        sent: date | None = stamp.astimezone().date() if stamp.tzinfo else stamp.date()
+    except (TypeError, ValueError):  # no Date header, or a malformed one
+        sent = None
+    return location, html, sent
 
 
 def read_saved(path: Path) -> SavedPage:
-    """The source URL, HTML and save date (the file's modification time) of a saved page."""
+    """The source URL, HTML and save date of a saved page. The date is the file's modification
+    date, or for ``.mhtml`` the earlier of that and the file's ``Date:`` header. The URL is
+    Chrome's own record (saved-from mark, Snapshot-Content-Location); only without one is the
+    page's canonical link or og:url used, and then only when most of the page's own links
+    are on that site."""
     size = path.stat().st_size
     if size > MAX_SAVED_BYTES:
-        raise SavedPageError(f"larger than 20 MB ({size / 1e6:.1f} MB); not read")
+        limit = MAX_SAVED_BYTES / 1e6
+        raise SavedPageError(f"larger than {limit:g} MB ({size / 1e6:.1f} MB); not read")
     data = path.read_bytes()
+    saved_on = datetime.fromtimestamp(path.stat().st_mtime).date()
     if path.suffix.lower() == ".mhtml":
-        url, html = _mhtml(data)
+        url, html, sent = _mhtml(data)
+        saved_on = min(saved_on, sent) if sent is not None else saved_on
     else:
         html = data.decode("utf-8", errors="replace")
         url = _saved_from(html)
+    declared = url is None
     url = url or _declared_url(html)
     if url is None:
         raise SavedPageError("no source URL (no saved-from mark, canonical link or og:url)")
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise SavedPageError(f"source URL {url!r} is not an http(s) page")
-    saved_on = datetime.fromtimestamp(path.stat().st_mtime).date()
+    if declared and not _links_agree(html, parts.hostname):
+        raise SavedPageError(
+            f"no saved-from mark, and most of the page's links are not on {parts.hostname} "
+            "(its canonical link or og:url is not trusted)"
+        )
     return SavedPage(urlunsplit(parts._replace(fragment="")), html, saved_on)
 
 
@@ -147,15 +193,22 @@ def ingest(
     queue_path: Path,
     today: date,
 ) -> IngestSummary:
-    """Store every usable saved page of ``directory`` and clear its source from the queue.
-    A file already stored unchanged is skipped as "already ingested"; a copy older than the
-    one stored for the same URL is skipped too."""
-    stored = load_pages(pages_path)
+    """Store every usable saved page of ``directory`` and clear the queue items its stored
+    copies stand for. A file already stored unchanged is skipped as "already ingested"; a
+    copy older than the one stored for the same URL is skipped too, unless that one is dated
+    after today. Files dated after today, saved more than ``STORED_DAYS`` days ago, or
+    symlinked are skipped; saved copies that are no longer fresh are dropped from the store."""
+    loaded = load_pages(pages_path)
+    stored = prune_saved(loaded, today)
     ingested: list[dict[str, str]] = []
     skipped: list[dict[str, str]] = []
-    served: set[str] = set()
-    files = sorted(p for p in directory.iterdir() if p.suffix.lower() in SUFFIXES and p.is_file())
+    covered: set[str] = set()  # configured URLs a fresh stored copy stands for
+    files = sorted(p for p in directory.iterdir() if p.suffix.lower() in SUFFIXES)
     for path in files:
+        if path.is_symlink() or not path.is_file():
+            if path.is_symlink():
+                skipped.append(_skip(path, "a symbolic link; not followed"))
+            continue
         try:
             page = read_saved(path)
         except (SavedPageError, OSError) as exc:
@@ -167,37 +220,38 @@ def ingest(
                 _skip(path, f"{page.url} is not a page of a browser source in sources.toml")
             )
             continue
-        source = match[0]
-        age = (today - page.saved_on).days
-        if age > STORED_DAYS:
+        source, configured = match
+        if page.saved_on > today:
+            skipped.append(_skip(path, f"dated {page.saved_on}, after today; check the clock"))
+            continue
+        if (today - page.saved_on).days > STORED_DAYS:
             skipped.append(
                 _skip(path, f"saved on {page.saved_on}, more than {STORED_DAYS} days ago")
             )
             continue
-        new = StoredPage(page.saved_on, page.html, SAVED, source.name)
+        new = StoredPage(page.saved_on, page.html, SAVED, source.name, configured)
         old = stored.get(page.url)
-        served.add(source.name)
         if old == new:
             skipped.append(_skip(path, "already ingested"))
-            continue
-        if old is not None and old.fetched > page.saved_on:
+        elif old is not None and page.saved_on < old.fetched <= today:
             skipped.append(_skip(path, f"a newer copy of {page.url} is stored ({old.fetched})"))
-            continue
-        stored[page.url] = new
-        ingested.append(
-            {
-                "file": path.name,
-                "url": page.url,
-                "source": source.name,
-                "saved_on": page.saved_on.isoformat(),
-            }
-        )
-    if ingested:
+        else:
+            stored[page.url] = new
+            ingested.append(
+                {
+                    "file": path.name,
+                    "url": page.url,
+                    "source": source.name,
+                    "saved_on": page.saved_on.isoformat(),
+                }
+            )
+        kept = stored[page.url]
+        if kept.origin == SAVED and fresh(kept, today):
+            covered.add(kept.page or source.url)
+    if ingested or stored != loaded:
         save_pages(pages_path, stored)
-    by_name = {s.name: s for s in sources}
-    cleared = {u for name in served for u in queue_urls([by_name[name]])}
     queue = load_queue(queue_path, queue_urls(sources))
-    left = [e for e in queue if e.source not in served and e.url not in cleared]
+    left = [e for e in queue if e.url not in covered]
     if len(left) != len(queue):
         save_queue(queue_path, left)
     return IngestSummary(ingested, skipped, [e.url for e in left])

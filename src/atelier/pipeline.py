@@ -189,6 +189,7 @@ FULL_STEPS = (
     "program pages (deadlines, eligibility)",
     "rank",
     "profiles",
+    "enrich: one-liners",
     "enrich: OpenAlex author stats",
     "enrich: NSF/NIH grants",
     "enrich: connections",
@@ -930,7 +931,7 @@ def _sweep_succeeded(run: _Run) -> bool:
 
 def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
     env, today = run.env, run.env.today
-    run.step(FULL_STEPS[13])
+    run.step(FULL_STEPS[14])
     if run.rate_limited:
         run.warnings.append(
             "OpenAlex: rate limit or daily budget hit earlier this run; author stats skipped "
@@ -948,7 +949,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         )
         run.items = apply_author_stats(run.items, stats)
 
-    run.step(FULL_STEPS[14])
+    run.step(FULL_STEPS[15])
     items = run.items
     run.items, _ = _guard(
         "NSF/NIH grants",
@@ -958,7 +959,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[15])
+    run.step(FULL_STEPS[16])
     # Connections read item status (upcoming talks, open programs): compute it first; the
     # final status is recomputed after carry-over.
     items = run.items
@@ -970,7 +971,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[16])
+    run.step(FULL_STEPS[17])
     items, before = run.items, cache
     (run.items, cache), _ = _guard(
         "Digest",
@@ -988,7 +989,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[17])
+    run.step(FULL_STEPS[18])
     items = run.items
     run.items, _ = _guard(
         "Prestige", lambda: apply_prestige(items), items, run.failed, run.warnings
@@ -1071,6 +1072,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.failed,
         run.warnings,
     )
+    run.step(FULL_STEPS[13])
     profiled, before = run.items, cache
     (run.items, cache), _ = _guard(
         "One-liners",
@@ -1086,7 +1088,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.warnings,
     )
     cache = _enrich(run, cache, profile_budget)
-    run.step(FULL_STEPS[18])
+    run.step(FULL_STEPS[19])
     run.items = rank(run.items, profile)
     _ai_unavailable(run)
 
@@ -1098,7 +1100,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             "be read, so the next scheduled run will try a full sweep again"
         )
 
-    run.step(FULL_STEPS[19])
+    run.step(FULL_STEPS[20])
     unavailable = run.unavailable | run.unread | set(run.failed)
     items = carry_over(
         previous,
@@ -1109,19 +1111,19 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         listing_urls=listing,
     )
     items, cache = follow_former_ids(items, cache)
-    run.step(FULL_STEPS[20])
-    items = apply_placeholders(items, today)
     run.step(FULL_STEPS[21])
-    items = rank(items, profile)
+    items = apply_placeholders(items, today)
     run.step(FULL_STEPS[22])
-    items = apply_status(items, today)
+    items = rank(items, profile)
     run.step(FULL_STEPS[23])
+    items = apply_status(items, today)
+    run.step(FULL_STEPS[24])
     _check_links(paths, env, items, run.failed, run.warnings)
 
-    run.step(FULL_STEPS[24])
+    run.step(FULL_STEPS[25])
     save_state(paths.state, items)
     save_profiles(paths.profiles, cache)
-    run.step(FULL_STEPS[25])
+    run.step(FULL_STEPS[26])
     needs_check = [
         (s.name, s.url) for s in sources if s.kind is not OppType.LAB and s.name in run.unread
     ]

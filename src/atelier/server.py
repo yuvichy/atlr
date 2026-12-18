@@ -21,6 +21,14 @@ Security:
   logged (``atelier run`` also lists such files as a site warning).
 * Request logs carry the request line only, never a body.
 
+Two more routes (v7): ``GET /api/status`` returns ``local/status.json`` as the Status tab shows
+it (see ``atelier.status``), read on every request. ``GET /api/inbox`` lists the screenshots
+waiting to be read and hands out the per-process upload token; ``POST /api/inbox`` stores one
+uploaded file in ``local/inbox`` (see ``atelier.inbox``) and is stricter than the PUT: the
+Origin header must be present and ours, ``Sec-Fetch-Site`` (when sent) must be same-origin, the
+token must match (constant-time), the body must be ``application/octet-stream`` with the name
+in ``X-Atelier-Filename``, and bodies over ``MAX_UPLOAD`` are refused unread.
+
 The /api/state contract (Task 10e, revisions from the final review I4): GET returns 200 with
 the v2 state, or 204 when there is none yet, and always an ``ETag`` naming the stored revision
 (a hash of the file, so it survives restarts and notices edits by hand). PUT takes the full v2
@@ -32,6 +40,7 @@ tracking with an older copy: the page re-reads, merges and saves again.
 """
 
 import hashlib
+import hmac
 import json
 import re
 import shutil
@@ -43,8 +52,9 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
+from atelier.inbox import MAX_UPLOAD, Inbox, UnsupportedType, UploadError
 from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.status import empty_status, load_status
 
@@ -78,6 +88,8 @@ STATIC = {
 }
 API_STATE = "/api/state"
 API_STATUS = "/api/status"
+API_INBOX = "/api/inbox"
+_URI_COMPONENT = re.compile(r"(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-Fa-f]{2}){1,1000}")
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
     "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -442,10 +454,12 @@ class AtelierServer(ThreadingHTTPServer):
         store: TrackingStore,
         *,
         status_path: Path | None = None,
+        inbox: Inbox | None = None,
     ) -> None:
         self.site_dir = site_dir
         self.store = store
         self.status_path = status_path
+        self.inbox = inbox
         super().__init__(("127.0.0.1", port), _Handler)
 
 
@@ -509,6 +523,12 @@ class _Handler(BaseHTTPRequestHandler):
         if path == API_STATUS:
             self._get_status()
             return
+        if path == API_INBOX:
+            if self.server.inbox is None:
+                self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+                return
+            self._json(HTTPStatus.OK, self.server.inbox.listing())
+            return
         entry = STATIC.get(path)
         file = self.server.site_dir / entry[0] if entry else None
         if entry is None or file is None or not file.is_file():
@@ -530,12 +550,89 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.dumps(state, sort_keys=True, ensure_ascii=True).encode()
         self._send(HTTPStatus.OK, body, "application/json; charset=utf-8", etag=revision)
 
+    def _json(self, status: int, payload: object) -> None:
+        body = json.dumps(payload, sort_keys=True, ensure_ascii=True).encode()
+        self._send(status, body, "application/json; charset=utf-8")
+
+    def _same_origin(self, *, required: bool) -> bool:
+        """The Origin header names this server (and, when sent, Sec-Fetch-Site agrees);
+        ``required``: a request without Origin is refused too."""
+        origin = self.headers.get("Origin")
+        ours = {f"http://{o}" for o in self._origins()}
+        if origin is None:
+            ok = not required
+        else:
+            ok = origin.lower() in ours
+        site = self.headers.get("Sec-Fetch-Site")
+        return ok and (site is None or site == "same-origin")
+
+    def do_POST(self) -> None:
+        """``POST /api/inbox``: one file as the raw body (``application/octet-stream``) with
+        ``X-Atelier-Filename`` (encodeURIComponent of its name), optional
+        ``X-Atelier-Modified`` (its lastModified, ms) and ``X-Atelier-Token`` (from ``GET
+        /api/inbox``). Stricter than the PUT: Origin must be present and ours, the token is
+        per process and only readable same-origin, and the custom headers and content type
+        force a CORS preflight that this server never answers."""
+        if not self._guard():
+            return
+        if self._path() != API_INBOX:
+            self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
+            return
+        inbox = self.server.inbox
+        if inbox is None:
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+        if not self._same_origin(required=True):
+            self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden origin"})
+            return
+        if not hmac.compare_digest(
+            (self.headers.get("X-Atelier-Token") or "").encode(), inbox.token.encode()
+        ):
+            self._json(HTTPStatus.FORBIDDEN, {"error": "missing or stale upload token; reload"})
+            return
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/octet-stream":
+            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "expected the raw file"})
+            return
+        raw_name = self.headers.get("X-Atelier-Filename") or ""
+        modified = self.headers.get("X-Atelier-Modified")
+        try:
+            if not _URI_COMPONENT.fullmatch(raw_name):
+                raise ValueError("bad name")
+            name = unquote(raw_name, errors="strict")
+            modified_ms = None if modified is None else int(modified)
+        except ValueError:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "bad file name or date header"})
+            return
+        length_text = self.headers.get("Content-Length") or ""
+        if not length_text.isdigit():
+            self._send(HTTPStatus.LENGTH_REQUIRED, b"content length required\n")
+            return
+        if int(length_text) > MAX_UPLOAD:
+            limit = MAX_UPLOAD // 10**6
+            self._json(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": f"{name} is larger than {limit} MB"}
+            )
+            return
+        data = self.rfile.read(int(length_text))
+        try:
+            result = inbox.save(name, data, modified_ms)
+        except UnsupportedType as exc:
+            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+            return
+        except UploadError as exc:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        except OSError as exc:
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"not saved: {exc}"})
+            return
+        self._json(HTTPStatus.CREATED, result)
+
     def _get_status(self) -> None:
         """``local/status.json`` as the page shows it (atelier.status), read on every request."""
         path = self.server.status_path
         out = load_status(path) if path is not None else empty_status("missing")
-        body = json.dumps(out, sort_keys=True, ensure_ascii=True).encode()
-        self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
+        self._json(HTTPStatus.OK, out)
 
     def do_PUT(self) -> None:
         if not self._guard():
@@ -543,8 +640,7 @@ class _Handler(BaseHTTPRequestHandler):
         if self._path() != API_STATE:
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
             return
-        origin = self.headers.get("Origin")
-        if origin is not None and origin.lower() not in {f"http://{o}" for o in self._origins()}:
+        if not self._same_origin(required=False):
             self._send(HTTPStatus.FORBIDDEN, b"forbidden origin\n")
             return
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
@@ -585,7 +681,7 @@ class _Handler(BaseHTTPRequestHandler):
         if self._guard():
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
 
-    do_POST = do_DELETE = do_OPTIONS = do_PATCH = _not_allowed
+    do_DELETE = do_OPTIONS = do_PATCH = _not_allowed
 
 
 def make_server(
@@ -594,7 +690,8 @@ def make_server(
     *,
     port: int = DEFAULT_PORT,
     status_path: Path | None = None,
+    inbox: Inbox | None = None,
 ) -> AtelierServer:
     """A server bound to 127.0.0.1:``port`` (0 picks a free port); ``status_path`` is the
     ``local/status.json`` that ``GET /api/status`` reads."""
-    return AtelierServer(port, site_dir, store, status_path=status_path)
+    return AtelierServer(port, site_dir, store, status_path=status_path, inbox=inbox)

@@ -14,7 +14,8 @@ them); a major or a mentor rule in such a sentence ("do not need to be Neuroscie
 "US citizenship not required", "non-US citizens are ineligible" still means US citizens only,
 and any other negated citizenship mention adds nothing. Class years and majors in a sentence
 that states a preference ("preferred", "prioritizes", "encouraged", "ideal", "strongly
-considered") read "preferred: 2nd–3rd years" or "preferred: biology majors".
+considered") read "preferred: 2nd–3rd years" or "preferred: biology majors"; a negated
+preference ("not encouraged", "will not be prioritized") or a "priority deadline" adds nothing.
 """
 
 import re
@@ -58,6 +59,13 @@ _WAIVED = re.compile(
 )
 _PREFER = re.compile(
     r"\b(?:prefer|priorit|encourag|ideal)|\bstrongly\s+considered\b", re.IGNORECASE
+)
+# A negated preference ("not encouraged", "won't be prioritized", "not ideal") or a priority
+# deadline is neither a preference nor a limit: such a sentence adds no years or majors.
+_NOT_PREFER = re.compile(
+    r"(?:\bnot|n't|\bnever)\s+(?:be\s+|being\s+)?(?:prefer|priorit|encourag|ideal|strongly)"
+    r"|\bpriority\s+(?:deadline|date)s?\b",
+    re.IGNORECASE,
 )
 
 _MAJOR_IN = re.compile(
@@ -161,12 +169,14 @@ def eligibility_tags(text: str) -> tuple[str, ...]:
     intl: str | None = None
     for sentence in _SENTENCE.split(" ".join(text.split())):
         prefers, excludes = bool(_PREFER.search(sentence)), bool(_EXCLUDES.search(sentence))
+        neutral = bool(_NOT_PREFER.search(sentence))
         found = _years(sentence, excludes)
         if excludes:
             excluded |= found
-        elif not _WAIVED.search(sentence):
+        elif not neutral and not _WAIVED.search(sentence):
             (preferred if prefers else years).update(found)
-        majors += [f"preferred: {m}" if prefers else m for m in _majors(sentence)]
+        if not neutral:
+            majors += [f"preferred: {m}" if prefers else m for m in _majors(sentence)]
         if not _NO_MENTOR.search(sentence):
             submits = submits or bool(_SUBMITS.search(sentence))
             needed = needed or bool(_NEEDED.search(sentence))

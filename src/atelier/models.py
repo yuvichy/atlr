@@ -166,6 +166,10 @@ class Opportunity:
     (prestige, grants, connections, digest), if any. ``former_ids`` are ids this item had in
     earlier runs (newest first; set by ``carry_over`` when it matches a re-keyed item by URL),
     so the page can move the user's tracking from an old id to the current one.
+    ``merged_ids`` are ids of duplicate records folded into this one (e.g. a person the AI
+    read off a roster, joined to their directory entry): the page moves stars, notes and
+    statuses saved under them to this item, but never a not-for-me, and a dismissal of a
+    merged id never dismisses this item (unlike ``former_ids``).
     ``source_snapshot`` is the date of the Wayback Machine snapshot the item was read from when
     the live page was walled (None: read live); such an item is unconfirmed (``from_snapshot``).
     ``saved_copy``: that copy is a page the user saved from their own Chrome (``atelier
@@ -208,6 +212,7 @@ class Opportunity:
     profile: LabProfile | None = None
     extras: Enrichment | None = None
     former_ids: tuple[str, ...] = ()
+    merged_ids: tuple[str, ...] = ()
     source_snapshot: date | None = None
     saved_copy: bool = False
     link_status: tuple[tuple[str, str], ...] = ()

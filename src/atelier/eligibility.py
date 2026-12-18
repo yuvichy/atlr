@@ -8,7 +8,8 @@ filter or score it: the student decides whether to apply anyway (decided
 
 The rules are conservative: each sentence is read on its own, and a sentence that negates a
 rule adds no limit for it. Class years a sentence excludes ("not open to", "not eligible",
-"ineligible", "excluded") become "not open to: 4th years" (unless another sentence allows
+"ineligible", "excluded", "never eligible", "... instead"), or that directly follow "except",
+"other than" or "no", become "not open to: 4th years" (unless another sentence allows
 them); a major or a mentor rule in such a sentence ("do not need to be Neuroscience majors",
 "mentors are provided", "not required") adds nothing; citizenship that is "not required" reads
 "US citizenship not required", "non-US citizens are ineligible" still means US citizens only,
@@ -50,9 +51,13 @@ _CLASS = re.compile(
 )
 _CLASS_VALUE = {"fresh": 1, "sopho": 2, "junio": 3, "senio": 4}
 _EXCLUDES = re.compile(
-    r"\b(?:not\s+open\s+to|not\s+eligible|ineligible|excluded|(?:may|can)\s*not\s+apply)\b",
+    r"\b(?:not\s+open\s+to|not\s+eligible|ineligible|excluded|(?:may|can)\s*not\s+apply"
+    r"|never\s+(?:be\s+)?(?:eligible|accepted|admitted|considered)|instead)\b",
     re.IGNORECASE,
 )
+# "except (for)", "other than" and "no" exclude only the class years right after them ("open
+# to second and third years, except students on leave" still limits to 2nd–3rd years).
+_EXCEPT = re.compile(r"\b(?:except(?:\s+for)?|other\s+than|no)\s+", re.IGNORECASE)
 _WAIVED = re.compile(
     r"\b(?:not\s+required|need\s+not|regardless\s+of|do(?:es)?\s+not\s+(?:need|have)\s+to)\b",
     re.IGNORECASE,
@@ -141,6 +146,17 @@ def _years(sentence: str, excludes: bool) -> set[int]:
     return found
 
 
+def _excepted(sentence: str) -> set[int]:
+    """Class years named right after "except", "other than" or "no" ("except first-years")."""
+    out: set[int] = set()
+    for m in _EXCEPT.finditer(sentence):
+        tail = sentence[m.end() :]
+        named = _YEARS.match(tail) or _CLASS.match(tail)
+        if named:
+            out |= _years(named.group(0), True)
+    return out
+
+
 def _majors(sentence: str) -> list[str]:
     if _NO_MAJOR.search(sentence):
         return []
@@ -170,7 +186,9 @@ def eligibility_tags(text: str) -> tuple[str, ...]:
     for sentence in _SENTENCE.split(" ".join(text.split())):
         prefers, excludes = bool(_PREFER.search(sentence)), bool(_EXCLUDES.search(sentence))
         neutral = bool(_NOT_PREFER.search(sentence))
-        found = _years(sentence, excludes)
+        excepted = _excepted(sentence)
+        excluded |= excepted
+        found = _years(sentence, excludes) - excepted
         if excludes:
             excluded |= found
         elif not neutral and not _WAIVED.search(sentence):

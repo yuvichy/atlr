@@ -81,6 +81,11 @@ a:hover { text-decoration-color: var(--ink); }
   .tabs { gap: 12px; }
   .search input { width: 14ch; text-overflow: ellipsis; }
 }
+@media (max-width: 1365px) {
+  .toolbar { gap: 0 12px; }
+  .tabs { gap: 9px; }
+  .search input { width: 10ch; }
+}
 .plain, .toggle, .menu-btn { border: 0; background: none; padding: 2px 0; cursor: pointer; color: var(--ink); }
 .plain { color: var(--ink-2); }
 #issues { color: var(--ink-3); }

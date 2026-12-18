@@ -22,10 +22,11 @@ only and is checked before anything is kept (``judge_one_liner``):
 An empty answer means the data had nothing specific: it is stored as None with its key, never
 filled with a generic line. A refused line is asked again once in the same batch, with the
 reason; refused again, it is stored as None with its key too (so it is not asked again until
-the inputs change). The site shows nothing for such a person rather than a generic line.
+the inputs change). Either way an old line that still passes the rules is kept instead of None. The site shows nothing for such a person rather than a generic line.
 
 The line is cached on the person's ``LabProfile`` (``one_liner``, ``one_liner_key`` = a hash of
-the name, the summary, the lab-page words, the recent works and ``RULES_VERSION``): it is
+the name, the summary, the lab-page words, the sorted recent works if any and
+``RULES_VERSION``): it is
 regenerated only when those change, or once when the rules above change (bump
 ``RULES_VERSION`` then). One runner call per ``batch_size`` people (the Task 10b rules: the
 sandboxed runner, a nonce-delimited untrusted block, person ids per batch, at most ``MAX_ITEMS`` answer objects); at most ``budget``
@@ -249,16 +250,18 @@ def _names_the_person(text: str, parts: set[str]) -> bool:
 def one_liner_key(item: Opportunity, profile: LabProfile) -> str:
     """Stable hash of what the line is written from (the person's name, summary, lab-page
     words and recent works) and of the rules it is checked by."""
-    body = json.dumps(
-        [
-            item.contact_name or item.title,
-            profile.summary,
-            profile.own_words,
-            sorted(item.recent_works),
-            RULES_VERSION,
-        ],
-        ensure_ascii=False,
-    )
+    parts: list[object] = [
+        item.contact_name or item.title,
+        profile.summary,
+        profile.own_words,
+        RULES_VERSION,
+    ]
+    # OpenAlex gives the top works in no stable order (and none at all after a 429), so the
+    # key holds a sorted, de-duplicated digest, and nothing when there are none.
+    works = sorted({" ".join(w.casefold().split()) for w in item.recent_works} - {""})
+    if works:
+        parts.append(works)
+    body = json.dumps(parts, ensure_ascii=False)
     return hashlib.sha256(body.encode()).hexdigest()[:16]
 
 
@@ -431,6 +434,13 @@ def write_one_liners(
             f"{LABEL}: {len(due) - len(chosen)} people not yet given a one-liner (budget)"
         )
     keys = {item.id: key for item, _, key in chosen}
+    # An empty or refused answer keeps the old line when it still passes today's rules (a
+    # shrunken input should not wipe a good line); otherwise the person gets no line.
+    olds = {
+        item.id: line
+        for item, profile, _ in chosen
+        if (line := check_one_liner(profile.one_liner, item, profile)) is not None
+    }
     for start in range(0, len(chosen), batch_size):
         if not getattr(runner, "available", True):
             warnings.append(
@@ -441,6 +451,8 @@ def write_one_liners(
         batch = [(i, p) for i, p, _ in chosen[start : start + batch_size]]
         found = _batch(runner, batch, start // batch_size + 1, warnings)
         for pid, line in found.items():
+            if line is None:
+                line = olds.get(pid)
             cache[pid] = replace(cache[pid], one_liner=line, one_liner_key=keys[pid])
     out = [
         replace(i, profile=cache[i.id])

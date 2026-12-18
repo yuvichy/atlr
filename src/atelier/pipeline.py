@@ -459,19 +459,31 @@ class LockBusy(RuntimeError):
     """Another run holds the lock."""
 
 
+def _holder_text(path: Path) -> str:
+    """What holds the lock, from its file ("<pid> <command>"), in words."""
+    words = path.read_text(encoding="utf-8", errors="replace").split()  # exists while locked
+    holder = words[1] if len(words) > 1 else ""
+    if holder == "run":
+        return "another atelier run is in progress"
+    if holder:
+        return f"an `atelier {holder}` session is open"
+    return "another atelier command is in progress"
+
+
 @contextmanager
-def run_lock(path: Path) -> Iterator[None]:
+def run_lock(path: Path, *, holder: str = "run") -> Iterator[None]:
     """An exclusive, non-blocking ``flock`` on ``path`` (released when the process ends, so a
-    crashed run never leaves a stale lock)."""
+    crashed run never leaves a stale lock). The file names the ``holder`` command, so a
+    blocked command can say what it waits for (``LockBusy``)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise LockBusy(f"another atelier run is in progress (lock: {path})") from None
+            raise LockBusy(f"{_holder_text(path)} (lock: {path})") from None
         os.ftruncate(fd, 0)
-        os.write(fd, f"{os.getpid()}\n".encode())
+        os.write(fd, f"{os.getpid()} {holder}\n".encode())
         yield
     finally:
         os.close(fd)

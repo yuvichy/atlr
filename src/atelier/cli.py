@@ -276,7 +276,7 @@ def cmd_run(args: argparse.Namespace, hooks: Hooks) -> int:
                 env.client.close()
                 env.openalex.close()
     except LockBusy as exc:
-        return _err(str(exc))
+        return _err(f"skipped: {exc}")
     except FileNotFoundError as exc:
         return _err(f"{exc}. Copy profile.example.toml to local/profile.toml and edit it.")
     except ValueError as exc:
@@ -304,7 +304,7 @@ def cmd_profile(args: argparse.Namespace, hooks: Hooks) -> int:
                 env.client.close()
                 env.openalex.close()
     except LockBusy as exc:
-        return _err(str(exc))
+        return _err(f"skipped: {exc}")
     print(f"site written: {index}")
     return 0
 
@@ -407,17 +407,18 @@ def cmd_install(args: argparse.Namespace, hooks: Hooks) -> int:
     return install(config, launchctl=None if args.no_load else hooks.launchctl, uid=hooks.uid)
 
 
-def _busy(command: str) -> int:
-    return _err(f"a run is in progress; try `atelier {command}` again when it finishes")
+def _busy(command: str, exc: LockBusy) -> int:
+    reason = str(exc).split(" (lock:", 1)[0]
+    return _err(f"skipped: {reason}; try `atelier {command}` again when it finishes")
 
 
 def cmd_browser_login(args: argparse.Namespace, hooks: Hooks) -> int:
     """Under the run lock: a run's browser step uses the same Chrome profile."""
     try:
-        with run_lock(_paths(args).lock):
+        with run_lock(_paths(args).lock, holder="browser-login"):
             return hooks.browser_login(args.site, Path(args.root) / PROFILE_DIR)
-    except LockBusy:
-        return _busy("browser-login")
+    except LockBusy as exc:
+        return _busy("browser-login", exc)
 
 
 def cmd_unblock(args: argparse.Namespace, hooks: Hooks) -> int:
@@ -436,10 +437,10 @@ def cmd_unblock(args: argparse.Namespace, hooks: Hooks) -> int:
                 print(f"{item['priority']}  {item['kind']:<9}  {item['url']}")
         return 0
     try:
-        with run_lock(paths.lock):
+        with run_lock(paths.lock, holder="unblock"):
             summary = hooks.unblock(Path(args.root), paths.sources)
-    except LockBusy:
-        return _busy("unblock")
+    except LockBusy as exc:
+        return _busy("unblock", exc)
     except (OSError, ValueError) as exc:
         return _err(str(exc))
     print(json.dumps(summary, sort_keys=True))
@@ -456,7 +457,7 @@ def cmd_ingest(args: argparse.Namespace, hooks: Hooks) -> int:
         return _err(f"{directory} is not a folder")
     today, _ = _today_now()
     try:
-        with run_lock(paths.lock):
+        with run_lock(paths.lock, holder="ingest"):
             summary = ingest(
                 directory,
                 load_sources(paths.sources),
@@ -464,8 +465,8 @@ def cmd_ingest(args: argparse.Namespace, hooks: Hooks) -> int:
                 queue_path=paths.needs_human,
                 today=today,
             )
-    except LockBusy:
-        return _busy("ingest")
+    except LockBusy as exc:
+        return _busy("ingest", exc)
     except (OSError, ValueError) as exc:
         return _err(str(exc))
     if args.json:

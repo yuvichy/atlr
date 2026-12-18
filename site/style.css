@@ -129,10 +129,10 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
 .grid td.stop[data-action="star"], .grid td.stop[data-action="level"], .grid td.stop[data-action="app"],
 .grid td.stop[data-action="note"], .grid td.stop[data-action="jump"], .grid a.stop { cursor: pointer; }
 .grid th.h-star, .grid td.star { text-align: center; padding: 0; }
-td.star { color: transparent; } /* ☆ only on the cursor row; ★ always */
-td.star.on { color: var(--ink); }
-tr.sel td.star { color: var(--ink-3); }
-tr.sel td.star.on { color: var(--ink); }
+/* v7: a starred row shows a plain mono x; an unstarred cell is empty, and only the cursor row
+   previews a faint x (what x or Enter would do there). See DESIGN.md v7, "the x". */
+td.star { color: var(--ink); font-family: var(--mono); }
+tr.sel td.star:not(.on)::after { content: "x"; color: var(--faint); }
 td.name { color: var(--ink); }
 td.dept { color: var(--ink-2); }
 td.dept.mine { font-style: italic; }
@@ -159,7 +159,6 @@ td.links { text-overflow: clip; }
 
 tr.is-grey > td, tr.is-grey td .good, tr.is-grey td .cycle-value, tr.is-grey td .hit-list,
 tr.is-grey a { color: var(--ink-3); }
-tr.is-grey td.star { color: transparent; } /* ☆ only on the cursor row; ★ always */
 tr.is-grey td.star.on { color: var(--ink-3); }
 tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 
@@ -182,8 +181,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 }
 .d-body { padding: 14px 20px 32px; overflow-wrap: anywhere; }
 .d-title { font-size: 15px; font-weight: 600; margin: 0 0 2px; line-height: 1.4; }
-.d-star { color: var(--faint); font-weight: 400; }
-.d-star.on { color: var(--ink); }
+.d-star { color: var(--ink); font-weight: 400; font-family: var(--mono); }
 .d-sub { margin: 0 0 4px; color: var(--ink-2); }
 .d-sec { margin-top: 16px; }
 .d-h { margin: 0 0 4px; font-size: 12px; font-weight: 400; color: var(--ink-3); }
@@ -249,7 +247,6 @@ tr.pin-end > td { border-bottom: 1px solid var(--faint); }
 .act.stage.on { border-color: var(--ink-3); color: var(--ink); background: var(--tint); font-weight: 600; }
 /* DESIGN.md entry 5: sans for the explanation only (76 vs 65 characters at 1440 under a lens) */
 td.research { font-family: var(--sans); font-size: 13.5px; }
-tr.is-grey.sel td.star { color: var(--ink-3); }
 .grid td.notes, .grid th.h-notes { text-align: center; padding-left: 0; padding-right: 0; }
 .note-mark { color: var(--ink-2); }
 

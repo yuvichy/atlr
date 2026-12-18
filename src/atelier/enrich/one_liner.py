@@ -1,10 +1,11 @@
-"""One line per professor saying WHAT they work on, for the site's table, through the AI step.
+"""One line per professor saying what they are working on now, for the site's table (AI step).
 
 The site's People table has one flexible column, "what they work on". The profile summary is
 2-3 sentences and usually starts with the person or the lab ("The Redacted Lab studies…"), so a
 truncated summary wastes the column on a name the row already shows. This step asks the model
-to rewrite each summary as one short line, e.g. "Quantum sensing with nanoscale diamond
-defects". The answer is data only and is checked before anything is kept (``check_one_liner``):
+to write one short line about what the person is doing now, from their recent works, lab-page
+words and summary, e.g. "Diamond defects as nanoscale quantum sensors". The answer is data
+only and is checked before anything is kept (``judge_one_liner``):
 
 * Cc/Cf characters are removed, whitespace collapsed and a final full stop dropped;
 * at most ``MAX_ONE_LINER`` characters and at least two words;
@@ -12,21 +13,28 @@ defects". The answer is data only and is checked before anything is kept (``chec
   "Dr.…", "He…"): the row already says who it is. A part of the name (a whole word, any case)
   is refused when it opens the line, is capitalised, is possessive ("Redacted's") or stands
   next to another part of the name or a word like "lab" or "group"; written in lowercase
-  inside the line it is an ordinary word ("magnetic field imaging" for Professor Field).
+  inside the line it is an ordinary word ("magnetic field imaging" for Professor Field);
+* it must not open with an obvious verb ("Works on", "Studies", "Researches", "Focuses on",
+  "Is interested in"…: the column implies them), must not use hype words, and must name something beyond the
+  person's fields, departments and topic tags (a line of only those words and generic ones
+  like "research" restates what the row already shows).
 
-A refused line is stored as None with its key (so it is not asked again until the summary
-changes); the site then falls back to its own heuristic over the summary.
+An empty answer means the data had nothing specific: it is stored as None with its key, never
+filled with a generic line. A refused line is asked again once in the same batch, with the
+reason; refused again, it is stored as None with its key too (so it is not asked again until
+the inputs change). The site shows nothing for such a person rather than a generic line.
 
 The line is cached on the person's ``LabProfile`` (``one_liner``, ``one_liner_key`` = a hash of
-the name, the summary and ``RULES_VERSION``): it is regenerated only when the summary (or the
-name) changes, or once when the rules above change (bump ``RULES_VERSION`` then). One runner
-call per ``batch_size`` people (the Task 10b rules: the sandboxed runner, a nonce-delimited
-untrusted block, person ids per batch, at most ``MAX_ITEMS`` answer objects); at most ``budget``
+the name, the summary, the lab-page words, the recent works and ``RULES_VERSION``): it is
+regenerated only when those change, or once when the rules above change (bump
+``RULES_VERSION`` then). One runner call per ``batch_size`` people (the Task 10b rules: the
+sandboxed runner, a nonce-delimited untrusted block, person ids per batch, at most ``MAX_ITEMS`` answer objects); at most ``budget``
 people per run, highest fit first; one failed batch is a warning and the others go on, until
 the runner says it is unavailable (``available`` false on ``pipeline.GuardedRunner``, as after
 a usage limit): then no further batch is sent and one warning counts the rest. Prompts
-carry person ids, names, summaries and topic tags only (no URLs, no personal detail of the
-student).
+carry person ids, names, departments, fields, topic tags, summaries, lab-page words and recent
+work titles only (no URLs, no personal detail of the student). Grants are not available yet
+at this step (enrichment runs after it).
 """
 
 import hashlib
@@ -53,7 +61,7 @@ MAX_ONE_LINER = 80
 # for new or changed summaries, so the cap rarely binds.
 DEFAULT_BUDGET = 600
 DEFAULT_BATCH = 20
-RULES_VERSION = 2  # bump when check_one_liner or the prompt changes: every line is re-asked
+RULES_VERSION = 3  # bump when check_one_liner or the prompt changes: every line is re-asked
 _NAME_CONTEXT = frozenset(
     {"s", "lab", "labs", "laboratory", "group", "team", "center", "centre", "et"}
 )
@@ -64,24 +72,157 @@ _ROLE = re.compile(
 )
 
 
+# Obvious openers ("works on", "studies" are implied by the column): the line
+# must start with the substance itself.
+_OPENER = re.compile(
+    r"^(?:works?\b|working\b|worked\b|stud(?:y|ies|ying|ied)\b|research\w*|focus\w*|"
+    r"interest\w*|is\b|are\b|investigat\w*|explor\w*|examin\w*|speciali[sz]\w*|"
+    r"concentrat\w*|dedicated\b|devoted\b|expert\w*|an?\s+(?:expert|leader)\b|"
+    r"(?:the|this|our|its)\s+(?:lab|group|team|research|work)\b)",
+    re.IGNORECASE,
+)
+_HYPE = re.compile(
+    r"\b(?:cutting[- ]edge|groundbreaking|ground-breaking|pioneering|innovative|"
+    r"revolutionary|world[- ](?:class|renowned|leading)|state[- ]of[- ]the[- ]art|renowned|"
+    r"exciting|fascinating|transformative)\b",
+    re.IGNORECASE,
+)
+_STOP = frozenset(
+    [
+        "a",
+        "an",
+        "and",
+        "or",
+        "of",
+        "the",
+        "in",
+        "on",
+        "for",
+        "with",
+        "to",
+        "from",
+        "by",
+        "at",
+        "as",
+        "how",
+        "its",
+        "into",
+        "via",
+        "using",
+        "across",
+        "between",
+        "both",
+        "through",
+        "about",
+        "is",
+        "are",
+        "this",
+        "that",
+        "these",
+        "those",
+        "new",
+    ]
+)
+# Words that add nothing to a field or department name: a line made only of these and of the
+# person's tags, fields and departments says nothing the row does not already show.
+_GENERIC = frozenset(
+    [
+        "research",
+        "work",
+        "works",
+        "working",
+        "study",
+        "studies",
+        "topic",
+        "topics",
+        "area",
+        "areas",
+        "field",
+        "fields",
+        "various",
+        "related",
+        "including",
+        "aspect",
+        "aspects",
+        "interest",
+        "interests",
+        "general",
+        "broad",
+        "department",
+        "committee",
+        "institute",
+        "school",
+        "center",
+        "centre",
+        "program",
+        "programme",
+        "member",
+        "members",
+    ]
+)
+
+
+def _stem(word: str) -> str:
+    w = word.casefold().removesuffix("'s").removesuffix("’s")
+    if len(w) > 4 and w.endswith("ies"):
+        return w[:-3] + "y"
+    if len(w) > 3 and w.endswith("s") and not w.endswith("ss"):
+        return w[:-1]
+    return w
+
+
+def _content_words(text: str) -> set[str]:
+    words = {_stem(w) for w in re.findall(r"[^\W\d_]+(?:['’]s)?", text)}
+    return {w for w in words if len(w) > 1 and w not in _STOP and w not in _GENERIC}
+
+
+def _field_words(item: Opportunity, profile: LabProfile | None) -> set[str]:
+    names = [*item.fields, *item.departments, *(profile.tags if profile else ())]
+    return _content_words(" ".join(names))
+
+
 def _name_parts(item: Opportunity) -> list[str]:
     name = item.contact_name or item.title
     return [w.casefold() for w in re.findall(r"[^\W\d_]{2,}", name)]
 
 
-def check_one_liner(value: object, item: Opportunity) -> str | None:
-    """The tidied line when it is usable for ``item`` (see the module rules), else None."""
+def judge_one_liner(
+    value: object, item: Opportunity, profile: LabProfile | None = None
+) -> tuple[str | None, str | None]:
+    """``(line, None)`` when the tidied line is usable for ``item`` (see the module rules);
+    ``(None, None)`` for an empty answer (the model found nothing specific: no line, no retry);
+    ``(None, reason)`` when it is refused, ``reason`` saying why (for the one retry)."""
     if not isinstance(value, str):
-        return None
+        return None, (None if value is None else "not text")
     text = _display(value, MAX_ONE_LINER * 4)
     if text is None:
-        return None
+        return None, None
     text = text.rstrip(". ").strip()
-    if len(text) > MAX_ONE_LINER or len(text.split()) < 2 or _ROLE.match(text):
-        return None
-    if _names_the_person(text, set(_name_parts(item))):
-        return None
-    return text
+    if not text:
+        return None, None
+    if len(text) > MAX_ONE_LINER:
+        return None, f"longer than {MAX_ONE_LINER} characters"
+    if len(text.split()) < 2:
+        return None, "a single word says nothing"
+    if _ROLE.match(text) or _names_the_person(text, set(_name_parts(item))):
+        return None, "names the person or opens with a role or a pronoun"
+    if _OPENER.match(text):
+        return (
+            None,
+            'opens with an obvious verb ("Works on", "Studies"...): start with the substance',
+        )
+    if _HYPE.search(text):
+        return None, "hype words"
+    if not _content_words(text) - _field_words(item, profile):
+        return None, "only restates the field, department or topic tags"
+    return text, None
+
+
+def check_one_liner(
+    value: object, item: Opportunity, profile: LabProfile | None = None
+) -> str | None:
+    """The tidied line when it is usable for ``item`` (see the module rules), else None."""
+    return judge_one_liner(value, item, profile)[0]
 
 
 def _names_the_person(text: str, parts: set[str]) -> bool:
@@ -98,10 +239,17 @@ def _names_the_person(text: str, parts: set[str]) -> bool:
 
 
 def one_liner_key(item: Opportunity, profile: LabProfile) -> str:
-    """Stable hash of what the line is written from (the person's name and summary) and of
-    the rules it is checked by."""
+    """Stable hash of what the line is written from (the person's name, summary, lab-page
+    words and recent works) and of the rules it is checked by."""
     body = json.dumps(
-        [item.contact_name or item.title, profile.summary, RULES_VERSION], ensure_ascii=False
+        [
+            item.contact_name or item.title,
+            profile.summary,
+            profile.own_words,
+            sorted(item.recent_works),
+            RULES_VERSION,
+        ],
+        ensure_ascii=False,
     )
     return hashlib.sha256(body.encode()).hexdigest()[:16]
 
@@ -109,29 +257,108 @@ def one_liner_key(item: Opportunity, profile: LabProfile) -> str:
 SCHEMA = f"""Return ONLY a JSON array, with no prose before or after it: one object per person,
 with exactly these keys:
   "id": the person's id, copied exactly from the data block
-  "one_liner": at most {MAX_ONE_LINER} characters saying WHAT the person works on, as a noun
-               phrase or a short clause, e.g. "Quantum sensing with nanoscale diamond defects".
-               Never include their name, the lab's name, a pronoun or a role ("Professor",
-               "Dr."). No full stop at the end. Use only facts in the summary."""
+  "one_liner": at most {MAX_ONE_LINER} characters (aim for about 80), or "" (see below)."""
+
+RULES = """What a good line says: what the person is doing NOW, as specifically as the data allows.
+Prefer, in this order, the recent paper titles ("recent_works"), the projects on their lab
+page ("lab_page"), then the summary. Name concrete things: a system, organism, method,
+question or finding. Good: "Diamond defects as nanoscale quantum sensors"; "How mice decide
+when to stop foraging, from recordings in orbitofrontal cortex"; "Cheaper error correction
+for neutral-atom quantum computers".
+Rules:
+- Start with the substance. Never open with "Works on", "Studies", "Researches", "Focuses
+  on", "Is interested in", "Investigates", "Explores", "Specializes in", "Research on",
+  "Their research" or the like: the column already means "what they work on".
+- Never just restate their field, department or topic tags ("computational neuroscience",
+  "neurobiology", "calcium imaging and decision making"): the table shows those already. The
+  line must add something more specific than "departments", "fields" and "topics".
+- Plain words, no hype ("cutting-edge", "pioneering", "innovative").
+- Never include their name, the lab's name, a pronoun or a role ("Professor", "Dr."). No full
+  stop at the end. Use only facts in the data block.
+- If the data has nothing more specific than the field, return "" for that person. An empty
+  line is much better than a generic one."""
 
 
-def _prompt(batch: Sequence[tuple[Opportunity, LabProfile]]) -> str:
-    people = [
-        {
-            "id": item.id,
-            "name": _remove_emails(item.contact_name or item.title),
-            "summary": _remove_emails(profile.summary or ""),
-            "topics": list(profile.tags),
-        }
-        for item, profile in batch
-    ]
+def _person(
+    item: Opportunity, profile: LabProfile, refused: tuple[str, str] | None = None
+) -> dict[str, Any]:
+    person: dict[str, Any] = {
+        "id": item.id,
+        "name": _remove_emails(item.contact_name or item.title),
+        "departments": list(item.departments),
+        "fields": list(item.fields),
+        "topics": list(profile.tags),
+        "summary": _remove_emails(profile.summary or ""),
+        "lab_page": _remove_emails(profile.own_words or ""),
+        "recent_works": [_remove_emails(w) for w in item.recent_works],
+    }
+    if refused is not None:
+        person["refused_line"], person["refused_because"] = refused
+    return person
+
+
+def _prompt(
+    batch: Sequence[tuple[Opportunity, LabProfile]],
+    refused: dict[str, tuple[str, str]] | None = None,
+) -> str:
+    refused = refused or {}
+    people = [_person(item, profile, refused.get(item.id)) for item, profile in batch]
     data = json.dumps(people, indent=1, ensure_ascii=False)
+    retry = (
+        '\n\nYour earlier line for each person below was refused; "refused_because" says '
+        'why. Write a better one, or "" if the data has nothing specific.'
+        if refused
+        else ""
+    )
     return (
         "You write one-line research descriptions of University of Chicago professors for a "
-        "table a first-year student scans. For each person in the data block below, rewrite "
-        "the summary as one short line. Do not search the web.\n\n"
+        "table a first-year student scans. For each person in the data block below, write one "
+        f"short line. Do not search the web.\n\n{RULES}{retry}\n\n"
         f"{SCHEMA}\n\n{_untrusted_block(data)}"
     )
+
+
+Judged = tuple[str | None, str | None, str]  # (line, refusal reason, the answer as given)
+
+
+def _ask(
+    runner: Runner,
+    batch: Sequence[tuple[Opportunity, LabProfile]],
+    refused: dict[str, tuple[str, str]],
+    label: str,
+    warnings: list[str],
+) -> dict[str, Judged] | None:
+    """Judged answers by person id, or None when the call failed or gave no JSON list."""
+    try:
+        output = runner(_prompt(batch, refused))
+    except RunnerError as exc:
+        warnings.append(f"{label}: AI one-liners failed: {exc}; {len(batch)} people left out")
+        return None
+    entries = _parse_json_list(output)
+    if entries is None:
+        warnings.append(f"{label}: AI output was not a JSON list; {len(batch)} people left out")
+        return None
+    if len(entries) > MAX_ITEMS:
+        warnings.append(f"{label}: AI returned {len(entries)} objects; truncated to {MAX_ITEMS}")
+        entries = entries[:MAX_ITEMS]
+    requested = {item.id: (item, profile) for item, profile in batch}
+    found: dict[str, Judged] = {}
+    bad = 0
+    for entry in entries:
+        obj: dict[str, Any] = entry if isinstance(entry, dict) else {}
+        key = obj.get("id")
+        if not isinstance(key, str) or key not in requested or key in found:
+            bad += 1
+            continue
+        raw = obj.get("one_liner")
+        line, reason = judge_one_liner(raw, *requested[key])
+        given = _display(raw, MAX_ONE_LINER * 4) if isinstance(raw, str) else None
+        found[key] = (line, reason, given or "")
+    if bad:
+        warnings.append(
+            f"{label}: {bad} AI objects with an unknown, repeated or missing id dropped"
+        )
+    return found
 
 
 def _batch(
@@ -140,44 +367,27 @@ def _batch(
     number: int,
     warnings: list[str],
 ) -> dict[str, str | None]:
-    """Answers by person id: the checked line, or None when it was refused."""
+    """Answers by person id: the checked line, or None when it was empty or refused. A
+    refused line is asked again once, with the reason, while the runner is available."""
     label = f"{LABEL} batch {number}"
-    try:
-        output = runner(_prompt(batch))
-    except RunnerError as exc:
-        warnings.append(f"{label}: AI one-liners failed: {exc}; {len(batch)} people left out")
+    found = _ask(runner, batch, {}, label, warnings)
+    if found is None:
         return {}
-    entries = _parse_json_list(output)
-    if entries is None:
-        warnings.append(f"{label}: AI output was not a JSON list; {len(batch)} people left out")
-        return {}
-    if len(entries) > MAX_ITEMS:
-        warnings.append(f"{label}: AI returned {len(entries)} objects; truncated to {MAX_ITEMS}")
-        entries = entries[:MAX_ITEMS]
-    requested = {item.id: item for item, _ in batch}
-    found: dict[str, str | None] = {}
-    bad = 0
-    for entry in entries:
-        obj: dict[str, Any] = entry if isinstance(entry, dict) else {}
-        key = obj.get("id")
-        if not isinstance(key, str) or key not in requested or key in found:
-            bad += 1
-            continue
-        found[key] = check_one_liner(obj.get("one_liner"), requested[key])
-    if bad:
+    refused = {pid: (given, reason) for pid, (_, reason, given) in found.items() if reason}
+    if refused and getattr(runner, "available", True):
+        again = [(i, p) for i, p in batch if i.id in refused]
+        retried = _ask(runner, again, refused, f"{label} retry", warnings) or {}
+        found.update(retried)
+    still = sum(1 for _, reason, _ in found.values() if reason)
+    if still:
         warnings.append(
-            f"{label}: {bad} AI objects with an unknown, repeated or missing id dropped"
-        )
-    refused = sum(1 for v in found.values() if v is None)
-    if refused:
-        warnings.append(
-            f"{label}: {refused} one-liners refused (too long, a name or a role in them); "
-            "the site shows its own line"
+            f"{label}: {still} one-liners refused (generic, too long, a name or a role in "
+            "them) after one retry; left empty"
         )
     missing = len(batch) - len(found)
     if missing:
         warnings.append(f"{label}: {missing} of {len(batch)} people missing from AI output")
-    return found
+    return {pid: line for pid, (line, _, _) in found.items()}
 
 
 def write_one_liners(

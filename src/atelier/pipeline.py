@@ -98,6 +98,7 @@ from atelier.collectors.programs import LABEL as PROGRAMS_LABEL
 from atelier.collectors.programs import follow_program_pages, link_own_pages
 from atelier.collectors.public import Source, collect_public, enrich_contacts, load_sources
 from atelier.enrich.connections import apply_connections
+from atelier.enrich.digest import LABEL as DIGEST_LABEL
 from atelier.enrich.digest import digest_people
 from atelier.enrich.grants import collect_grants
 from atelier.enrich.prestige import apply_prestige
@@ -135,11 +136,22 @@ MAX_CONSECUTIVE_AI_FAILURES = 2
 _BACKFILL = re.compile(re.escape(BACKFILL_WARNING).replace(r"\{n\}", r"\d+"))
 
 
+AI_UNAVAILABLE = "AI step unavailable"
+
+
 def _stale_after_backfill(warning: str) -> bool:
     """Saved run warnings a profile backfill supersedes: the "not yet profiled" count and the
-    run's own profile-step warnings (e.g. batches lost to a usage limit); the backfill
-    reports its own."""
-    return bool(_BACKFILL.fullmatch(warning)) or warning.startswith(PROFILES_LABEL)
+    run's own profile- and digest-step warnings (e.g. batches lost to a usage limit, people
+    without a profile or digest); the backfill makes profiles and digests and reports its
+    own."""
+    return bool(_BACKFILL.fullmatch(warning)) or warning.startswith((PROFILES_LABEL, DIGEST_LABEL))
+
+
+def _stale_after_ai_backfill(warning: str) -> bool:
+    """As ``_stale_after_backfill``, plus the run's "AI step unavailable" line: a backfill in
+    which the AI answered shows the AI works again. (A discovery that did not run stays in the
+    failed sources.)"""
+    return _stale_after_backfill(warning) or warning.startswith(AI_UNAVAILABLE)
 
 
 def _stale_link_summary(warning: str) -> bool:
@@ -804,6 +816,8 @@ def _collect_ai(run: _Run, hintless: list[Source]) -> None:
     run.step(FULL_STEPS[8])
     if not run.ai.available:
         run.unavailable.add(DISCOVERY)
+        if run.ai.enabled:  # the AI failed before discovery: it did not run
+            _add(run.failed, AI_SOURCE)
         return
     before = run.ai.failures
     known = _known_urls(run.items)
@@ -843,13 +857,15 @@ def _count_people(run: _Run, source: Source, found: list[Opportunity]) -> None:
 
 
 def _ai_unavailable(run: _Run) -> None:
+    """One warning when the AI guard tripped. "AI discovery" is a failed source only when
+    discovery itself failed or did not run (``_collect_ai``), not when a later step hit the
+    limit."""
     if run.ai.reason is None or not run.ai.enabled:
         return
-    _add(run.failed, AI_SOURCE)
     run.warnings.append(
-        f"AI step unavailable ({run.ai.reason}); listserv extraction, discovery, profiles and "
-        "digest were skipped for the rest of this run. Check that `claude` is installed and "
-        "signed in."
+        f"{AI_UNAVAILABLE} ({run.ai.reason}); the AI steps after that point (of listserv "
+        "extraction, discovery, profiles and digest) were skipped for the rest of this run. "
+        "Check that `claude` is installed and signed in."
     )
 
 
@@ -1190,7 +1206,9 @@ def run_light(paths: Paths, env: Env) -> Path:
 
 
 def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
-    """Backfill deep profiles (no other collection), then regenerate the site."""
+    """Backfill deep profiles and their digests (no other collection), then regenerate the
+    site; the run's stale profile, digest and (when the AI answered) AI-unavailable warnings
+    are replaced by the backfill's own."""
     today = env.today
     ai = GuardedRunner(env.runner)
     if not ai.available:
@@ -1213,6 +1231,16 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
         blocked_hosts=blocked_hosts(sources),
         warnings=warnings,
     )
+    env.log("enrich: digest")
+    items, cache = digest_people(
+        ai,
+        items,
+        cache,
+        today,
+        profile=profile,
+        budget=budget if ai.available else 0,
+        warnings=warnings,
+    )
     env.log("enrich: prestige")
     items = apply_prestige(items)
     env.log("rank")
@@ -1223,9 +1251,7 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
     failed: list[str] = []
     if ai.failures and not ai.successes:
         failed.append(AI_SOURCE)
-        warnings.append(
-            f"AI step unavailable ({ai.reason or 'every call failed'}); no profiles made"
-        )
+        warnings.append(f"{AI_UNAVAILABLE} ({ai.reason or 'every call failed'}); no profiles made")
     env.log("write site")
     index, _ = regenerate_site(
         paths,
@@ -1234,6 +1260,6 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
         today=today,
         now=env.now,
         failed=failed,
-        drop=_stale_after_backfill,
+        drop=_stale_after_ai_backfill if ai.successes else _stale_after_backfill,
     )
     return index

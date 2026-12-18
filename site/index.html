@@ -28,13 +28,14 @@
     </span>
   </div>
   <div class="toolbar" id="toolbar" data-tb-row="1" role="toolbar" aria-label="Views and tools">
-    <div class="tabs" role="tablist" aria-label="Views">
-      <button id="tab-people" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="true" aria-controls="panel-people">People <span class="tab-n" id="count-people"></span></button>
-      <button id="tab-deadlines" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-deadlines">Deadlines <span class="tab-n" id="count-deadlines"></span></button>
-      <button id="tab-starred" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-starred">Starred <span class="tab-n" id="count-starred"></span></button>
+    <div class="tabs" role="tablist" aria-label="Pages (number keys 1 to 6)">
+      <button id="tab-people" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="true" aria-controls="panel-people" aria-keyshortcuts="1"><span class="tab-k" aria-hidden="true">1</span> People <span class="tab-n" id="count-people"></span></button>
+      <button id="tab-deadlines" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-deadlines" aria-keyshortcuts="2"><span class="tab-k" aria-hidden="true">2</span> Deadlines <span class="tab-n" id="count-deadlines"></span></button>
+      <button id="tab-starred" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-starred" aria-keyshortcuts="3"><span class="tab-k" aria-hidden="true">3</span> Starred <span class="tab-n" id="count-starred"></span></button>
+      <button id="tab-status" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-status" aria-keyshortcuts="4"><span class="tab-k" aria-hidden="true">4</span> Status <span class="tab-n" id="count-status"></span></button>
       <span class="vsep" aria-hidden="true"></span>
-      <button id="tab-new" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-new">New <span class="tab-n" id="count-new"></span></button>
-      <button id="tab-coverage" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-coverage">Coverage</button>
+      <button id="tab-new" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-new" aria-keyshortcuts="5"><span class="tab-k" aria-hidden="true">5</span> New <span class="tab-n" id="count-new"></span></button>
+      <button id="tab-coverage" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-coverage" aria-keyshortcuts="6"><span class="tab-k" aria-hidden="true">6</span> Coverage</button>
     </div>
     <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search names, topics, notes" aria-label="Search"></label>
     <button id="sort" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort">sort</button>
@@ -48,6 +49,7 @@
     <section id="panel-people" class="panel" role="tabpanel" aria-labelledby="tab-people"></section>
     <section id="panel-deadlines" class="panel" role="tabpanel" aria-labelledby="tab-deadlines" hidden></section>
     <section id="panel-starred" class="panel" role="tabpanel" aria-labelledby="tab-starred" hidden></section>
+    <section id="panel-status" class="panel" role="tabpanel" aria-labelledby="tab-status" hidden></section>
     <section id="panel-new" class="panel" role="tabpanel" aria-labelledby="tab-new" hidden></section>
     <section id="panel-coverage" class="panel" role="tabpanel" aria-labelledby="tab-coverage" hidden></section>
   </div>
@@ -96,7 +98,8 @@
       <dt>o</dt><dd>sort by the column the cursor is in; again reverses. Clicking a header does the same.</dd>
       <dt>p</dt><dd>starred rows first (on) or sorted with the rest (off)</dd>
       <dt>[ ] · 0 · e</dt><dd>previous / next topic filter · all (no filter) · edit the current filter (or make one)</dd>
-      <dt>1 2 3 · Tab</dt><dd>People · Deadlines · Starred · Tab steps through the views</dd>
+      <dt>1 – 6 · Tab</dt><dd>the pages, numbered on their tabs: 1 People · 2 Deadlines · 3 Starred · 4 Status · 5 New · 6 Coverage (⌘1–⌘6 in the Mac app) · Tab steps through them</dd>
+      <dt>j k</dt><dd>on Status: j ↓ next section, k ↑ previous; the rail on the left marks where you are · c copies the path on the row</dd>
       <dt>s</dt><dd>advance the status (people: interested → emailed → replied; deadlines: planning → applied → interview → decision); the panel sets any stage directly</dd>
       <dt>t</dt><dd>in Deadlines: also list talks on your topic filters (off by default)</dd>
       <dt>n · x</dt><dd>write a note · not for me (greys the row and moves it to the bottom; nothing is hidden)</dd>

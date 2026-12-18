@@ -1,0 +1,427 @@
+// Atelier: a Dock app that shows the local research-atelier site (atelier serve) in its own
+// window. Only http://127.0.0.1:8765 loads inside; other http(s) links go to the default
+// browser. No JavaScript bridge, no file:// access, no network beyond localhost (ATS allows
+// local networking only).
+
+import AppKit
+import WebKit
+
+let siteURL = URL(string: "http://127.0.0.1:8765/")!
+let serveLabel = "com.atelier.serve"
+
+/// True only for the local site: plain http on 127.0.0.1, port 8765.
+func isSite(_ url: URL) -> Bool {
+    url.scheme == "http" && url.host == "127.0.0.1" && url.port == 8765
+}
+
+/// True for links that belong in the default browser (http/https elsewhere, or mailto).
+func isExternal(_ url: URL) -> Bool {
+    guard let scheme = url.scheme?.lowercased() else { return false }
+    if scheme == "mailto" { return true }
+    return (scheme == "http" || scheme == "https") && url.host != nil && !isSite(url)
+}
+
+/// Hands a link to the default browser. With `background`, the browser is not brought to the
+/// front (the site's ⌘-click / ⌘⏎ "background tab").
+@MainActor
+func openExternally(_ url: URL, background: Bool) {
+    let config = NSWorkspace.OpenConfiguration()
+    config.activates = !background
+    NSWorkspace.shared.open(url, configuration: config, completionHandler: nil)
+}
+
+/// A calm built-in notice shown when the server cannot be reached. Native views, so it needs
+/// no page, no script and no bridge.
+@MainActor
+final class OfflineView: NSView {
+    let retry = NSButton(title: "Retry", target: nil, action: nil)
+    private let detail = NSTextField(wrappingLabelWithString: "")
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.white.cgColor
+
+        let title = NSTextField(labelWithString: "Atelier isn't running right now")
+        title.font = NSFont.monospacedSystemFont(ofSize: 15, weight: .semibold)
+        title.textColor = NSColor(srgbRed: 0x2b / 255, green: 0x2b / 255, blue: 0x2b / 255, alpha: 1)
+
+        detail.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        detail.textColor = NSColor(srgbRed: 0x66 / 255, green: 0x66 / 255, blue: 0x66 / 255, alpha: 1)
+        detail.alignment = .center
+        detail.preferredMaxLayoutWidth = 460
+
+        retry.bezelStyle = .rounded
+        retry.keyEquivalent = "\r"
+
+        let stack = NSStackView(views: [title, detail, retry])
+        stack.orientation = .vertical
+        stack.alignment = .centerX
+        stack.spacing = 14
+        stack.setCustomSpacing(22, after: detail)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.centerXAnchor.constraint(equalTo: centerXAnchor),
+            stack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            stack.widthAnchor.constraint(lessThanOrEqualToConstant: 480),
+        ])
+        setMessage(nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    func setMessage(_ reason: String?) {
+        var text = "The local server at 127.0.0.1:8765 didn't answer. "
+            + "It usually starts by itself at login; you can also run `atelier serve` in the "
+            + "repository folder."
+        if let reason { text += "\n\n(\(reason))" }
+        detail.stringValue = text
+    }
+}
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
+    WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate
+{
+    private var window: NSWindow!
+    private var webView: WKWebView!
+    private var offline: OfflineView!
+    private var kickedServer = false
+    private var waitingForServer = false
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        NSApp.mainMenu = buildMenu()
+
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .default()  // keeps the site's localStorage between launches
+        config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        webView = WKWebView(frame: .zero, configuration: config)
+        webView.navigationDelegate = self
+        webView.uiDelegate = self
+        webView.allowsBackForwardNavigationGestures = false
+        webView.allowsMagnification = true
+        webView.autoresizingMask = [.width, .height]
+
+        offline = OfflineView(frame: .zero)
+        offline.autoresizingMask = [.width, .height]
+        offline.retry.target = self
+        offline.retry.action = #selector(retry(_:))
+        offline.isHidden = true
+
+        let content = NSView(frame: NSRect(x: 0, y: 0, width: 1440, height: 900))
+        webView.frame = content.bounds
+        offline.frame = content.bounds
+        content.addSubview(webView)
+        content.addSubview(offline)
+
+        window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
+            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            backing: .buffered, defer: false)
+        window.title = "Atelier"
+        window.contentView = content
+        window.minSize = NSSize(width: 720, height: 420)
+        window.isReleasedWhenClosed = false
+        window.delegate = self
+        window.tabbingMode = .disallowed
+        window.center()
+        window.setFrameAutosaveName("AtelierMainWindow")  // restores and remembers size/position
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(webView)
+
+        load()
+    }
+
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if !hasVisibleWindows { showWindow() }
+        return true
+    }
+
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if window.isVisible && offline.isHidden { window.makeFirstResponder(webView) }
+    }
+
+    private func showWindow() {
+        window.makeKeyAndOrderFront(nil)
+        window.makeFirstResponder(offline.isHidden ? webView : offline.retry)
+    }
+
+    // MARK: loading and the server-down path
+
+    private func load() {
+        webView.load(URLRequest(url: siteURL, cachePolicy: .reloadRevalidatingCacheData,
+                                timeoutInterval: 10))
+    }
+
+    @objc func reload(_ sender: Any?) {
+        if !offline.isHidden || webView.url == nil || !isSite(webView.url!) {
+            retry(sender)
+        } else {
+            webView.reload()
+        }
+    }
+
+    @objc func retry(_ sender: Any?) {
+        offline.retry.isEnabled = false
+        load()
+    }
+
+    @objc func showWindowAction(_ sender: Any?) { showWindow() }
+
+    private func showOffline(_ error: Error) {
+        offline.setMessage(error.localizedDescription)
+        offline.retry.isEnabled = true
+        offline.isHidden = false
+        webView.isHidden = true
+        window.makeFirstResponder(offline.retry)
+    }
+
+    /// Runs `launchctl kickstart gui/$UID/com.atelier.serve` once per launch (starts the job
+    /// if it is loaded but not running; never restarts a running one).
+    private func kickstartServer() {
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
+        task.arguments = ["kickstart", "gui/\(getuid())/\(serveLabel)"]
+        task.standardOutput = FileHandle.nullDevice
+        task.standardError = FileHandle.nullDevice
+        try? task.run()
+    }
+
+    private func isConnectionError(_ error: Error) -> Bool {
+        let ns = error as NSError
+        guard ns.domain == NSURLErrorDomain else { return false }
+        return [NSURLErrorCannotConnectToHost, NSURLErrorTimedOut,
+                NSURLErrorNetworkConnectionLost, NSURLErrorCannotFindHost,
+                NSURLErrorNotConnectedToInternet, NSURLErrorBadServerResponse]
+            .contains(ns.code)
+    }
+
+    private func handleLoadFailure(_ error: Error) {
+        let ns = error as NSError
+        // A navigation we cancelled ourselves (external link, download) is not a failure.
+        if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
+        if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return }  // frame load interrupted
+        if isConnectionError(error) && !kickedServer {
+            kickedServer = true
+            waitingForServer = true
+            kickstartServer()
+            pollServer(attempt: 0, lastError: error)
+            return
+        }
+        if waitingForServer { return }
+        showOffline(error)
+    }
+
+    /// After the kickstart, gives the server a few seconds to come up before showing the notice.
+    private func pollServer(attempt: Int, lastError: Error) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+            guard let self else { return }
+            var request = URLRequest(url: siteURL, cachePolicy: .reloadIgnoringLocalCacheData,
+                                     timeoutInterval: 2)
+            request.httpMethod = "HEAD"
+            URLSession.shared.dataTask(with: request) { _, response, error in
+                let up = (response as? HTTPURLResponse) != nil && error == nil
+                Task { @MainActor in
+                    if up {
+                        self.waitingForServer = false
+                        self.load()
+                    } else if attempt < 5 {
+                        self.pollServer(attempt: attempt + 1, lastError: error ?? lastError)
+                    } else {
+                        self.waitingForServer = false
+                        self.showOffline(error ?? lastError)
+                    }
+                }
+            }.resume()
+        }
+    }
+
+    // MARK: WKNavigationDelegate
+
+    func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+                 decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
+        guard let url = navigationAction.request.url else { return decisionHandler(.cancel) }
+        // Never read navigationAction.sourceFrame.request: WebKit hands back a nil request for
+        // the app's own first load, and bridging it to URLRequest traps.
+        if navigationAction.shouldPerformDownload {
+            // The site's export: a blob: URL it made itself ("blob:http://127.0.0.1:8765/<id>"),
+            // saved to ~/Downloads.
+            let origin = url.scheme == "blob"
+                ? URL(string: String(url.absoluteString.dropFirst("blob:".count))) : nil
+            let ok = origin.map(isSite) ?? isSite(url)
+            return decisionHandler(ok ? .download : .cancel)
+        }
+        if isSite(url) { return decisionHandler(.allow) }
+        if isExternal(url) && navigationAction.navigationType == .linkActivated {
+            openExternally(url, background: navigationAction.modifierFlags.contains(.command))
+        }
+        decisionHandler(.cancel)  // nothing else loads inside the app
+    }
+
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction,
+                 didBecome download: WKDownload) {
+        download.delegate = self
+    }
+
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        offline.isHidden = true
+        webView.isHidden = false
+        if window.isKeyWindow || window.isVisible { window.makeFirstResponder(webView) }
+    }
+
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!,
+                 withError error: Error) {
+        handleLoadFailure(error)
+    }
+
+    func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+        handleLoadFailure(error)
+    }
+
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        load()
+    }
+
+    // MARK: WKUIDelegate (target=_blank links, file picker)
+
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction,
+                 windowFeatures: WKWindowFeatures) -> WKWebView? {
+        // The site opens every outside link with target=_blank. They never get a window here:
+        // http(s) and mailto go to the default browser, ⌘-click / ⌘⏎ without focusing it.
+        if let url = navigationAction.request.url {
+            if isExternal(url) {
+                openExternally(url, background: navigationAction.modifierFlags.contains(.command))
+            } else if isSite(url) {
+                webView.load(URLRequest(url: url))
+            }
+        }
+        return nil
+    }
+
+    func webView(_ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters,
+                 initiatedByFrame frame: WKFrameInfo,
+                 completionHandler: @escaping @MainActor ([URL]?) -> Void) {
+        // The site's "import" button: a normal file picker, only for the user's chosen file.
+        let panel = NSOpenPanel()
+        panel.canChooseFiles = true
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = parameters.allowsMultipleSelection
+        panel.beginSheetModal(for: window) { response in
+            completionHandler(response == .OK ? panel.urls : nil)
+        }
+    }
+
+    // MARK: WKDownloadDelegate (the site's export)
+
+    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse,
+                  suggestedFilename: String,
+                  completionHandler: @escaping @MainActor (URL?) -> Void) {
+        let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        var name = (suggestedFilename as NSString).lastPathComponent
+        // Only plain data files: anything else (no name, a dotfile, .app, .command...) becomes
+        // atelier-export.json.
+        let allowedExtensions: Set<String> = ["json", "csv", "txt"]
+        if name.hasPrefix(".")
+            || !allowedExtensions.contains((name as NSString).pathExtension.lowercased()) {
+            name = "atelier-export.json"
+        }
+        let base = (name as NSString).deletingPathExtension
+        let ext = (name as NSString).pathExtension
+        var target = downloads.appendingPathComponent(name)
+        var n = 2
+        while FileManager.default.fileExists(atPath: target.path) {
+            target = downloads.appendingPathComponent("\(base) \(n).\(ext)")
+            n += 1
+        }
+        completionHandler(target)
+    }
+
+    // MARK: NSWindowDelegate
+
+    func windowDidBecomeKey(_ notification: Notification) {
+        if offline.isHidden { window.makeFirstResponder(webView) }
+    }
+
+    // MARK: menu
+
+    private func buildMenu() -> NSMenu {
+        let main = NSMenu()
+
+        func submenu(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+            let holder = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+            let menu = NSMenu(title: title)
+            items.forEach(menu.addItem)
+            holder.submenu = menu
+            return holder
+        }
+        func item(_ title: String, _ action: Selector?, _ key: String,
+                  _ mods: NSEvent.ModifierFlags = .command, target: AnyObject? = nil) -> NSMenuItem {
+            let it = NSMenuItem(title: title, action: action, keyEquivalent: key)
+            it.keyEquivalentModifierMask = mods
+            it.target = target
+            return it
+        }
+
+        let services = NSMenu()
+        let servicesItem = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
+        servicesItem.submenu = services
+        NSApp.servicesMenu = services
+
+        main.addItem(submenu("Atelier", [
+            item("About Atelier", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+            .separator(),
+            servicesItem,
+            .separator(),
+            item("Hide Atelier", #selector(NSApplication.hide(_:)), "h"),
+            item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h",
+                 [.command, .option]),
+            item("Show All", #selector(NSApplication.unhideAllApplications(_:)), ""),
+            .separator(),
+            item("Quit Atelier", #selector(NSApplication.terminate(_:)), "q"),
+        ]))
+        main.addItem(submenu("File", [
+            item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
+        ]))
+        main.addItem(submenu("Edit", [
+            item("Undo", Selector(("undo:")), "z"),
+            item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+            .separator(),
+            item("Cut", #selector(NSText.cut(_:)), "x"),
+            item("Copy", #selector(NSText.copy(_:)), "c"),
+            item("Paste", #selector(NSText.paste(_:)), "v"),
+            item("Paste and Match Style", #selector(NSTextView.pasteAsPlainText(_:)), "v",
+                 [.command, .option, .shift]),
+            item("Delete", #selector(NSText.delete(_:)), ""),
+            item("Select All", #selector(NSText.selectAll(_:)), "a"),
+        ]))
+        main.addItem(submenu("View", [
+            item("Reload", #selector(reload(_:)), "r", target: self),
+            .separator(),
+            item("Actual Size", #selector(WKWebView.resetMagnification(_:)), "0"),
+            .separator(),
+            item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f",
+                 [.command, .control]),
+        ]))
+        let windowMenu = submenu("Window", [
+            item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
+            item("Zoom", #selector(NSWindow.performZoom(_:)), ""),
+            .separator(),
+            item("Atelier", #selector(showWindowAction(_:)), "1", target: self),
+        ])
+        NSApp.windowsMenu = windowMenu.submenu
+        main.addItem(windowMenu)
+        return main
+    }
+}
+
+extension WKWebView {
+    @objc func resetMagnification(_ sender: Any?) { magnification = 1.0 }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()

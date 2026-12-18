@@ -12,6 +12,7 @@ from datetime import date
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from atelier.models import (
     UNDERGRAD_POLICIES,
@@ -28,6 +29,7 @@ from atelier.models import (
     canonical_url,
     make_opportunity,
 )
+from atelier.normalize import title_words
 
 STATE_VERSION = 1
 MAX_FORMER_IDS = 16  # aliases kept per item (newest first)
@@ -447,6 +449,35 @@ def _compatible(prev: Opportunity, cur: Opportunity) -> bool:
     return not (dated and prev.deadline != cur.deadline)
 
 
+_RETITLE_MIN_WORDS = 3
+
+
+def _hosts(item: Opportunity) -> set[str]:
+    return {h for u in item.source_urls if (h := (urlsplit(u).hostname or "").lower())}
+
+
+def _retitled_copy(prev: Opportunity, current: list[Opportunity]) -> int | None:
+    """The index of the one current item that a stale AI item is an earlier copy of, if any.
+
+    The AI words a title differently from run to run, which changes the id, so last run's copy
+    would be carried as stale beside this run's. Conservative: only an AI-found non-lab item
+    that is not dismissed, and only when exactly one current non-lab item shares a site and the
+    exact date with it and one title's significant words (at least three) contain the other's.
+    """
+    if prev.origin != "ai" or prev.type is OppType.LAB or prev.status is Status.DISMISSED:
+        return None
+    words = set(title_words(prev.title))
+    hosts = _hosts(prev)
+    found: list[int] = []
+    for ci, c in enumerate(current):
+        if c.type is OppType.LAB or c.deadline != prev.deadline or not hosts & _hosts(c):
+            continue
+        other = set(title_words(c.title))
+        if min(len(words), len(other)) >= _RETITLE_MIN_WORDS and (words <= other or other <= words):
+            found.append(ci)
+    return found[0] if len(found) == 1 else None
+
+
 def _former_ids(prev: Opportunity, cur: Opportunity) -> tuple[str, ...]:
     """The ids ``cur`` was known by before: the matched previous item's id (when it differs)
     and its own former ids, newest first, never ``cur.id``, capped at ``MAX_FORMER_IDS``."""
@@ -476,7 +507,8 @@ def carry_over(
     id changed, so tracking keyed by an old id can follow the item (``_former_ids``). Dismissed (by
     id, by a former id or via the matched previous item) always wins. A previous item whose id
     is a current item's former id (a merged duplicate) is not carried on its own. Current items are never stale.
-    Unmatched previous items are handled by ``_vanished``. Order: current items as given,
+    Unmatched previous items are handled by ``_vanished``; a stale one that is an earlier AI
+    wording of a current item (``_retitled_copy``) becomes that item's former id instead. Order: current items as given,
     then vanished items in previous order.
     """
     skip = {f"{space}:{canonical_url(u)}" for u in listing_urls for space in ("lab", "item")}
@@ -556,6 +588,14 @@ def carry_over(
     for i, p in enumerate(previous):
         if i not in taken and p.id not in absorbed:
             kept = _vanished(p, today, dismissed, unavailable)
-            if kept is not None:
+            if kept is None:
+                continue
+            at = _retitled_copy(kept, current) if kept.stale and kept.id not in dismissed else None
+            if at is None:
                 result.append(kept)
+            else:  # an earlier wording of a current item: it lives on as a former id
+                kin = result[at]
+                ids = dict.fromkeys((*kin.former_ids, kept.id, *kept.former_ids))
+                ids.pop(kin.id, None)
+                result[at] = replace(kin, former_ids=tuple(ids)[:MAX_FORMER_IDS])
     return result

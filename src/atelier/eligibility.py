@@ -7,8 +7,13 @@ filter or score it: the student decides whether to apply anyway (decided
 2026-12-17; ``rank`` never reads ``restrictions``).
 
 The rules are conservative: each sentence is read on its own, and a sentence that negates a
-rule ("do not need to be Neuroscience majors", "mentors are provided", "not eligible") adds no
-tag for that rule.
+rule adds no limit for it. Class years a sentence excludes ("not open to", "not eligible",
+"ineligible", "excluded") become "not open to: 4th years" (unless another sentence allows
+them); a major or a mentor rule in such a sentence ("do not need to be Neuroscience majors",
+"mentors are provided", "not required") adds nothing; citizenship that is "not required" reads
+"US citizenship not required", "non-US citizens are ineligible" still means US citizens only,
+and any other negated citizenship mention adds nothing. Majors in a sentence that states a
+preference read "preferred: biology majors".
 """
 
 import re
@@ -37,12 +42,19 @@ _YEARS = re.compile(
 )
 _ORD_WORD = re.compile(_ORD, re.IGNORECASE)
 _CLASS = re.compile(
-    r"(?<!high school )\b(?:(?P<rising>rising)\s+)?"
+    r"(?<!high school )\b(?:(?P<grad>graduat(?:ing|ed))\s+)?(?:(?P<rising>rising)\s+)?"
     r"(?P<word>freshmen|sophomores?|juniors?|seniors?)\b",
     re.IGNORECASE,
 )
 _CLASS_VALUE = {"fresh": 1, "sopho": 2, "junio": 3, "senio": 4}
-_INELIGIBLE = re.compile(r"\b(?:not|in)\s*eligible\b", re.IGNORECASE)
+_EXCLUDES = re.compile(
+    r"\b(?:not\s+open\s+to|not\s+eligible|ineligible|excluded|(?:may|can)\s*not\s+apply)\b",
+    re.IGNORECASE,
+)
+_WAIVED = re.compile(
+    r"\b(?:not\s+required|need\s+not|regardless\s+of|do(?:es)?\s+not\s+(?:need|have)\s+to)\b",
+    re.IGNORECASE,
+)
 _PREFER = re.compile(r"\bprefer", re.IGNORECASE)
 
 _MAJOR_IN = re.compile(
@@ -52,7 +64,9 @@ _MAJOR_IN = re.compile(
 )
 _CAP_MAJORS = re.compile(r"\b(?P<m>[A-Z][a-z]+(?:\s+[A-Z][a-z]+){0,2})\s+majors\b")
 _LEADING = {"the", "all", "any", "open", "for", "only", "to", "and", "or"}
-_NO_MAJOR = re.compile(r"\b(?:not|n't|non-majors?|any\s+major)\b", re.IGNORECASE)
+_NO_MAJOR = re.compile(
+    r"\b(?:not|n't|non-majors?|any\s+major|ineligible|excluded)\b", re.IGNORECASE
+)
 
 _SUBMITS = re.compile(
     r"\bfaculty\b[^.]{0,40}?\b(?:responsible\s+for\s+submitting|submits?|nominates?)\b"
@@ -70,10 +84,11 @@ _NEEDED = re.compile(
 )
 _NO_MENTOR = re.compile(
     r"\bmentors?\s+(?:are|is|will\s+be)\s+(?:provided|assigned)\b"
-    r"|\bno\s+(?:faculty\s+)?mentor\b|\bnot\s+(?:need|required)\b",
+    r"|\bno\s+(?:faculty\s+)?mentor\b|\bnot\s+(?:need|required)\b|\bexcluded\b|\bineligible\b",
     re.IGNORECASE,
 )
 
+_NON_US = re.compile(r"\bnon-?\s*U\.?\s?S\b", re.IGNORECASE)
 _CITIZEN = re.compile(
     r"\bU\.?\s?S\.?\s+citizens?(?:hip)?\b(?P<pr>[^.]{0,30}?\bpermanent\s+residen)?",
     re.IGNORECASE,
@@ -99,15 +114,17 @@ def _year_label(years: set[int]) -> str:
     return ", ".join(_ORDINAL[y] for y in ordered) + " years"
 
 
-def _years(sentence: str) -> set[int]:
-    if _INELIGIBLE.search(sentence):
-        return set()
+def _years(sentence: str, excludes: bool) -> set[int]:
+    """Class years ``sentence`` names; "graduating seniors" only when it excludes them
+    ("graduating seniors are eligible" adds a group, it does not limit to seniors)."""
     found: set[int] = set()
     for m in _YEARS.finditer(sentence):
         if m["yr"].lower() == "years" or m["after"]:
             found |= {_ORD_VALUE[w.lower()] for w in _ORD_WORD.findall(m["list"])}
     for m in _CLASS.finditer(sentence):
         word = m["word"].lower()
+        if m["grad"] and not excludes:
+            continue
         if m["rising"] or word.endswith("s") or word == "freshmen":
             found.add(_CLASS_VALUE[word[:5]])
     return found
@@ -134,19 +151,28 @@ def eligibility_tags(text: str) -> tuple[str, ...]:
     citizenship; no duplicates)."""
     years: set[int] = set()
     preferred: set[int] = set()
+    excluded: set[int] = set()
     majors: list[str] = []
-    submits = needed = False
+    submits = needed = waived = False
     citizen: str | None = None
     intl: str | None = None
     for sentence in _SENTENCE.split(" ".join(text.split())):
-        found = _years(sentence)
-        (preferred if _PREFER.search(sentence) else years).update(found)
-        majors += _majors(sentence)
+        prefers, excludes = bool(_PREFER.search(sentence)), bool(_EXCLUDES.search(sentence))
+        found = _years(sentence, excludes)
+        if excludes:
+            excluded |= found
+        elif not _WAIVED.search(sentence):
+            (preferred if prefers else years).update(found)
+        majors += [f"preferred: {m}" if prefers else m for m in _majors(sentence)]
         if not _NO_MENTOR.search(sentence):
             submits = submits or bool(_SUBMITS.search(sentence))
             needed = needed or bool(_NEEDED.search(sentence))
         cit = _CITIZEN.search(sentence)
-        if cit and citizen != "US citizens or permanent residents":
+        if cit and _WAIVED.search(sentence):
+            waived = True
+        elif cit and excludes and not _NON_US.search(sentence):
+            pass  # citizens excluded (an award for others): no limit to show
+        elif cit and citizen != "US citizens or permanent residents":
             citizen = "US citizens or permanent residents" if cit["pr"] else "US citizens"
         if _INTL_NO.search(sentence):
             intl = "not open to international students"
@@ -157,11 +183,15 @@ def eligibility_tags(text: str) -> tuple[str, ...]:
         tags.append(_year_label(years))
     if preferred - years:
         tags.append("preferred: " + _year_label(preferred - years))
+    if excluded - years - preferred:
+        tags.append("not open to: " + _year_label(excluded - years - preferred))
     tags += majors
     if submits:
         tags.append("faculty mentor submits the application")
     elif needed:
         tags.append("faculty mentor needed")
+    if waived and citizen is None:
+        citizen = "US citizenship not required"
     tags += [t for t in (citizen, intl) if t]
     return tuple(dict.fromkeys(tags))
 

@@ -8,7 +8,7 @@ filter or score it: the student decides whether to apply anyway (decided
 
 The rules are conservative: each sentence is read on its own, and a sentence that negates a
 rule adds no limit for it. Class years a sentence excludes ("not open to", "not eligible",
-"ineligible", "excluded", "never eligible", "... instead"), or that directly follow "except",
+"ineligible", "excluded", "never eligible", "should apply ... instead"), or that directly follow "except",
 "other than" or "no", become "not open to: 4th years" (unless another sentence allows
 them); a major or a mentor rule in such a sentence ("do not need to be Neuroscience majors",
 "mentors are provided", "not required") adds nothing; citizenship that is "not required" reads
@@ -52,7 +52,10 @@ _CLASS = re.compile(
 _CLASS_VALUE = {"fresh": 1, "sopho": 2, "junio": 3, "senio": 4}
 _EXCLUDES = re.compile(
     r"\b(?:not\s+open\s+to|not\s+eligible|ineligible|excluded|(?:may|can)\s*not\s+apply"
-    r"|never\s+(?:be\s+)?(?:eligible|accepted|admitted|considered)|instead)\b",
+    r"|never\s+(?:be\s+)?(?:eligible|accepted|admitted|considered)"
+    # "should apply (to X) instead", never "instead of" ("instead of a transcript")
+    r"|should\s+(?:instead\s+apply|apply\b[^.;!?]{0,80}?\binstead(?!\s+of))"
+    r")\b",
     re.IGNORECASE,
 )
 # "except (for)", "other than" and "no" exclude only the class years right after them ("open
@@ -66,10 +69,13 @@ _PREFER = re.compile(
     r"\b(?:prefer|priorit|encourag|ideal)|\bstrongly\s+considered\b", re.IGNORECASE
 )
 # A negated preference ("not encouraged", "won't be prioritized", "not ideal") or a priority
-# deadline is neither a preference nor a limit: such a sentence adds no years or majors.
+# deadline is neither a preference nor a limit, nor is a substitution ("instead of"): such a
+# sentence adds no years or majors.
 _NOT_PREFER = re.compile(
     r"(?:\bnot|n't|\bnever)\s+(?:be\s+|being\s+)?(?:prefer|priorit|encourag|ideal|strongly)"
-    r"|\bpriority\s+(?:deadline|date)s?\b",
+    r"|\bpriority\s+(?:deadline|date)s?\b"
+    # "instead of a transcript, first-years submit an essay": materials, not who can apply
+    r"|\binstead\s+of\b",
     re.IGNORECASE,
 )
 

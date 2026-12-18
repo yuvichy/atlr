@@ -630,6 +630,11 @@ def _sync_playwright() -> AbstractContextManager[Any]:
     return sync_playwright()
 
 
+# Chrome must start within this time (Playwright's own default is 3 minutes), so a hung
+# start can never hold the run or the window's hard limit open.
+LAUNCH_TIMEOUT_MS = 60_000
+
+
 def launch_context(playwright: Any, profile_dir: Path, *, headless: bool) -> Any:
     """A persistent context in Google Chrome, else the bundled Chromium, both in Chrome's new
     headless mode when headless. The Chrome sandbox stays on (``chromium_sandbox=True``:
@@ -641,7 +646,11 @@ def launch_context(playwright: Any, profile_dir: Path, *, headless: bool) -> Any
     # "chromium" (not the default) so the bundled browser also runs Chrome's new headless
     # mode instead of chrome-headless-shell.
     for channel in ("chrome", "chromium"):
-        options: dict[str, Any] = {"headless": headless, "chromium_sandbox": True}
+        options: dict[str, Any] = {
+            "headless": headless,
+            "chromium_sandbox": True,
+            "timeout": LAUNCH_TIMEOUT_MS,
+        }
         options["channel"] = channel
         try:
             return playwright.chromium.launch_persistent_context(str(profile_dir), **options)

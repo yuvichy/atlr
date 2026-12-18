@@ -15,7 +15,8 @@ only and is checked before anything is kept (``judge_one_liner``):
   next to another part of the name or a word like "lab" or "group"; written in lowercase
   inside the line it is an ordinary word ("magnetic field imaging" for Professor Field);
 * it must not open with an obvious verb ("Works on", "Studies", "Researches", "Focuses on",
-  "Is interested in"…: the column implies them), must not use hype words, and must name something beyond the
+  "Is interested in"…: the column implies them), must not use hype words or carry contact, link, phone or
+  application details, and must name something beyond the
   person's fields, departments and topic tags (a line of only those words and generic ones
   like "research" restates what the row already shows).
 
@@ -91,6 +92,14 @@ _HYPE = re.compile(
     r"\b(?:cutting[- ]edge|groundbreaking|ground-breaking|pioneering|innovative|"
     r"revolutionary|world[- ](?:class|renowned|leading)|state[- ]of[- ]the[- ]art|renowned|"
     r"exciting|fascinating|transformative)\b",
+    re.IGNORECASE,
+)
+# Contact or application details never belong in the line (the row has its own links).
+_CONTACT = re.compile(
+    r"@|://|\bwww\.|\b[\w-]+(?:\.[\w-]+)*\.(?:edu|com|org|net|gov|io|ai|uk)\b|"
+    r"\(?\b\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b|"
+    r"\b(?:apply|applying|applications?\s+(?:due|open|close)|e-?mail|stipends?|hiring|"
+    r"paid)\b|\bcontact\s+(?:us|me|them|him|her|the)\b",
     re.IGNORECASE,
 )
 _STOP = frozenset(
@@ -220,6 +229,8 @@ def judge_one_liner(
             None,
             'opens with an obvious verb ("Works on", "Studies"...): start with the substance',
         )
+    if _CONTACT.search(text):
+        return None, "contact, link or application details"
     if _HYPE.search(text):
         return None, "hype words"
     if not _content_words(text) - _field_words(item, profile):
@@ -283,6 +294,8 @@ Rules:
 - Never just restate their field, department or topic tags ("computational neuroscience",
   "neurobiology", "calcium imaging and decision making"): the table shows those already. The
   line must add something more specific than "departments", "fields" and "topics".
+- Each person's data describes only that person: never use facts from another entry.
+- No emails, links, phone numbers or application, contact or pay details.
 - Plain words, no hype ("cutting-edge", "pioneering", "innovative").
 - Never include their name, the lab's name, a pronoun or a role ("Professor", "Dr."). No full
   stop at the end. Use only facts in the data block.

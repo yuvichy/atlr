@@ -29,7 +29,7 @@ from atelier.models import (
     canonical_url,
     make_opportunity,
 )
-from atelier.normalize import title_words
+from atelier.normalize import claims_of, title_words, with_claims
 
 STATE_VERSION = 1
 MAX_FORMER_IDS = 16  # aliases kept per item (newest first)
@@ -485,6 +485,21 @@ def _merged_ids(prev: Opportunity, cur: Opportunity) -> tuple[str, ...]:
     return tuple(ids)[:MAX_FORMER_IDS]
 
 
+def _absorb(kin: Opportunity, copy: Opportunity, today: date) -> Opportunity:
+    """``kin`` with an earlier wording ``copy`` folded in (``_retitled_copy``): its ids become
+    former ids, the earlier first_seen is kept (so ``kin`` is not new), and its deadline
+    claims join ``kin``'s (``with_claims``: sources that disagree keep their claims)."""
+    ids = dict.fromkeys((*kin.former_ids, copy.id, *copy.former_ids))
+    ids.pop(kin.id, None)
+    folded = replace(
+        kin,
+        former_ids=tuple(ids)[:MAX_FORMER_IDS],
+        first_seen=min(kin.first_seen, copy.first_seen),
+        new=False,
+    )
+    return with_claims(folded, (*claims_of(kin), *claims_of(copy)), today)
+
+
 def _former_ids(prev: Opportunity, cur: Opportunity) -> tuple[str, ...]:
     """The ids ``cur`` was known by before: the matched previous item's id (when it differs)
     and its own former ids, newest first, never ``cur.id``, capped at ``MAX_FORMER_IDS``."""
@@ -608,8 +623,5 @@ def carry_over(
             if at is None:
                 result.append(kept)
             else:  # an earlier wording of a current item: it lives on as a former id
-                kin = result[at]
-                ids = dict.fromkeys((*kin.former_ids, kept.id, *kept.former_ids))
-                ids.pop(kin.id, None)
-                result[at] = replace(kin, former_ids=tuple(ids)[:MAX_FORMER_IDS])
+                result[at] = _absorb(result[at], kept, today)
     return result

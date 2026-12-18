@@ -115,7 +115,10 @@ def with_claims(
 def refresh_deadline(item: Opportunity, again: Opportunity, today: date) -> Opportunity:
     """``item``'s deadline after a fresh read ``again`` of one of its sources: that source's
     claim is replaced and any disagreement with the other sources' claims is resolved again;
-    without a disagreement the fresh deadline wins."""
+    without other sources' claims the fresh deadline wins. When the re-read source states no
+    date, the other sources' safest date stands. Whenever another source's claim backs the
+    resulting date without a disagreement, that one claim is kept (shown nowhere) so a later
+    re-read without a date cannot wipe it."""
     fresh = replace(
         item,
         deadline=again.deadline,
@@ -123,22 +126,23 @@ def refresh_deadline(item: Opportunity, again: Opportunity, today: date) -> Oppo
         evidence_quote=again.evidence_quote,
         deadline_claims=(),
     )
-    if not item.deadline_claims:
-        return fresh
     others = tuple(c for c in item.deadline_claims if c.source not in again.sources)
+    if not others:
+        return fresh
+    safest = others[0]
+    for claim in others[1:]:
+        safest = claim if _safer(claim, safest, today) else safest
     own = claims_of(again)
-    if not own and others:
-        # the re-read source states no date now: the other sources' safest date stands
-        safest = others[0]
-        for claim in others[1:]:
-            safest = claim if _safer(claim, safest, today) else safest
+    if not own:
         return replace(
             fresh,
             deadline=safest.deadline,
             deadline_kind=safest.kind,
             evidence_quote=safest.quote,
+            deadline_claims=(safest,),
         )
-    return with_claims(fresh, (*own, *others), today)
+    out = with_claims(fresh, (*own, *others), today)
+    return out if out.deadline_claims else replace(out, deadline_claims=(safest,))
 
 
 def _union(a: tuple[str, ...], b: tuple[str, ...]) -> tuple[str, ...]:

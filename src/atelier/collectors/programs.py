@@ -22,7 +22,9 @@ such date: a hub page listing several programs' deadlines gives no date and no e
 That date fills a missing deadline: real only when the cue names an application ("application
 deadline", "apply by", "applications close") and is stated plainly, else unconfirmed. For an
 item that already has a deadline it becomes a claim (``normalize.with_claims``), so a page that
-disagrees with a listing surfaces as a disagreement. The item's eligibility tags are added from
+disagrees with a listing surfaces as a disagreement. Without a disagreement the page's claim is
+still kept, alone, as the date's provenance, so a light refresh that re-reads a listing without
+a date keeps the page's date (``normalize.refresh_deadline``). The item's eligibility tags are added from
 the same text (``atelier.eligibility``). A page date is never in the past, so it never makes an
 item past.
 """
@@ -196,11 +198,15 @@ def _read(item: Opportunity, html: str, url: str, today: date) -> Opportunity:
         if plain:
             quote = plain[0].quote
         kind = DeadlineKind.REAL if plain else DeadlineKind.UNCONFIRMED
+        claim = DeadlineClaim(when, kind, quote, url, LABEL)
         if item.deadline_kind in (DeadlineKind.NONE, DeadlineKind.PLACEHOLDER):
-            item = replace(item, deadline=when, deadline_kind=kind, evidence_quote=quote)
+            item = replace(
+                item, deadline=when, deadline_kind=kind, evidence_quote=quote, deadline_claims=()
+            )
         else:
-            claim = DeadlineClaim(when, kind, quote, url, LABEL)
             item = with_claims(item, (*claims_of(item), claim), today)
+        if not item.deadline_claims:  # no disagreement: the page's claim records provenance
+            item = replace(item, deadline_claims=(claim,))
     return with_eligibility(item, text)
 
 

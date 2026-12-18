@@ -144,8 +144,17 @@ class Fetcher:
         self._requested = True
         return self._client.get(url, headers={"User-Agent": USER_AGENT}, follow_redirects=False)
 
-    def _fetch(self, name: str, url: str, *, check_robots: bool) -> httpx.Response:
+    def _fetch(
+        self,
+        name: str,
+        url: str,
+        *,
+        check_robots: bool,
+        allow: Callable[[str], bool] | None = None,
+    ) -> httpx.Response:
         for _ in range(MAX_REDIRECTS + 1):
+            if allow is not None and not allow(url):
+                raise SourceFailure(f"untrusted page {url} (not fetched)")
             if check_robots and not self._allowed(name, url):
                 raise RobotsDisallowed(f"robots.txt disallows {url}")
             resp = self._get(url)
@@ -188,12 +197,13 @@ class Fetcher:
         browser step, which must honour robots.txt too unless a source overrides it."""
         return self._allowed(name, url)
 
-    def text(self, name: str, url: str) -> str:
+    def text(self, name: str, url: str, *, allow: Callable[[str], bool] | None = None) -> str:
         """Page text after robots checks on every hop; raises SourceFailure (or its subclass
         RobotsDisallowed) instead of returning anything for blocked or failed requests and
-        for malformed URLs (``httpx.InvalidURL`` is not an ``httpx.HTTPError``)."""
+        for malformed URLs (``httpx.InvalidURL`` is not an ``httpx.HTTPError``). ``allow``, when
+        given, must accept the URL and every redirect hop, else nothing more is requested."""
         try:
-            resp = self._fetch(name, url, check_robots=True)
+            resp = self._fetch(name, url, check_robots=True, allow=allow)
             resp.raise_for_status()
         except httpx.HTTPStatusError as exc:
             raise SourceFailure(f"HTTP {exc.response.status_code} for {url}") from exc

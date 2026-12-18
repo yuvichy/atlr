@@ -101,6 +101,7 @@ from atelier.collectors.profiles import (
 from atelier.collectors.profiles import LABEL as PROFILES_LABEL
 from atelier.collectors.programs import LABEL as PROGRAMS_LABEL
 from atelier.collectors.programs import follow_program_pages, link_own_pages
+from atelier.collectors.programs import trusted as trusted_page
 from atelier.collectors.public import (
     LISTING_ADAPTERS,
     Source,
@@ -608,8 +609,8 @@ class _Run:
     def step(self, name: str) -> None:
         self.env.log(name)
 
-    def page(self, name: str, url: str) -> str:
-        return self.fetcher.text(name, url)
+    def page(self, name: str, url: str, *, allow: Callable[[str], bool] | None = None) -> str:
+        return self.fetcher.text(name, url, allow=allow)
 
     def source_pages(self, source: Source) -> list[str]:
         """The HTML of a source for AI extraction: every page the browser rendered for a
@@ -1046,15 +1047,19 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     )
     run.step(FULL_STEPS[10])
     merged = run.items
+    source_hosts = frozenset((urlsplit(s.url).hostname or "").lower() for s in sources)
     run.items, _ = _guard(
         "Program pages",
         lambda: follow_program_pages(
             merged,
-            lambda url: run.page(PROGRAMS_LABEL, url),
+            # every redirect hop must stay on a trusted host too
+            lambda url: run.page(
+                PROGRAMS_LABEL, url, allow=lambda hop: trusted_page(hop, source_hosts)
+            ),
             today,
             listing_urls=listing,
             blocked_hosts=blocked_hosts(sources),
-            source_hosts=frozenset((urlsplit(s.url).hostname or "").lower() for s in sources),
+            source_hosts=source_hosts,
             warnings=run.warnings,
         ),
         merged,

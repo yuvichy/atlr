@@ -76,7 +76,7 @@ def _https(url: str) -> str:
     return "https" + url[4:] if url[:5].lower() == "http:" else url
 
 
-def _trusted(url: str, hosts: frozenset[str]) -> bool:
+def trusted(url: str, hosts: frozenset[str]) -> bool:
     """Whether ``url`` is a plain https page (``discovery._https_host``: no credentials, port,
     ``\\`` or ``%`` in the host) on uchicago.edu (or a subdomain) or one of ``hosts``."""
     host = _https_host(url)
@@ -86,7 +86,7 @@ def _trusted(url: str, hosts: frozenset[str]) -> bool:
 
 
 def _host_ok(url: str, source: Source) -> bool:
-    return _trusted(url, frozenset({(urlsplit(source.url).hostname or "").lower()}))
+    return trusted(url, frozenset({(urlsplit(source.url).hostname or "").lower()}))
 
 
 def _same_title(a: str, b: str) -> bool:
@@ -175,7 +175,7 @@ def _own_page(
 ) -> str | None:
     for url in item.source_urls:
         host = (urlsplit(url).hostname or "").lower()
-        if not _trusted(url, hosts) or canonical_url(url) in listing:
+        if not trusted(url, hosts) or canonical_url(url) in listing:
             continue
         if any(host == b or host.endswith(f".{b}") for b in blocked):
             continue

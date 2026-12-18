@@ -101,6 +101,7 @@ from atelier.collectors.profiles import (
 from atelier.collectors.profiles import LABEL as PROFILES_LABEL
 from atelier.collectors.programs import LABEL as PROGRAMS_LABEL
 from atelier.collectors.programs import follow_program_pages, link_own_pages
+from atelier.collectors.programs import trusted as trusted_page
 from atelier.collectors.public import (
     LISTING_ADAPTERS,
     Source,
@@ -189,6 +190,7 @@ FULL_STEPS = (
     "program pages (deadlines, eligibility)",
     "rank",
     "profiles",
+    "enrich: one-liners",
     "enrich: OpenAlex author stats",
     "enrich: NSF/NIH grants",
     "enrich: connections",
@@ -458,19 +460,31 @@ class LockBusy(RuntimeError):
     """Another run holds the lock."""
 
 
+def _holder_text(path: Path) -> str:
+    """What holds the lock, from its file ("<pid> <command>"), in words."""
+    words = path.read_text(encoding="utf-8", errors="replace").split()  # exists while locked
+    holder = words[1] if len(words) > 1 else ""
+    if holder == "run":
+        return "another atelier run is in progress"
+    if holder:
+        return f"an `atelier {holder}` session is open"
+    return "another atelier command is in progress"
+
+
 @contextmanager
-def run_lock(path: Path) -> Iterator[None]:
+def run_lock(path: Path, *, holder: str = "run") -> Iterator[None]:
     """An exclusive, non-blocking ``flock`` on ``path`` (released when the process ends, so a
-    crashed run never leaves a stale lock)."""
+    crashed run never leaves a stale lock). The file names the ``holder`` command, so a
+    blocked command can say what it waits for (``LockBusy``)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
     try:
         try:
             fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
-            raise LockBusy(f"another atelier run is in progress (lock: {path})") from None
+            raise LockBusy(f"{_holder_text(path)} (lock: {path})") from None
         os.ftruncate(fd, 0)
-        os.write(fd, f"{os.getpid()}\n".encode())
+        os.write(fd, f"{os.getpid()} {holder}\n".encode())
         yield
     finally:
         os.close(fd)
@@ -595,8 +609,8 @@ class _Run:
     def step(self, name: str) -> None:
         self.env.log(name)
 
-    def page(self, name: str, url: str) -> str:
-        return self.fetcher.text(name, url)
+    def page(self, name: str, url: str, *, allow: Callable[[str], bool] | None = None) -> str:
+        return self.fetcher.text(name, url, allow=allow)
 
     def source_pages(self, source: Source) -> list[str]:
         """The HTML of a source for AI extraction: every page the browser rendered for a
@@ -930,7 +944,7 @@ def _sweep_succeeded(run: _Run) -> bool:
 
 def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
     env, today = run.env, run.env.today
-    run.step(FULL_STEPS[13])
+    run.step(FULL_STEPS[14])
     if run.rate_limited:
         run.warnings.append(
             "OpenAlex: rate limit or daily budget hit earlier this run; author stats skipped "
@@ -948,7 +962,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         )
         run.items = apply_author_stats(run.items, stats)
 
-    run.step(FULL_STEPS[14])
+    run.step(FULL_STEPS[15])
     items = run.items
     run.items, _ = _guard(
         "NSF/NIH grants",
@@ -958,7 +972,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[15])
+    run.step(FULL_STEPS[16])
     # Connections read item status (upcoming talks, open programs): compute it first; the
     # final status is recomputed after carry-over.
     items = run.items
@@ -970,7 +984,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[16])
+    run.step(FULL_STEPS[17])
     items, before = run.items, cache
     (run.items, cache), _ = _guard(
         "Digest",
@@ -988,7 +1002,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[17])
+    run.step(FULL_STEPS[18])
     items = run.items
     run.items, _ = _guard(
         "Prestige", lambda: apply_prestige(items), items, run.failed, run.warnings
@@ -1033,15 +1047,19 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     )
     run.step(FULL_STEPS[10])
     merged = run.items
+    source_hosts = frozenset((urlsplit(s.url).hostname or "").lower() for s in sources)
     run.items, _ = _guard(
         "Program pages",
         lambda: follow_program_pages(
             merged,
-            lambda url: run.page(PROGRAMS_LABEL, url),
+            # every redirect hop must stay on a trusted host too
+            lambda url: run.page(
+                PROGRAMS_LABEL, url, allow=lambda hop: trusted_page(hop, source_hosts)
+            ),
             today,
             listing_urls=listing,
             blocked_hosts=blocked_hosts(sources),
-            source_hosts=frozenset((urlsplit(s.url).hostname or "").lower() for s in sources),
+            source_hosts=source_hosts,
             warnings=run.warnings,
         ),
         merged,
@@ -1071,6 +1089,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.failed,
         run.warnings,
     )
+    run.step(FULL_STEPS[13])
     profiled, before = run.items, cache
     (run.items, cache), _ = _guard(
         "One-liners",
@@ -1086,7 +1105,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.warnings,
     )
     cache = _enrich(run, cache, profile_budget)
-    run.step(FULL_STEPS[18])
+    run.step(FULL_STEPS[19])
     run.items = rank(run.items, profile)
     _ai_unavailable(run)
 
@@ -1098,7 +1117,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             "be read, so the next scheduled run will try a full sweep again"
         )
 
-    run.step(FULL_STEPS[19])
+    run.step(FULL_STEPS[20])
     unavailable = run.unavailable | run.unread | set(run.failed)
     items = carry_over(
         previous,
@@ -1109,19 +1128,19 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         listing_urls=listing,
     )
     items, cache = follow_former_ids(items, cache)
-    run.step(FULL_STEPS[20])
-    items = apply_placeholders(items, today)
     run.step(FULL_STEPS[21])
-    items = rank(items, profile)
+    items = apply_placeholders(items, today)
     run.step(FULL_STEPS[22])
-    items = apply_status(items, today)
+    items = rank(items, profile)
     run.step(FULL_STEPS[23])
+    items = apply_status(items, today)
+    run.step(FULL_STEPS[24])
     _check_links(paths, env, items, run.failed, run.warnings)
 
-    run.step(FULL_STEPS[24])
+    run.step(FULL_STEPS[25])
     save_state(paths.state, items)
     save_profiles(paths.profiles, cache)
-    run.step(FULL_STEPS[25])
+    run.step(FULL_STEPS[26])
     needs_check = [
         (s.name, s.url) for s in sources if s.kind is not OppType.LAB and s.name in run.unread
     ]

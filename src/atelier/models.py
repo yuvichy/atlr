@@ -134,7 +134,8 @@ class Enrichment:
 class DeadlineClaim:
     """One source's statement of an item's deadline: the date, how sure we are of it, the
     quote and page it came from and the source (registry name or collector) that read it.
-    Kept on an item only while its sources disagree (``normalize.merge_duplicates``)."""
+    Kept on an item while its sources disagree (``normalize.merge_duplicates``); a single claim
+    (never shown) records a date that a program page filled (``normalize.refresh_deadline``)."""
 
     deadline: date
     kind: DeadlineKind

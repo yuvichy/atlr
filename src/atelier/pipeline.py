@@ -1284,7 +1284,15 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
         warnings=warnings,
     )
     env.log("one-liners")
-    items, cache = write_one_liners(ai, items, cache, budget=ONE_LINER_BUDGET, warnings=warnings)
+    failed: list[str] = []
+    profiled, before = items, cache
+    (items, cache), _ = _guard(
+        "One-liners",
+        lambda: write_one_liners(ai, profiled, before, budget=ONE_LINER_BUDGET, warnings=warnings),
+        (profiled, before),
+        failed,
+        warnings,
+    )
     env.log("enrich: digest")
     items, cache = digest_people(
         ai,
@@ -1302,7 +1310,6 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
     env.log("save state and profiles")
     save_state(paths.state, items)
     save_profiles(paths.profiles, cache)
-    failed: list[str] = []
     if ai.failures and not ai.successes:
         failed.append(AI_SOURCE)
         warnings.append(f"{AI_UNAVAILABLE} ({ai.reason or 'every call failed'}); no profiles made")

@@ -35,6 +35,7 @@ from urllib.parse import urlsplit
 
 from atelier.collectors.fetch import page_text as html_to_text
 from atelier.collectors.public import Source
+from atelier.eligibility import eligibility_tags
 from atelier.models import (
     DeadlineKind,
     Opportunity,
@@ -564,7 +565,9 @@ def _build(
         deadline_kind=DeadlineKind.REAL if raw.deadline is not None else DeadlineKind.NONE,
         evidence_quote=raw.evidence_quote,
         fields=fields,
-        restrictions=raw.restrictions,
+        restrictions=tuple(
+            dict.fromkeys((*eligibility_tags(". ".join(raw.restrictions)), *raw.restrictions))
+        ),
         paid=raw.paid,
         contact_url=raw.contact_url,
         sources=sources,
@@ -666,6 +669,8 @@ def _discover_prompt(profile: Profile, today: date, places: Sequence[str]) -> st
         f"Today is {today.isoformat()}. Search the web (WebSearch, WebFetch) for UChicago "
         "faculty labs taking undergraduates, research assistant and internship postings, "
         "fellowships and funding, and seminars, for this academic year and next summer. "
+        "Include academic-year (term-time) research programs and grants as well as summer "
+        "ones, especially any with an application deadline in the next few weeks. "
         "Only report items stated on uchicago.edu pages (any subdomain); "
         "source_url is required and must be the https uchicago.edu page that states the item, "
         "and evidence_quote must be copied verbatim from that page."

@@ -386,7 +386,7 @@ class PageFetcher(Protocol):
 def wayback_snapshot(fetcher: PageFetcher, url: str, today: date) -> tuple[date, str] | None:
     """The closest Wayback Machine snapshot of ``url`` (its date and original HTML, through the
     ``id_`` form that leaves out the archive's toolbar), or None when there is no usable one
-    (none, older than ``WAYBACK_MAX_AGE_DAYS``, or any failure)."""
+    (none, older than ``WAYBACK_MAX_AGE_DAYS``, dated after ``today``, or any failure)."""
     try:
         api = f"{WAYBACK_API}?url={quote(url, safe='')}"
         closest = json.loads(fetcher.text(WAYBACK, api))["archived_snapshots"]["closest"]
@@ -394,7 +394,7 @@ def wayback_snapshot(fetcher: PageFetcher, url: str, today: date) -> tuple[date,
         if not closest.get("available") or str(closest.get("status", "200")) != "200":
             return None
         taken = date(int(stamp[:4]), int(stamp[4:6]), int(stamp[6:8]))
-        if (today - taken).days > WAYBACK_MAX_AGE_DAYS:
+        if taken > today or (today - taken).days > WAYBACK_MAX_AGE_DAYS:
             return None
         html = fetcher.text(WAYBACK, f"https://web.archive.org/web/{stamp}id_/{url}")
     except (SourceFailure, ValueError, KeyError, TypeError):
@@ -630,6 +630,11 @@ def _sync_playwright() -> AbstractContextManager[Any]:
     return sync_playwright()
 
 
+# Chrome must start within this time (Playwright's own default is 3 minutes), so a hung
+# start can never hold the run or the window's hard limit open.
+LAUNCH_TIMEOUT_MS = 60_000
+
+
 def launch_context(playwright: Any, profile_dir: Path, *, headless: bool) -> Any:
     """A persistent context in Google Chrome, else the bundled Chromium, both in Chrome's new
     headless mode when headless. The Chrome sandbox stays on (``chromium_sandbox=True``:
@@ -641,7 +646,11 @@ def launch_context(playwright: Any, profile_dir: Path, *, headless: bool) -> Any
     # "chromium" (not the default) so the bundled browser also runs Chrome's new headless
     # mode instead of chrome-headless-shell.
     for channel in ("chrome", "chromium"):
-        options: dict[str, Any] = {"headless": headless, "chromium_sandbox": True}
+        options: dict[str, Any] = {
+            "headless": headless,
+            "chromium_sandbox": True,
+            "timeout": LAUNCH_TIMEOUT_MS,
+        }
         options["channel"] = channel
         try:
             return playwright.chromium.launch_persistent_context(str(profile_dir), **options)
@@ -959,19 +968,22 @@ def _headed_session(
     sleep: Callable[[float], None],
     clock: Callable[[], float],
     timeout: float,
+    limit: Callable[[float], HardLimit] = HardLimit,
 ) -> SessionResult:
     """One visible window for ``items``; always closed, also at the hard limit and on Ctrl-C
-    (then ``finished_by`` is "timeout" or "interrupted" and ``done`` keeps what passed)."""
+    (then ``finished_by`` is "timeout" or "interrupted" and ``done`` keeps what passed). The
+    hard-limit timer runs inside the window context, so it is cancelled before the window
+    closes and can never interrupt the close itself."""
     done: dict[str, str] = {}
-    limit = HardLimit(timeout)
+    hard = limit(timeout)
     try:
-        with limit, chrome_window(profile_dir, headless=False, start=start) as window:
+        with chrome_window(profile_dir, headless=False, start=start) as window, hard:
             return human_session(
                 window, items, pressed=pressed, clock=clock, sleep=sleep, timeout=timeout, done=done
             )
     except KeyboardInterrupt:
         left = tuple(e.url for e in items if e.url not in done)
-        return SessionResult(done, left, "timeout" if limit.fired else "interrupted")
+        return SessionResult(done, left, "timeout" if hard.fired else "interrupted")
 
 
 def unblock(

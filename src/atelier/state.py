@@ -15,6 +15,7 @@ from typing import Any
 
 from atelier.models import (
     UNDERGRAD_POLICIES,
+    DeadlineClaim,
     DeadlineKind,
     DigestItem,
     Enrichment,
@@ -142,6 +143,17 @@ def _grant(raw: object) -> Grant:
         amount=_opt_int(obj["amount"], "grant amount"),
         end=date.fromisoformat(_text(obj["end"], "grant end")),
         url=_text(obj["url"], "grant url"),
+    )
+
+
+def _claim(raw: object) -> DeadlineClaim:
+    obj = _obj(raw, "deadline claim")
+    return DeadlineClaim(
+        deadline=date.fromisoformat(_text(obj["deadline"], "claim deadline")),
+        kind=DeadlineKind(obj["kind"]),
+        quote=_opt_text(obj["quote"], "claim quote"),
+        url=_text(obj["url"], "claim url"),
+        source=_text(obj["source"], "claim source"),
     )
 
 
@@ -274,6 +286,8 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
             value = _str_tuple(value, "former_ids")
         elif f.name == "link_status":
             value = _pairs(value, "link_status")
+        elif f.name == "deadline_claims":
+            value = tuple(_claim(c) for c in _list(value, "deadline_claims"))
         changes[f.name] = value
     return replace(base, **changes)
 
@@ -441,14 +455,16 @@ def carry_over(
 ) -> list[Opportunity]:
     """Merge last run's state into this run's items.
 
-    Matching is one-to-one. An id match claims a previous item first. Then, for current
+    Matching is one-to-one. An id match claims a previous item first, then a former-id match
+    (a merged copy's previous item). Then, for current
     items still unmatched, a canonical key URL held by exactly one previous and exactly one
     current item may match a not-yet-claimed previous item, unless the URL is in
     ``listing_urls`` or the dates differ (see ``_compatible``). A match carries first_seen
     and dismissal and clears ``new`` (recomputed as "no match", never copied). It also
     records the previous id (and the previous item's former ids) in ``former_ids`` when the
     id changed, so tracking keyed by an old id can follow the item (``_former_ids``). Dismissed (by
-    id or via the matched previous item) always wins. Current items are never stale.
+    id, by a former id or via the matched previous item) always wins. A previous item whose id
+    is a current item's former id (a merged duplicate) is not carried on its own. Current items are never stale.
     Unmatched previous items are handled by ``_vanished``. Order: current items as given,
     then vanished items in previous order.
     """
@@ -469,6 +485,17 @@ def carry_over(
         if pi is not None and pi not in taken:
             claimed[ci] = pi
             taken.add(pi)
+    # Then a former id: a copy merged into this item last run or this run hands over its
+    # first_seen and dismissal (newest former id first).
+    for ci, c in enumerate(current):
+        if ci in claimed:
+            continue
+        for former in c.former_ids:
+            pi = prev_by_id.get(former)
+            if pi is not None and pi not in taken:
+                claimed[ci] = pi
+                taken.add(pi)
+                break
     # URL matches must be unambiguous both ways, independent of input order: a pair counts
     # only if its current item has exactly one compatible unclaimed candidate and that
     # previous item is a candidate for exactly one current item.
@@ -497,6 +524,7 @@ def carry_over(
         m = previous[claimed[ci]] if ci in claimed else None
         is_dismissed = (
             c.id in dismissed
+            or any(f in dismissed for f in c.former_ids)
             or c.status is Status.DISMISSED
             or (m is not None and (m.id in dismissed or m.status is Status.DISMISSED))
         )
@@ -511,8 +539,11 @@ def carry_over(
             )
         )
 
+    # A previous item whose id a current item lists as a former id (a merged copy) lives on in
+    # that item: it is never carried separately.
+    absorbed = {f for c in current for f in c.former_ids}
     for i, p in enumerate(previous):
-        if i not in taken:
+        if i not in taken and p.id not in absorbed:
             kept = _vanished(p, today, dismissed, unavailable)
             if kept is not None:
                 result.append(kept)

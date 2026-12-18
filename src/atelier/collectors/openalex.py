@@ -232,10 +232,13 @@ def _works(
 _Hit = tuple[str, str, str, str, str]  # author url, author name, work id, date, title
 
 
-def _hits(works: list[dict[str, Any]]) -> list[_Hit]:
-    """UChicago authorships on the works (other institutions' co-authors are ignored)."""
+def _hits(works: list[dict[str, Any]]) -> tuple[list[_Hit], int]:
+    """UChicago authorships on the works (other institutions' co-authors are ignored) and how
+    many of them were skipped for having no author id or name (OpenAlex leaves unresolved
+    authors without an id; one such authorship must not fail the whole topic)."""
     ours = {f"https://openalex.org/{i}" for i in UCHICAGO_INSTITUTION_IDS}
     hits: list[_Hit] = []
+    skipped = 0
     for work in works:
         wid = _str(work, "id", "work")
         title = _str(work, "display_name", "work")
@@ -247,16 +250,12 @@ def _hits(works: list[dict[str, Any]]) -> list[_Hit]:
             if not {_as_dict(i, "institution").get("id") for i in insts} & ours:
                 continue
             person = _as_dict(ship.get("author"), "author")
-            hits.append(
-                (
-                    _str(person, "id", "author"),
-                    _str(person, "display_name", "author"),
-                    wid,
-                    when,
-                    title,
-                )
-            )
-    return hits
+            url, name = person.get("id"), person.get("display_name")
+            if not isinstance(url, str) or not url or not isinstance(name, str) or not name:
+                skipped += 1
+                continue
+            hits.append((url, name, wid, when, title))
+    return hits, skipped
 
 
 class _Author:
@@ -311,7 +310,7 @@ def collect_labs(
         limited = False
         try:
             works, complete, limited = _works(client, topic, since, warnings, max_pages)
-            hits = _hits(works)
+            hits, skipped = _hits(works)
         except SourceFailure as exc:
             errors.append(f"{topic!r}: {exc}")
             warnings.append(f"OpenAlex topic '{topic}' failed: {exc}")
@@ -321,6 +320,12 @@ def collect_labs(
                 _skip_rest(topics[index + 1 :], errors, warnings, failed)
                 break
             continue
+        if skipped:
+            plural = "s" if skipped > 1 else ""
+            warnings.append(
+                f"OpenAlex topic '{topic}': skipped {skipped} authorship{plural} without an "
+                "author id or name"
+            )
         if not complete and failed is not None:
             failed.append(source_name(topic))
         for url, name, wid, when, title in hits:

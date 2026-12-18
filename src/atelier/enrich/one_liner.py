@@ -22,7 +22,9 @@ the name, the summary and ``RULES_VERSION``): it is regenerated only when the su
 name) changes, or once when the rules above change (bump ``RULES_VERSION`` then). One runner
 call per ``batch_size`` people (the Task 10b rules: the sandboxed runner, a nonce-delimited
 untrusted block, person ids per batch, at most ``MAX_ITEMS`` answer objects); at most ``budget``
-people per run, highest fit first; one failed batch is a warning and the others go on. Prompts
+people per run, highest fit first; one failed batch is a warning and the others go on, until
+the runner says it is unavailable (``available`` false on ``pipeline.GuardedRunner``, as after
+a usage limit): then no further batch is sent and one warning counts the rest. Prompts
 carry person ids, names, summaries and topic tags only (no URLs, no personal detail of the
 student).
 """
@@ -47,7 +49,9 @@ from atelier.models import LabProfile, Opportunity, OppType
 
 LABEL = "ai-one-liners"
 MAX_ONE_LINER = 80
-DEFAULT_BUDGET = 200
+# Covers the first run's backlog (about 550 profiled people, 28 batches); later runs ask only
+# for new or changed summaries, so the cap rarely binds.
+DEFAULT_BUDGET = 600
 DEFAULT_BATCH = 20
 RULES_VERSION = 2  # bump when check_one_liner or the prompt changes: every line is re-asked
 _NAME_CONTEXT = frozenset(
@@ -210,6 +214,12 @@ def write_one_liners(
         )
     keys = {item.id: key for item, _, key in chosen}
     for start in range(0, len(chosen), batch_size):
+        if not getattr(runner, "available", True):
+            warnings.append(
+                f"{LABEL}: AI unavailable; {len(chosen) - start} more people left out "
+                "(no further batches sent)"
+            )
+            break
         batch = [(i, p) for i, p, _ in chosen[start : start + batch_size]]
         found = _batch(runner, batch, start // batch_size + 1, warnings)
         for pid, line in found.items():

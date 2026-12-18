@@ -61,7 +61,7 @@ MAX_ONE_LINER = 80
 # for new or changed summaries, so the cap rarely binds.
 DEFAULT_BUDGET = 600
 DEFAULT_BATCH = 20
-RULES_VERSION = 3  # bump when check_one_liner or the prompt changes: every line is re-asked
+RULES_VERSION = 4  # bump when check_one_liner or the prompt changes: every line is re-asked
 _NAME_CONTEXT = frozenset(
     {"s", "lab", "labs", "laboratory", "group", "team", "center", "centre", "et"}
 )
@@ -75,9 +75,14 @@ _ROLE = re.compile(
 # Obvious openers ("works on", "studies" are implied by the column): the line
 # must start with the substance itself.
 _OPENER = re.compile(
-    r"^(?:works?\b|working\b|worked\b|stud(?:y|ies|ying|ied)\b|research\w*|focus\w*|"
-    r"interest\w*|is\b|are\b|investigat\w*|explor\w*|examin\w*|speciali[sz]\w*|"
-    r"concentrat\w*|dedicated\b|devoted\b|expert\w*|an?\s+(?:expert|leader)\b|"
+    # Verb phrases only, never bare stems: "Working memory", "Focused ultrasound", "Interest
+    # rate", "Exploration-exploitation" and "Specialized ribosomes" are research topics.
+    r"^(?:works?\s+(?:on|in|with|to|at|across|toward)\b|working\s+(?:on|in|with|to)\b|"
+    r"stud(?:ies|ying)\s|study\s+(?:of|how|whether|why)\b|"
+    r"researches\s|research(?:ing)?\s+(?:on|in|into)\b|research\s+interests?\b|"
+    r"focus(?:es|ed|ing)?\s+(?:on|upon)\b|(?:is\s+|are\s+)?interested\s+in\b|"
+    r"investigat(?:es|ing)\s|explor(?:es|ing)\s|examin(?:es|ing)\s|"
+    r"speciali[sz](?:es|ed|ing)\s+in\b|"
     r"(?:the|this|our|its)\s+(?:lab|group|team|research|work)\b)",
     re.IGNORECASE,
 )
@@ -171,9 +176,12 @@ def _stem(word: str) -> str:
     return w
 
 
+_GENERIC_STEMS = frozenset(_stem(w) for w in _GENERIC)
+
+
 def _content_words(text: str) -> set[str]:
     words = {_stem(w) for w in re.findall(r"[^\W\d_]+(?:['’]s)?", text)}
-    return {w for w in words if len(w) > 1 and w not in _STOP and w not in _GENERIC}
+    return {w for w in words if len(w) > 1 and w not in _STOP and w not in _GENERIC_STEMS}
 
 
 def _field_words(item: Opportunity, profile: LabProfile | None) -> set[str]:

@@ -81,7 +81,7 @@ _OPENER = re.compile(
     # Verb phrases only, never bare stems: "Working memory", "Focused ultrasound", "Interest
     # rate", "Exploration-exploitation" and "Specialized ribosomes" are research topics.
     r"^(?:works?\s+(?:on|in|with|to|at|across|toward)\b|working\s+(?:on|in|with|to)\b|"
-    r"stud(?:ies|ying)\s|study\s+(?:of|how|whether|why)\b|"
+    r"studies\s|studying\s+(?:how|whether|why|the|a|an)\b|study\s+(?:of|how|whether|why)\b|"
     r"researches\s|research(?:ing)?\s+(?:on|in|into)\b|research\s+interests?\b|"
     r"focus(?:es|ed|ing)?\s+(?:on|upon)\b|(?:is\s+|are\s+)?interested\s+in\b|"
     r"investigat(?:es|ing)\s|explor(?:es|ing)\s|examin(?:es|ing)\s|"
@@ -92,15 +92,20 @@ _OPENER = re.compile(
 _HYPE = re.compile(
     r"\b(?:cutting[- ]edge|groundbreaking|ground-breaking|pioneering|innovative|"
     r"revolutionary|world[- ](?:class|renowned|leading)|state[- ]of[- ]the[- ]art|renowned|"
-    r"exciting|fascinating|transformative|novel)\b",
+    r"exciting|fascinating|transformative|"
+    r"novel\s+(?:approach|method|technique|way|insight|tool|strateg)\w*)\b",
     re.IGNORECASE,
 )
 # Contact or application details never belong in the line (the row has its own links).
 _CONTACT = re.compile(
-    r"@|://|\bwww\.|\b[\w-]+(?:\.[\w-]+)*\.(?:edu|com|org|net|gov|io|ai|uk)\b|"
+    # Phrases, not bare words: "Paid family leave", "Hiring discrimination", "Email spam
+    # detection", "How firms apply AI" and "Ethereum.org" are research topics.
+    r"@|://|\bwww\.|\b\w+\.[a-z]{2,6}/|"
     r"\(?\b\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}\b|"
-    r"\b(?:apply|applying|applications?\s+(?:due|open|close)|e-?mail|stipends?|hiring|"
-    r"paid)\b|\bcontact\s+(?:us|me|them|him|her|the)\b",
+    r"\bapply\s+(?:now|by|today|here|online)\b|\bapplications?\s+(?:due|open|close)|"
+    r"\be-?mail\s+(?:us|me|them|him|her)\b|\bcontact\s+(?:us|me|them|him|her|the)\b|"
+    r"\bhiring\s+(?:students|undergrad\w*|research\s+assistants|RAs)\b|"
+    r"\bpaid\s+(?:position|spot|role|internship|opportunit)\w*|\bstipends?\b",
     re.IGNORECASE,
 )
 _STOP = frozenset(

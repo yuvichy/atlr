@@ -92,7 +92,7 @@ _OPENER = re.compile(
 _HYPE = re.compile(
     r"\b(?:cutting[- ]edge|groundbreaking|ground-breaking|pioneering|innovative|"
     r"revolutionary|world[- ](?:class|renowned|leading)|state[- ]of[- ]the[- ]art|renowned|"
-    r"exciting|fascinating|transformative)\b",
+    r"exciting|fascinating|transformative|novel)\b",
     re.IGNORECASE,
 )
 # Contact or application details never belong in the line (the row has its own links).
@@ -174,6 +174,17 @@ _GENERIC = frozenset(
         "programme",
         "member",
         "members",
+        "mechanism",
+        "mechanisms",
+        "model",
+        "models",
+        "approach",
+        "approaches",
+        "method",
+        "methods",
+        "system",
+        "systems",
+        "understanding",
     ]
 )
 

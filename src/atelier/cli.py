@@ -375,7 +375,9 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
     paths = _paths(args)
     store = TrackingStore(paths.tracking, backups=paths.tracking.parent / "backups")
     try:
-        srv = make_server(paths.site, store, port=args.port)
+        srv = make_server(
+            paths.site, store, port=args.port, status_path=paths.tracking.parent / "status.json"
+        )
     except OSError as exc:
         return _err(f"could not listen on 127.0.0.1:{args.port}: {exc}")
     print(

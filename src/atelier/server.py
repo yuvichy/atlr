@@ -46,6 +46,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from atelier.state import atomic_write_json, back_up_corrupt
+from atelier.status import empty_status, load_status
 
 DEFAULT_PORT = 8765
 MAX_BODY = 5 * 1024 * 1024
@@ -76,6 +77,7 @@ STATIC = {
     "/data.json": ("data.json", "application/json; charset=utf-8"),
 }
 API_STATE = "/api/state"
+API_STATUS = "/api/status"
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
     "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -433,9 +435,17 @@ class TrackingStore:
 class AtelierServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port: int, site_dir: Path, store: TrackingStore) -> None:
+    def __init__(
+        self,
+        port: int,
+        site_dir: Path,
+        store: TrackingStore,
+        *,
+        status_path: Path | None = None,
+    ) -> None:
         self.site_dir = site_dir
         self.store = store
+        self.status_path = status_path
         super().__init__(("127.0.0.1", port), _Handler)
 
 
@@ -496,6 +506,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == API_STATE:
             self._get_state()
             return
+        if path == API_STATUS:
+            self._get_status()
+            return
         entry = STATIC.get(path)
         file = self.server.site_dir / entry[0] if entry else None
         if entry is None or file is None or not file.is_file():
@@ -516,6 +529,13 @@ class _Handler(BaseHTTPRequestHandler):
             return
         body = json.dumps(state, sort_keys=True, ensure_ascii=True).encode()
         self._send(HTTPStatus.OK, body, "application/json; charset=utf-8", etag=revision)
+
+    def _get_status(self) -> None:
+        """``local/status.json`` as the page shows it (atelier.status), read on every request."""
+        path = self.server.status_path
+        out = load_status(path) if path is not None else empty_status("missing")
+        body = json.dumps(out, sort_keys=True, ensure_ascii=True).encode()
+        self._send(HTTPStatus.OK, body, "application/json; charset=utf-8")
 
     def do_PUT(self) -> None:
         if not self._guard():
@@ -568,6 +588,13 @@ class _Handler(BaseHTTPRequestHandler):
     do_POST = do_DELETE = do_OPTIONS = do_PATCH = _not_allowed
 
 
-def make_server(site_dir: Path, store: TrackingStore, *, port: int = DEFAULT_PORT) -> AtelierServer:
-    """A server bound to 127.0.0.1:``port`` (0 picks a free port)."""
-    return AtelierServer(port, site_dir, store)
+def make_server(
+    site_dir: Path,
+    store: TrackingStore,
+    *,
+    port: int = DEFAULT_PORT,
+    status_path: Path | None = None,
+) -> AtelierServer:
+    """A server bound to 127.0.0.1:``port`` (0 picks a free port); ``status_path`` is the
+    ``local/status.json`` that ``GET /api/status`` reads."""
+    return AtelierServer(port, site_dir, store, status_path=status_path)

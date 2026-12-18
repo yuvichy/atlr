@@ -1,8 +1,11 @@
 """Merge duplicates, apply placeholder deadlines, and compute status."""
 
+import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date, timedelta
+from urllib.parse import urlsplit
 
 from atelier.models import (
     DeadlineClaim,
@@ -16,6 +19,13 @@ from atelier.models import (
 
 PLACEHOLDER_DAYS = 14
 RECENT_WORKS_CAP = 5
+FORMER_IDS_CAP = 16  # as state.MAX_FORMER_IDS
+# Words that do not tell two programs apart in a title.
+_FILLER_WORDS = (
+    "a an and at for in of on the to uchicago university chicago undergraduate undergraduates "
+    "program programs programme"
+)
+_TITLE_FILLER = frozenset(_FILLER_WORDS.split())
 
 
 _KIND_RANK = {
@@ -133,6 +143,7 @@ def _merge_pair(base: Opportunity, dup: Opportunity, today: date | None = None) 
         restrictions=_union(base.restrictions, dup.restrictions),
         recent_works=_union(base.recent_works, dup.recent_works)[:RECENT_WORKS_CAP],
         sources=_union(base.sources, dup.sources),
+        former_ids=_union(base.former_ids, dup.former_ids),
         departments=_union(base.departments, dup.departments),
         profile=_newest_profile(base.profile, dup.profile),
         paid=base.paid if base.paid is not None else dup.paid,
@@ -181,12 +192,17 @@ def _with_identity(merged: Opportunity, copies: list[Opportunity]) -> Opportunit
     if len(copies) < 2:
         return merged
     best = min(copies, key=_identity_key)
+    former = merged.former_ids
+    if best.type is not OppType.LAB:
+        # the other copies' ids, so tracking saved under any of them follows the program
+        former = _union(former, tuple(c.id for c in copies))
     return replace(
         merged,
         id=best.id,
         type=best.type,
         title=best.title,
         contact_url=best.contact_url or merged.contact_url,
+        former_ids=tuple(i for i in former if i != best.id)[:FORMER_IDS_CAP],
     )
 
 
@@ -198,6 +214,28 @@ def _url_keys(item: Opportunity) -> set[str]:
     if item.type is OppType.LAB and item.contact_url:
         urls.append(item.contact_url)
     return {f"{space}:{canonical_url(u)}" for u in urls}
+
+
+def title_key(title: str) -> str | None:
+    """The significant words of a program title, sorted (case, accents, punctuation, words in
+    parentheses and filler such as "Undergraduate ... Program" ignored); None when fewer than
+    two words are left, which is too little to call two programs the same."""
+    folded = unicodedata.normalize("NFKD", re.sub(r"\([^)]*\)", " ", title))
+    plain = "".join(c for c in folded if not unicodedata.combining(c)).casefold()
+    words = {w for w in re.findall(r"[a-z0-9]+", plain) if w not in _TITLE_FILLER}
+    return " ".join(sorted(words)) if len(words) >= 2 else None
+
+
+def _title_keys(item: Opportunity) -> set[str]:
+    """Programs (not labs, not events) with the same significant title words on the same site
+    are one program listed twice (e.g. a parsed page and an AI find with a guessed URL)."""
+    if item.type in (OppType.LAB, OppType.EVENT):
+        return set()
+    key = title_key(item.title)
+    if key is None:
+        return set()
+    hosts = {(urlsplit(u).hostname or "").lower() for u in item.source_urls}
+    return {f"title:{key}@{host}" for host in hosts if host}
 
 
 def _listing_keys(items: list[Opportunity]) -> set[str]:
@@ -216,7 +254,8 @@ def _listing_keys(items: list[Opportunity]) -> set[str]:
 def merge_duplicates(
     items: list[Opportunity], *, listing_urls: Iterable[str] = (), today: date | None = None
 ) -> list[Opportunity]:
-    """Merge items sharing an id, then items sharing a canonical item-level URL.
+    """Merge items sharing an id, then items sharing a canonical item-level URL, then programs
+    with the same significant title words on the same site (``_title_keys``).
 
     Listing-page URLs never merge anything: those in ``listing_urls`` (e.g. the registry's
     page URLs) and any URL one source attaches to several distinct items. Order follows each
@@ -263,7 +302,7 @@ def merge_duplicates(
 
     owners: dict[str, list[int]] = {}
     for i, item in enumerate(merged):
-        for key in sorted(_url_keys(item) - excluded):
+        for key in sorted((_url_keys(item) - excluded) | _title_keys(item)):
             for j in owners.setdefault(key, []):
                 unite(j, i)
             owners[key].append(i)

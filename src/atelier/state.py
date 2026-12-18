@@ -462,7 +462,8 @@ def carry_over(
     and dismissal and clears ``new`` (recomputed as "no match", never copied). It also
     records the previous id (and the previous item's former ids) in ``former_ids`` when the
     id changed, so tracking keyed by an old id can follow the item (``_former_ids``). Dismissed (by
-    id or via the matched previous item) always wins. Current items are never stale.
+    id, by a former id or via the matched previous item) always wins. A previous item whose id
+    is a current item's former id (a merged duplicate) is not carried on its own. Current items are never stale.
     Unmatched previous items are handled by ``_vanished``. Order: current items as given,
     then vanished items in previous order.
     """
@@ -511,6 +512,7 @@ def carry_over(
         m = previous[claimed[ci]] if ci in claimed else None
         is_dismissed = (
             c.id in dismissed
+            or any(f in dismissed for f in c.former_ids)
             or c.status is Status.DISMISSED
             or (m is not None and (m.id in dismissed or m.status is Status.DISMISSED))
         )
@@ -525,8 +527,11 @@ def carry_over(
             )
         )
 
+    # A previous item whose id a current item lists as a former id (a merged copy) lives on in
+    # that item: it is never carried separately.
+    absorbed = {f for c in current for f in c.former_ids}
     for i, p in enumerate(previous):
-        if i not in taken:
+        if i not in taken and p.id not in absorbed:
             kept = _vanished(p, today, dismissed, unavailable)
             if kept is not None:
                 result.append(kept)

@@ -63,16 +63,29 @@ def claims_of(item: Opportunity) -> tuple[DeadlineClaim, ...]:
     return (DeadlineClaim(item.deadline, item.deadline_kind, item.evidence_quote, url, source),)
 
 
+def _safer(a: DeadlineClaim, b: DeadlineClaim, today: date | None) -> bool:
+    """Whether ``a`` is the safer date of one source: an upcoming date beats a passed one,
+    then the earlier date wins."""
+    a_up = today is None or a.deadline >= today
+    b_up = today is None or b.deadline >= today
+    return (not a_up, a.deadline) < (not b_up, b.deadline)
+
+
 def _resolve(
     claims: tuple[DeadlineClaim, ...], today: date | None
 ) -> tuple[DeadlineClaim, DeadlineKind, tuple[DeadlineClaim, ...]] | None:
-    """The shown claim, its kind and the claims to keep, when sources disagree: two claims
-    from different sources (source name or page) with different dates. The safe date is the
+    """The shown claim, its kind and the claims to keep, when sources disagree: two sources
+    (source name and page) whose own safe dates differ. The safe date is the
     earliest one (on or after ``today`` when one is), always unconfirmed. None when they
     agree."""
-    unique = tuple(dict.fromkeys(claims))
-    origins = {(c.source, c.url) for c in unique}
-    if len({c.deadline for c in unique}) < 2 or len(origins) < 2:
+    per_origin: dict[tuple[str, str], DeadlineClaim] = {}
+    for claim in claims:  # one claim per source and page: its own safe (earliest) date
+        origin = (claim.source, claim.url)
+        kept = per_origin.get(origin)
+        if kept is None or _safer(claim, kept, today):
+            per_origin[origin] = claim
+    unique = tuple(per_origin.values())
+    if len({c.deadline for c in unique}) < 2:
         return None
     ordered = tuple(sorted(unique, key=lambda c: (c.deadline, -_KIND_RANK[c.kind], c.source)))
     upcoming = [c for c in ordered if today is None or c.deadline >= today]

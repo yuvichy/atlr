@@ -31,7 +31,7 @@ _ONE = rf"{_ORD}(?:\s*-\s*(?:years?)?)?"
 _SEP = r"(?:\s*(?:,|\band\b|\bor\b|&|\bto\b|\bthrough\b|–)\s*(?:(?:and|or)\s+)?)"
 _YEARS = re.compile(
     rf"\b(?P<list>{_ONE}(?:{_SEP}{_ONE})*)\s*-?\s*(?P<yr>years?)\b"
-    r"(?P<after>(?:\s+(?:uchicago|college|undergraduate|university))*"
+    r"(?P<after>(?:\s+(?:uchicago|college|undergraduate|university(?:\s+of\s+chicago)?))*"
     r"\s+(?:students?|undergraduates?|majors?|in\s+the\s+college))?",
     re.IGNORECASE,
 )

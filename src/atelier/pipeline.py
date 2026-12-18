@@ -1004,6 +1004,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             today,
             listing_urls=listing,
             blocked_hosts=blocked_hosts(sources),
+            source_hosts=frozenset((urlsplit(s.url).hostname or "").lower() for s in sources),
             warnings=run.warnings,
         ),
         merged,

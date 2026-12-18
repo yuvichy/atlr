@@ -93,9 +93,12 @@ def _resolve(
     return shown, DeadlineKind.UNCONFIRMED, ordered
 
 
-def _with_claims(
+def with_claims(
     item: Opportunity, claims: tuple[DeadlineClaim, ...], today: date | None
 ) -> Opportunity:
+    """``item`` with the disagreement among ``claims`` resolved (``_resolve``): the safe date
+    shown unconfirmed with the claims kept, or ``item`` unchanged without claims when they
+    agree."""
     resolved = _resolve(claims, today)
     if resolved is None:
         return replace(item, deadline_claims=())
@@ -135,7 +138,7 @@ def refresh_deadline(item: Opportunity, again: Opportunity, today: date) -> Oppo
             deadline_kind=safest.kind,
             evidence_quote=safest.quote,
         )
-    return _with_claims(fresh, (*own, *others), today)
+    return with_claims(fresh, (*own, *others), today)
 
 
 def _union(a: tuple[str, ...], b: tuple[str, ...]) -> tuple[str, ...]:
@@ -189,7 +192,7 @@ def _merge_pair(base: Opportunity, dup: Opportunity, today: date | None = None) 
         score=max(base.score, dup.score),
         status=status,
     )
-    return _with_claims(merged, (*claims_of(base), *claims_of(dup)), today)
+    return with_claims(merged, (*claims_of(base), *claims_of(dup)), today)
 
 
 # Which copy names a merged group: directory copies first, then parsed pages, OpenAlex, AI.

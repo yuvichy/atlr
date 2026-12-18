@@ -11,9 +11,20 @@ of the same program (``merge_duplicates`` merges by URL).
 ``follow_program_pages``: for programs with an own page we may fetch (not a listing, not a
 blocked host), the page is read through the polite fetcher, at most ``budget`` pages per run
 (undated items first). A page counts only when its ``<h1>`` or ``<title>`` names the program
-(``_names``), so a multi-program page an AI cited is never read as one program's page. A
-missing deadline is then taken from the page (``public.parse_deadline``: real only when stated
-plainly) and its eligibility tags are added (``atelier.eligibility``).
+(``_names``), so a multi-program page an AI cited is never read as one program's page. Only
+https pages on uchicago.edu or a configured source's host are read.
+
+Only the page's main content is read (``<main>``, ``<article>`` or ``#content``, else the body
+without navigation, sidebars, headers and footers), so other programs' deadlines in a sidebar
+never count. From it only upcoming dates stated as deadlines count (``public.deadline_mentions``;
+a bare "due", as in "final reports due", never does), and only when the page states exactly one
+such date: a hub page listing several programs' deadlines gives no date and no eligibility.
+That date fills a missing deadline: real only when the cue names an application ("application
+deadline", "apply by", "applications close") and is stated plainly, else unconfirmed. For an
+item that already has a deadline it becomes a claim (``normalize.with_claims``), so a page that
+disagrees with a listing surfaces as a disagreement. The item's eligibility tags are added from
+the same text (``atelier.eligibility``). A page date is never in the past, so it never makes an
+item past.
 """
 
 from collections import Counter
@@ -26,9 +37,10 @@ from urllib.parse import urljoin, urlsplit
 from selectolax.lexbor import LexborHTMLParser
 
 from atelier.collectors.fetch import page_text
-from atelier.collectors.public import Source, parse_deadline
+from atelier.collectors.public import Source, deadline_mentions
 from atelier.eligibility import with_eligibility
 from atelier.models import (
+    DeadlineClaim,
     DeadlineKind,
     Opportunity,
     OppType,
@@ -37,20 +49,33 @@ from atelier.models import (
     canonical_url,
     opportunity_id,
 )
-from atelier.normalize import FORMER_IDS_CAP, title_key, title_words
+from atelier.normalize import FORMER_IDS_CAP, claims_of, title_key, title_words, with_claims
 
 LABEL = "program pages"
 DEFAULT_BUDGET = 25
 _SKIPPED_TYPES = (OppType.LAB, OppType.EVENT)
 
 
-def _host_ok(url: str, source: Source) -> bool:
+_CONTENT = ("main", "article", "#content")
+_CHROME = "nav, aside, footer, header"
+
+
+def _https(url: str) -> str:
+    """``url`` over https (university sites serve both; links often still say http)."""
+    return "https" + url[4:] if url[:5].lower() == "http:" else url
+
+
+def _trusted(url: str, hosts: frozenset[str]) -> bool:
+    """Whether ``url`` is an https page on uchicago.edu (or a subdomain) or one of ``hosts``."""
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
-    if parts.scheme not in ("http", "https") or not host:
+    if parts.scheme != "https" or not host:
         return False
-    own = (urlsplit(source.url).hostname or "").lower()
-    return host == own or host == "uchicago.edu" or host.endswith(".uchicago.edu")
+    return host in hosts or host == "uchicago.edu" or host.endswith(".uchicago.edu")
+
+
+def _host_ok(url: str, source: Source) -> bool:
+    return _trusted(url, frozenset({(urlsplit(source.url).hostname or "").lower()}))
 
 
 def _same_title(a: str, b: str) -> bool:
@@ -67,7 +92,7 @@ def _anchors(pages: Iterable[str], base: str) -> list[tuple[str, str]]:
         for a in LexborHTMLParser(html).css("a[href]"):
             text = " ".join(a.text().split())
             try:
-                url = urljoin(base, (a.attributes.get("href") or "").strip())
+                url = _https(urljoin(base, (a.attributes.get("href") or "").strip()))
                 urlsplit(url).hostname  # noqa: B018 - raises on a malformed host
             except ValueError:
                 continue
@@ -134,10 +159,12 @@ def _names(item: Opportunity, html: str) -> bool:
     return False
 
 
-def _own_page(item: Opportunity, listing: set[str], blocked: frozenset[str]) -> str | None:
+def _own_page(
+    item: Opportunity, listing: set[str], blocked: frozenset[str], hosts: frozenset[str]
+) -> str | None:
     for url in item.source_urls:
         host = (urlsplit(url).hostname or "").lower()
-        if urlsplit(url).scheme not in ("http", "https") or canonical_url(url) in listing:
+        if not _trusted(url, hosts) or canonical_url(url) in listing:
             continue
         if any(host == b or host.endswith(f".{b}") for b in blocked):
             continue
@@ -145,12 +172,35 @@ def _own_page(item: Opportunity, listing: set[str], blocked: frozenset[str]) -> 
     return None
 
 
-def _read(item: Opportunity, html: str, today: date) -> Opportunity:
-    text = page_text(html)
-    if item.deadline_kind in (DeadlineKind.NONE, DeadlineKind.PLACEHOLDER):
-        found = parse_deadline(text, today)
-        if found is not None:
-            item = replace(item, deadline=found[0], deadline_kind=found[2], evidence_quote=found[1])
+def _content_text(html: str) -> str:
+    """The text of the page's main content: ``<main>``, ``<article>`` or ``#content``, else
+    the body without navigation, sidebars, headers and footers."""
+    tree = LexborHTMLParser(html)
+    for selector in _CONTENT:
+        node = tree.css_first(selector)
+        if node is not None:
+            return page_text(node.html or "")
+    for node in tree.css(_CHROME):
+        node.decompose()
+    return page_text(tree.html or "")
+
+
+def _read(item: Opportunity, html: str, url: str, today: date) -> Opportunity:
+    text = _content_text(html)
+    mentions = [m for m in deadline_mentions(text) if m.when >= today and not m.bare_due]
+    if len({m.when for m in mentions}) > 1:
+        return item  # several programs' deadlines (a hub page): nothing is this item's own
+    if mentions:
+        when, quote = mentions[0].when, mentions[0].quote
+        plain = [m for m in mentions if m.application and m.kind is DeadlineKind.REAL]
+        if plain:
+            quote = plain[0].quote
+        kind = DeadlineKind.REAL if plain else DeadlineKind.UNCONFIRMED
+        if item.deadline_kind in (DeadlineKind.NONE, DeadlineKind.PLACEHOLDER):
+            item = replace(item, deadline=when, deadline_kind=kind, evidence_quote=quote)
+        else:
+            claim = DeadlineClaim(when, kind, quote, url, LABEL)
+            item = with_claims(item, (*claims_of(item), claim), today)
     return with_eligibility(item, text)
 
 
@@ -161,16 +211,18 @@ def follow_program_pages(
     *,
     listing_urls: Iterable[str],
     blocked_hosts: frozenset[str],
+    source_hosts: frozenset[str] = frozenset(),
     warnings: list[str],
     budget: int = DEFAULT_BUDGET,
 ) -> list[Opportunity]:
-    """``items`` with missing deadlines and eligibility tags read from their own pages."""
+    """``items`` with missing deadlines and eligibility tags read from their own pages
+    (https pages on uchicago.edu or one of ``source_hosts``)."""
     listing = {canonical_url(u) for u in listing_urls}
     wanted: list[tuple[bool, int, str]] = []
     for index, item in enumerate(items):
         if item.type in _SKIPPED_TYPES or item.status is Status.DISMISSED:
             continue
-        url = _own_page(item, listing, blocked_hosts)
+        url = _own_page(item, listing, blocked_hosts, source_hosts)
         if url is not None:
             wanted.append((item.deadline is not None, index, url))
     wanted.sort()
@@ -183,7 +235,7 @@ def follow_program_pages(
             failed += 1
             continue
         if _names(out[index], html):
-            out[index] = _read(out[index], html, today)
+            out[index] = _read(out[index], html, url, today)
     if failed:
         warnings.append(f"{LABEL}: {failed} page{'s' if failed > 1 else ''} could not be read")
     if len(wanted) > budget:

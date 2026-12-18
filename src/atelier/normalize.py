@@ -233,16 +233,26 @@ def title_key(title: str) -> str | None:
     return " ".join(sorted(words)) if len(words) >= 2 else None
 
 
+_GLOBAL_TITLE_WORDS = 4
+
+
 def _title_keys(item: Opportunity) -> set[str]:
     """Programs (not labs, not events) with the same significant title words on the same site
-    are one program listed twice (e.g. a parsed page and an AI find with a guessed URL)."""
+    are one program listed twice (e.g. a parsed page and an AI find with a guessed URL). On a
+    site, the site's own name is ignored ("CCRF Commons ..." on ccrf.uchicago.edu). A title of
+    at least four significant words is specific enough to match on any site."""
     if item.type in (OppType.LAB, OppType.EVENT):
         return set()
-    key = title_key(item.title)
-    if key is None:
-        return set()
-    hosts = {(urlsplit(u).hostname or "").lower() for u in item.source_urls}
-    return {f"title:{key}@{host}" for host in hosts if host}
+    words = title_words(item.title)
+    keys: set[str] = set()
+    if len(set(words)) >= _GLOBAL_TITLE_WORDS:
+        keys.add("title:" + " ".join(sorted(set(words))))
+    for url in item.source_urls:
+        host = (urlsplit(url).hostname or "").lower()
+        local = set(words) - {host.split(".")[0]}
+        if host and len(local) >= 2:
+            keys.add(f"title:{' '.join(sorted(local))}@{host}")
+    return keys
 
 
 def _listing_keys(items: list[Opportunity]) -> set[str]:

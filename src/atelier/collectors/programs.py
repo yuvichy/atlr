@@ -147,7 +147,7 @@ def _own_page(item: Opportunity, listing: set[str], blocked: frozenset[str]) -> 
 
 def _read(item: Opportunity, html: str, today: date) -> Opportunity:
     text = page_text(html)
-    if item.deadline is None and item.deadline_kind is DeadlineKind.NONE:
+    if item.deadline_kind in (DeadlineKind.NONE, DeadlineKind.PLACEHOLDER):
         found = parse_deadline(text, today)
         if found is not None:
             item = replace(item, deadline=found[0], deadline_kind=found[2], evidence_quote=found[1])

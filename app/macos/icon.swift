@@ -1,5 +1,6 @@
-// Draws the Atelier icon into an .iconset folder: an ink serif "A" on white paper, with a
-// hairline rule (the site's palette: ink #2b2b2b, rule #e3e0da, faint #b9b6b0; no blue).
+// Draws the atlr icon into an .iconset folder: "atlr" in SF Mono medium, paper-white #faf9f7 on
+// an ink #2b2b2b rounded tile (the site's ink; no blue, no hairline edge on the dark tile).
+// The word is fitted to 600 px of the 1024 grid and optically centred on its measured ink.
 // Usage: makeicon <output.iconset>
 
 import AppKit
@@ -9,16 +10,41 @@ func rgb(_ hex: Int) -> NSColor {
             blue: CGFloat(hex & 0xff) / 255, alpha: 1)
 }
 
-func render(pixels: Int) -> Data {
-    let rep = NSBitmapImageRep(
+func bitmap(_ pixels: Int) -> NSBitmapImageRep {
+    NSBitmapImageRep(
         bitmapDataPlanes: nil, pixelsWide: pixels, pixelsHigh: pixels, bitsPerSample: 8,
         samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB,
         bytesPerRow: 0, bitsPerPixel: 0)!
+}
+
+/// The real ink bounds of `str`, relative to its draw point: drawn into a scratch bitmap and
+/// scanned, because font metrics (ascender, descender, side bearings) are not where the ink is.
+func inkBounds(_ str: NSAttributedString, px: Int) -> NSRect {
+    let rep = bitmap(px)
+    let q = CGFloat(px) / 4
+    NSGraphicsContext.saveGraphicsState()
+    NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
+    str.draw(at: NSPoint(x: q, y: q))
+    NSGraphicsContext.restoreGraphicsState()
+    var minX = px, maxX = 0, minY = px, maxY = 0
+    for y in 0..<px {
+        for x in 0..<px where (rep.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.3 {
+            minX = min(minX, x); maxX = max(maxX, x)
+            minY = min(minY, y); maxY = max(maxY, y)
+        }
+    }
+    // Bitmap rows run top-down; drawing coordinates run bottom-up.
+    return NSRect(x: CGFloat(minX) - q, y: CGFloat(px - 1 - maxY) - q,
+                  width: CGFloat(maxX - minX + 1), height: CGFloat(maxY - minY + 1))
+}
+
+func render(pixels: Int) -> Data {
+    let rep = bitmap(pixels)
     NSGraphicsContext.saveGraphicsState()
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     let s = CGFloat(pixels) / 1024  // drawn on the 1024 macOS icon grid
 
-    // Paper tile: 824 x 824 with the system corner radius, a soft shadow and a hairline edge.
+    // Ink tile: 824 x 824 with the system corner radius and a soft shadow.
     let tile = NSRect(x: 100 * s, y: 100 * s, width: 824 * s, height: 824 * s)
     let path = NSBezierPath(roundedRect: tile, xRadius: 185 * s, yRadius: 185 * s)
     NSGraphicsContext.saveGraphicsState()
@@ -27,26 +53,25 @@ func render(pixels: Int) -> Data {
     shadow.shadowBlurRadius = 18 * s
     shadow.shadowOffset = NSSize(width: 0, height: -8 * s)
     shadow.set()
-    NSColor.white.setFill()
+    rgb(0x2b2b2b).setFill()
     path.fill()
     NSGraphicsContext.restoreGraphicsState()
-    rgb(0xe3e0da).setStroke()
-    path.lineWidth = max(1, 3 * s)
-    path.stroke()
 
-    // Monogram: a serif capital A in ink, optically centred above a short rule.
-    let base = NSFont.systemFont(ofSize: 560 * s, weight: .regular)
-    let font = base.fontDescriptor.withDesign(.serif).flatMap { NSFont(descriptor: $0, size: 560 * s) }
-        ?? NSFont(name: "Georgia", size: 560 * s) ?? base
-    let attrs: [NSAttributedString.Key: Any] = [.font: font, .foregroundColor: rgb(0x2b2b2b)]
-    let glyph = NSAttributedString(string: "A", attributes: attrs)
-    // draw(at:) takes the line's lower-left corner, which sits `descender` below the baseline.
-    let baseline = 548 * s - font.capHeight / 2
-    glyph.draw(at: NSPoint(x: 512 * s - glyph.size().width / 2, y: baseline + font.descender))
+    // The word, shrunk until it fits 600 px of the grid.
+    var size: CGFloat = 400 * s
+    var str: NSAttributedString
+    repeat {
+        let font = NSFont.monospacedSystemFont(ofSize: size, weight: .medium)
+        str = NSAttributedString(string: "atlr", attributes: [
+            .font: font, .foregroundColor: rgb(0xfaf9f7), .kern: -4 * s,
+        ])
+        size -= 4 * s
+    } while str.size().width > 600 * s
 
-    // The rule under the monogram, the site's "faint" decoration colour.
-    rgb(0xb9b6b0).setFill()
-    NSRect(x: 392 * s, y: 268 * s, width: 240 * s, height: max(1, 8 * s)).fill()
+    // Optical centre: the measured ink, not the line box, sits in the middle of the tile.
+    let ink = inkBounds(str, px: pixels)
+    let inkBottom = 512 * s - ink.height / 2
+    str.draw(at: NSPoint(x: 512 * s - ink.width / 2 - ink.minX, y: inkBottom - ink.minY))
 
     NSGraphicsContext.restoreGraphicsState()
     return rep.representation(using: .png, properties: [:])!

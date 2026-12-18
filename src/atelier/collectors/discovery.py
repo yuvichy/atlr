@@ -35,6 +35,7 @@ from urllib.parse import urlsplit
 
 from atelier.collectors.fetch import page_text as html_to_text
 from atelier.collectors.public import Source
+from atelier.eligibility import eligibility_tags
 from atelier.models import (
     DeadlineKind,
     Opportunity,
@@ -564,7 +565,9 @@ def _build(
         deadline_kind=DeadlineKind.REAL if raw.deadline is not None else DeadlineKind.NONE,
         evidence_quote=raw.evidence_quote,
         fields=fields,
-        restrictions=raw.restrictions,
+        restrictions=tuple(
+            dict.fromkeys((*eligibility_tags(". ".join(raw.restrictions)), *raw.restrictions))
+        ),
         paid=raw.paid,
         contact_url=raw.contact_url,
         sources=sources,

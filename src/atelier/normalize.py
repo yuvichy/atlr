@@ -216,13 +216,20 @@ def _url_keys(item: Opportunity) -> set[str]:
     return {f"{space}:{canonical_url(u)}" for u in urls}
 
 
-def title_key(title: str) -> str | None:
-    """The significant words of a program title, sorted (case, accents, punctuation, words in
-    parentheses and filler such as "Undergraduate ... Program" ignored); None when fewer than
-    two words are left, which is too little to call two programs the same."""
+def title_words(title: str, *, keep_filler: bool = False) -> list[str]:
+    """The words of a title in order: case, accents and punctuation ignored, words in
+    parentheses dropped, and (unless ``keep_filler``) filler such as "Undergraduate ...
+    Program" left out."""
     folded = unicodedata.normalize("NFKD", re.sub(r"\([^)]*\)", " ", title))
     plain = "".join(c for c in folded if not unicodedata.combining(c)).casefold()
-    words = {w for w in re.findall(r"[a-z0-9]+", plain) if w not in _TITLE_FILLER}
+    words = re.findall(r"[a-z0-9]+", plain)
+    return words if keep_filler else [w for w in words if w not in _TITLE_FILLER]
+
+
+def title_key(title: str) -> str | None:
+    """The significant words of a program title, sorted (``title_words``); None when fewer
+    than two words are left, which is too little to call two programs the same."""
+    words = set(title_words(title))
     return " ".join(sorted(words)) if len(words) >= 2 else None
 
 

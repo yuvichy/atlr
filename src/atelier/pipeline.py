@@ -14,7 +14,9 @@ write the site):
    publications, contacts for OpenAlex-only people (``enrich_contacts``), public pages
    (``collect_public``), the listserv inbox (``read_inbox`` + ``extract_from_page``), AI
    extraction of hint-less pages and AI discovery (with the CCRF pages as places);
-2. ``merge_duplicates``, ``rank``, ``profile_people``, enrichment (OpenAlex author stats,
+2. ``merge_duplicates`` (by id, URL and same-site title), own program pages read for a
+   missing deadline and eligibility tags (``follow_program_pages``; AI items from a listing
+   were first given their own page from its links, ``link_own_pages``), ``rank``, ``profile_people``, enrichment (OpenAlex author stats,
    NSF/NIH grants, connections, digest, prestige; rebuilt every run), ``rank`` again;
 3. ``carry_over`` (with ``unavailable`` = configured sources that failed, were skipped or were
    not run this run, so their items are kept rather than dropped);
@@ -92,6 +94,8 @@ from atelier.collectors.profiles import (
     save_profiles,
 )
 from atelier.collectors.profiles import LABEL as PROFILES_LABEL
+from atelier.collectors.programs import LABEL as PROGRAMS_LABEL
+from atelier.collectors.programs import follow_program_pages, link_own_pages
 from atelier.collectors.public import Source, collect_public, enrich_contacts, load_sources
 from atelier.enrich.connections import apply_connections
 from atelier.enrich.digest import digest_people
@@ -154,6 +158,7 @@ FULL_STEPS = (
     "collect: AI extraction of hint-less pages",
     "collect: AI discovery",
     "merge duplicates",
+    "program pages (deadlines, eligibility)",
     "rank",
     "profiles",
     "enrich: OpenAlex author stats",
@@ -563,16 +568,16 @@ class _Run:
     def page(self, name: str, url: str) -> str:
         return self.fetcher.text(name, url)
 
-    def source_text(self, source: Source) -> str:
-        """Plain text of a source for AI extraction: every page the browser rendered for a
+    def source_pages(self, source: Source) -> list[str]:
+        """The HTML of a source for AI extraction: every page the browser rendered for a
         browser source, else our HTTP fetch of its URL."""
         result = self.browser.result(source.name) if self.browser is not None else None
         if result is not None and source.fetch == "browser" and result.status == "ok":
-            return " ".join(page_text(html) for html in result.pages.values())
-        return page_text(self.page(source.name, source.url))
+            return list(result.pages.values())
+        return [self.page(source.name, source.url)]
 
     def source_snapshot(self, source: Source) -> date | None:
-        """The oldest Wayback Machine snapshot date among the pages ``source_text`` used."""
+        """The oldest Wayback Machine snapshot date among the pages ``source_pages`` gave."""
         result = self.browser.result(source.name) if self.browser is not None else None
         if result is None or source.fetch != "browser" or result.status != "ok":
             return None
@@ -764,7 +769,7 @@ def _collect_ai(run: _Run, hintless: list[Source]) -> None:
             run.unread.add(source.name)
             continue
         try:
-            text = run.source_text(source)
+            pages = run.source_pages(source)
         except SourceFailure as exc:
             run.warnings.append(f"{source.name}: could not fetch the page for AI extraction: {exc}")
             _add(run.failed, source.name)
@@ -778,7 +783,7 @@ def _collect_ai(run: _Run, hintless: list[Source]) -> None:
             partial(
                 extract_from_page,
                 run.ai,
-                text,
+                " ".join(page_text(html) for html in pages),
                 source,
                 taken or run.env.today,
                 warnings=run.warnings,
@@ -789,6 +794,7 @@ def _collect_ai(run: _Run, hintless: list[Source]) -> None:
         )
         if taken is not None:
             found = [from_snapshot(i, taken, run.env.today) for i in found]
+        found = link_own_pages(found, pages, source)
         run.items += found
         if not ok or run.ai.failures > before:
             run.unread.add(source.name)
@@ -874,7 +880,7 @@ def _sweep_succeeded(run: _Run) -> bool:
 
 def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
     env, today = run.env, run.env.today
-    run.step(FULL_STEPS[12])
+    run.step(FULL_STEPS[13])
     if run.rate_limited:
         run.warnings.append(
             "OpenAlex: rate limit or daily budget hit earlier this run; author stats skipped "
@@ -892,7 +898,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         )
         run.items = apply_author_stats(run.items, stats)
 
-    run.step(FULL_STEPS[13])
+    run.step(FULL_STEPS[14])
     items = run.items
     run.items, _ = _guard(
         "NSF/NIH grants",
@@ -902,7 +908,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[14])
+    run.step(FULL_STEPS[15])
     # Connections read item status (upcoming talks, open programs): compute it first; the
     # final status is recomputed after carry-over.
     items = run.items
@@ -914,7 +920,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[15])
+    run.step(FULL_STEPS[16])
     items, before = run.items, cache
     (run.items, cache), _ = _guard(
         "Digest",
@@ -932,7 +938,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[16])
+    run.step(FULL_STEPS[17])
     items = run.items
     run.items, _ = _guard(
         "Prestige", lambda: apply_prestige(items), items, run.failed, run.warnings
@@ -973,9 +979,25 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     listing = _listing_urls(sources)
     run.items = merge_duplicates(run.items, listing_urls=listing, today=today)
     run.step(FULL_STEPS[10])
+    merged = run.items
+    run.items, _ = _guard(
+        "Program pages",
+        lambda: follow_program_pages(
+            merged,
+            lambda url: run.page(PROGRAMS_LABEL, url),
+            today,
+            listing_urls=listing,
+            blocked_hosts=blocked_hosts(sources),
+            warnings=run.warnings,
+        ),
+        merged,
+        run.failed,
+        run.warnings,
+    )
+    run.step(FULL_STEPS[11])
     run.items = rank(run.items, profile)
 
-    run.step(FULL_STEPS[11])
+    run.step(FULL_STEPS[12])
     cache = load_profiles(paths.profiles, warnings=run.warnings, today=today)
     ranked, loaded = run.items, cache
     (run.items, cache), _ = _guard(
@@ -996,7 +1018,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.warnings,
     )
     cache = _enrich(run, cache, profile_budget)
-    run.step(FULL_STEPS[17])
+    run.step(FULL_STEPS[18])
     run.items = rank(run.items, profile)
     _ai_unavailable(run)
 
@@ -1008,7 +1030,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             "be read, so the next scheduled run will try a full sweep again"
         )
 
-    run.step(FULL_STEPS[18])
+    run.step(FULL_STEPS[19])
     unavailable = run.unavailable | run.unread | set(run.failed)
     items = carry_over(
         previous,
@@ -1019,19 +1041,19 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         listing_urls=listing,
     )
     items, cache = follow_former_ids(items, cache)
-    run.step(FULL_STEPS[19])
-    items = apply_placeholders(items, today)
     run.step(FULL_STEPS[20])
-    items = rank(items, profile)
+    items = apply_placeholders(items, today)
     run.step(FULL_STEPS[21])
-    items = apply_status(items, today)
+    items = rank(items, profile)
     run.step(FULL_STEPS[22])
+    items = apply_status(items, today)
+    run.step(FULL_STEPS[23])
     _check_links(paths, env, items, run.failed, run.warnings)
 
-    run.step(FULL_STEPS[23])
+    run.step(FULL_STEPS[24])
     save_state(paths.state, items)
     save_profiles(paths.profiles, cache)
-    run.step(FULL_STEPS[24])
+    run.step(FULL_STEPS[25])
     needs_check = [
         (s.name, s.url) for s in sources if s.kind is not OppType.LAB and s.name in run.unread
     ]

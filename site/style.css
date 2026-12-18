@@ -369,3 +369,16 @@ body.dropping #views { box-shadow: inset 0 0 0 2px var(--ink-2); }
 .lead { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
 .lead b { color: var(--ink); font-weight: 700; }
 .strip-right { margin-left: auto; flex: 0 0 auto; color: var(--ink-3); padding-left: 2ch; }
+
+/* ---- v7: Deadlines, upgraded (checked block, mentor, notes, recommendation) ------------ */
+.strip-gap { margin-left: 24px; }
+td.mentor { color: var(--ink); }
+td.mentor.dim { color: var(--ink-3); }
+td.vnote { color: var(--ink-2); }
+tr.near td.date, tr.near td.left { color: var(--ink); }
+tr.t1 td.date, tr.t1 td.left, tr.t1 td.program { font-weight: 700; }
+tr.t2 td.date, tr.t2 td.left { font-weight: 600; }
+.dl-rec { padding: 14px 8px 0; max-width: 92ch; }
+.dl-rec p { margin: 0 0 6px; line-height: 1.55; }
+.dl-rec .rec { color: var(--ink); }
+.dl-rec .aside { color: var(--ink-3); }

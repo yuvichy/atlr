@@ -182,6 +182,7 @@ def _merge_pair(base: Opportunity, dup: Opportunity, today: date | None = None) 
         needs_login=base.needs_login and dup.needs_login,
         stale=base.stale and dup.stale,
         source_snapshot=_snapshot(base.source_snapshot, dup.source_snapshot),
+        saved_copy=base.saved_copy and dup.saved_copy,
         in_directory=base.in_directory or dup.in_directory,
         general=base.general or dup.general,
         deadline=src.deadline,

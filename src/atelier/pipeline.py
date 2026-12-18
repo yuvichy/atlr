@@ -57,11 +57,13 @@ from urllib.parse import urlsplit
 import httpx
 
 from atelier.collectors.browser import (
+    PAGES_FILE,
     QUEUE_FILE,
     BrowserPages,
     BrowserStep,
     health_line,
     registry_urls,
+    saved_pages,
 )
 from atelier.collectors.discovery import (
     CCRF_HOST,
@@ -75,6 +77,7 @@ from atelier.collectors.discovery import (
 from atelier.collectors.faculty import collect_faculty, link_publications
 from atelier.collectors.fetch import DEFAULT_DELAY, Fetcher, page_text
 from atelier.collectors.inbox import InboxMessage, inbox_source, mark_seen, read_inbox
+from atelier.collectors.listings import attach_listed_people
 from atelier.collectors.openalex import (
     MAX_PAGES,
     MAX_PAGES_WITH_KEY,
@@ -96,7 +99,13 @@ from atelier.collectors.profiles import (
 from atelier.collectors.profiles import LABEL as PROFILES_LABEL
 from atelier.collectors.programs import LABEL as PROGRAMS_LABEL
 from atelier.collectors.programs import follow_program_pages, link_own_pages
-from atelier.collectors.public import Source, collect_public, enrich_contacts, load_sources
+from atelier.collectors.public import (
+    LISTING_ADAPTERS,
+    Source,
+    collect_public,
+    enrich_contacts,
+    load_sources,
+)
 from atelier.enrich.connections import apply_connections
 from atelier.enrich.digest import LABEL as DIGEST_LABEL
 from atelier.enrich.digest import digest_people
@@ -221,6 +230,7 @@ class Paths:
     openalex_key: Path
     needs_human: Path
     links: Path
+    browser_pages: Path
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -240,6 +250,7 @@ class Paths:
             openalex_key=root / "local" / "openalex_key",
             needs_human=root / QUEUE_FILE,
             links=root / "data" / "links.json",
+            browser_pages=root / PAGES_FILE,
         )
 
 
@@ -589,7 +600,8 @@ class _Run:
         return [self.page(source.name, source.url)]
 
     def source_snapshot(self, source: Source) -> date | None:
-        """The oldest Wayback Machine snapshot date among the pages ``source_pages`` gave."""
+        """The oldest copy date (Wayback Machine snapshot or saved page) among the pages
+        ``source_pages`` gave."""
         result = self.browser.result(source.name) if self.browser is not None else None
         if result is None or source.fetch != "browser" or result.status != "ok":
             return None
@@ -600,10 +612,15 @@ class _Run:
 
 
 def _collect_browser(run: _Run) -> None:
-    """Render the ``fetch = "browser"`` sources in Chrome (opt-in; at human pace)."""
+    """Render the ``fetch = "browser"`` sources in Chrome (opt-in; at human pace). Without the
+    browser step, the sources with pages the user saved (``atelier ingest``) are still served
+    from those copies."""
     run.step(FULL_STEPS[0])
     step = run.env.browser
-    if step is None or not any(s.fetch == "browser" for s in run.sources):
+    if step is None:
+        run.browser = saved_pages(run.sources, run.paths.browser_pages, run.env.today)
+        return
+    if not any(s.fetch == "browser" for s in run.sources):
         return
     nothing = BrowserPages()
     run.browser, _ = _guard(
@@ -725,7 +742,16 @@ def _collect_public(run: _Run) -> list[Source]:
         and run.browser is not None
         and run.browser.readable(s)
     ]
-    return [s for s in pages if reasons.get(s.name) == "needs_ai"] + browser_labs
+    hintless = [s for s in pages if reasons.get(s.name) == "needs_ai"] + browser_labs
+    # Pages read with the user's sign-in (Handshake) never go to the AI step.
+    for s in hintless:
+        if s.login is not None:
+            run.unread.add(s.name)
+            run.warnings.append(
+                f"{s.name}: no postings were parsed from its pages; signed-in pages are never "
+                "sent to the AI step, so check it by hand"
+            )
+    return [s for s in hintless if s.login is None]
 
 
 def _collect_inbox(run: _Run, previous: list[Opportunity]) -> None:
@@ -805,7 +831,8 @@ def _collect_ai(run: _Run, hintless: list[Source]) -> None:
             run.warnings,
         )
         if taken is not None:
-            found = [from_snapshot(i, taken, run.env.today) for i in found]
+            saved = run.browser is not None and run.browser.from_saved(source.name)
+            found = [from_snapshot(i, taken, run.env.today, saved=saved) for i in found]
         found = link_own_pages(found, pages, source)
         run.items += found
         if not ok or run.ai.failures > before:
@@ -993,7 +1020,10 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
 
     run.step(FULL_STEPS[9])
     listing = _listing_urls(sources)
-    run.items = merge_duplicates(run.items, listing_urls=listing, today=today)
+    listed = {s.name for s in sources if s.adapter in LISTING_ADAPTERS}
+    run.items = merge_duplicates(
+        attach_listed_people(run.items, listed), listing_urls=listing, today=today
+    )
     run.step(FULL_STEPS[10])
     merged = run.items
     run.items, _ = _guard(

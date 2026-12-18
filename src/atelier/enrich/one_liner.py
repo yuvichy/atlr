@@ -22,7 +22,8 @@ only and is checked before anything is kept (``judge_one_liner``):
 
 An empty answer means the data had nothing specific: it is stored as None with its key, never
 filled with a generic line. A refused line is asked again once in the same batch, with the
-reason; refused again, it is stored as None with its key too (so it is not asked again until
+reason (if that retry fails, they get no key and are asked next run); refused again, it is
+stored as None with its key too (so it is not asked again until
 the inputs change). Either way an old line that still passes the rules is kept instead of None. The site shows nothing for such a person rather than a generic line.
 
 The line is cached on the person's ``LabProfile`` (``one_liner``, ``one_liner_key`` = a hash of
@@ -397,18 +398,29 @@ def _batch(
     found = _ask(runner, batch, {}, label, warnings)
     if found is None:
         return {}
+    missing = len(batch) - len(found)
     refused = {pid: (given, reason) for pid, (_, reason, given) in found.items() if reason}
-    if refused and getattr(runner, "available", True):
+    if refused:
         again = [(i, p) for i, p in batch if i.id in refused]
-        retried = _ask(runner, again, refused, f"{label} retry", warnings) or {}
-        found.update(retried)
+        retried = None
+        if getattr(runner, "available", True):
+            retried = _ask(runner, again, refused, f"{label} retry", warnings)
+        if retried is None:
+            # The retry failed or could not be sent (a transient fault, e.g. a usage limit):
+            # leave these people without a key so the next run asks them again.
+            for pid in refused:
+                del found[pid]
+            warnings.append(
+                f"{label}: retry not answered; {len(refused)} people left for the next run"
+            )
+        else:
+            found.update(retried)
     still = sum(1 for _, reason, _ in found.values() if reason)
     if still:
         warnings.append(
             f"{label}: {still} one-liners refused (generic, too long, a name or a role in "
             "them) after one retry; left empty"
         )
-    missing = len(batch) - len(found)
     if missing:
         warnings.append(f"{label}: {missing} of {len(batch)} people missing from AI output")
     return {pid: line for pid, (line, _, _) in found.items()}

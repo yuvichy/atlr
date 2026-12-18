@@ -9,11 +9,11 @@
   --faint: #b9b6b0;    /*  decoration only (link underlines, separators) */
   --rule: #e3e0da;     /*  header rule, panel edge */
   --rule-soft: #efede9;/*  row separators */
-  --row: #f7f5f1;      /*  current row */
-  --cell: #ebe6dc;     /*  current cell */
-  --tint: #f2efe9;     /*  selected chip */
-  --here: #f7f5f1;     /*  v7: "you are here" (row, section, rail item, menu option, chip) */
-  --rule-left: inset 2px 0 0 var(--ink-2); /* v7: the focus rule on a vertical list item */
+  /* v7, one highlight system (DESIGN.md v7): a tint says where you are, a 2px ink-2 rule says
+     what the keys act on. No filled boxes, no rounded outlines. */
+  --here: #f5f3ee;     /*  where you are: cursor row, chosen rows, chip, menu option, stage, rail, landing */
+  --rule-left: inset 2px 0 0 var(--ink-2);  /* the focused item in a vertical list; chosen rows */
+  --rule-under: inset 0 -2px 0 var(--ink-2); /* the focused cell in a row (cells sit side by side) */
   --red: #a3302a;      /*  7.0:1  confirmed deadline within 7 days, always with ! */
   --green: #2c6a3d;    /*  6.6:1  good news, always with ✓ */
   --row-h: 32px;
@@ -88,7 +88,7 @@ a:hover { text-decoration-color: var(--ink); }
 }
 .chip:hover { border-color: var(--faint); color: var(--ink); }
 .chip .chip-n { color: var(--ink-3); }
-.chip.on { background: var(--tint); border-color: var(--faint); color: var(--ink); font-weight: 600; }
+.chip.on { background: var(--here); border-color: var(--faint); color: var(--ink); font-weight: 600; }
 .chip.on .chip-n { font-weight: 400; }
 .strip .plain { flex: 0 0 auto; margin-left: 4px; }
 .lens-topics { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); margin-left: 8px; }
@@ -122,9 +122,9 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle;
   scroll-margin-top: 36px;
 }
-.grid tr.sel > td { background: var(--row); }
-.grid td.stop[tabindex="0"] { background: var(--cell); box-shadow: inset 0 0 0 1px var(--ink-3); }
-.grid a.stop[tabindex="0"] { background: var(--cell); box-shadow: 0 0 0 1px var(--ink-3); border-radius: 2px; }
+.grid tr.sel > td { background: var(--here); }
+.grid td.stop[tabindex="0"], .grid a.stop[tabindex="0"] { box-shadow: var(--rule-under); border-radius: 0; }
+.grid a.stop[tabindex="0"] { text-decoration-color: transparent; padding-bottom: 2px; }
 .grid .stop { cursor: default; }
 .grid td.stop[data-action="star"], .grid td.stop[data-action="level"], .grid td.stop[data-action="app"],
 .grid td.stop[data-action="note"], .grid td.stop[data-action="jump"], .grid a.stop { cursor: pointer; }
@@ -206,8 +206,8 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 }
 .opt { padding: 2px 1.5ch; cursor: pointer; white-space: nowrap; }
 .opt.on::before { content: "\2713 "; }
-.opt:focus, .opt:hover { background: var(--row); outline: none; }
-.opt:focus { box-shadow: inset 2px 0 0 var(--ink-2); }
+.opt:focus, .opt:hover { background: var(--here); outline: none; }
+.opt:focus { box-shadow: var(--rule-left); }
 .note-editor {
   position: fixed; z-index: 20; width: 44ch; height: 7.5em; padding: 4px 6px; resize: both;
   background: var(--bg); border: 1px solid var(--ink-3); border-radius: 3px; box-shadow: 0 6px 20px rgba(40, 36, 30, 0.10);
@@ -244,7 +244,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 /* REVISE (v6.1) */
 tr.pin-end > td { border-bottom: 1px solid var(--faint); }
 .status-ctl { display: flex; flex-wrap: wrap; gap: 6px; }
-.act.stage.on { border-color: var(--ink-3); color: var(--ink); background: var(--tint); font-weight: 600; }
+.act.stage.on { border-color: var(--ink-3); color: var(--ink); background: var(--here); font-weight: 600; }
 /* DESIGN.md entry 5: sans for the explanation only (76 vs 65 characters at 1440 under a lens) */
 td.research { font-family: var(--sans); font-size: 13.5px; }
 .grid td.notes, .grid th.h-notes { text-align: center; padding-left: 0; padding-right: 0; }
@@ -318,7 +318,7 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .st-sec.landed { animation: landed 1400ms ease-out 1; }
 @keyframes landed {
   0%, 30% { background-color: var(--here); box-shadow: var(--rule-left); }
-  100% { background-color: rgba(247, 245, 241, 0); box-shadow: inset 2px 0 0 rgba(74, 74, 74, 0); }
+  100% { background-color: rgba(245, 243, 238, 0); box-shadow: inset 2px 0 0 rgba(74, 74, 74, 0); }
 }
 @media (prefers-reduced-motion: reduce) {
   .st-sec.landed { animation: none; background-color: var(--here); box-shadow: var(--rule-left); }

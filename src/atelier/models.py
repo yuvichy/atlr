@@ -80,7 +80,10 @@ class LabProfile:
     ``email`` is the verified public address (cached so later runs keep it).
     ``title`` (the person's academic title) and ``awards`` are verified quotes, host-ruled like
     ``own_words``. ``digest`` is the cached AI digest, valid while ``digest_key`` equals the hash
-    of the current candidate set and ``digest_checked`` is younger than the profile max-age."""
+    of the current candidate set and ``digest_checked`` is younger than the profile max-age.
+    ``one_liner`` is the AI-written line (at most 80 characters, no name or role) saying what
+    the person works on, valid while ``one_liner_key`` equals the hash of the name and summary
+    (``atelier.enrich.one_liner``); a refused line is kept as None with its key."""
 
     lab_url: str | None
     summary: str | None
@@ -99,6 +102,8 @@ class LabProfile:
     digest: tuple[DigestItem, ...] = ()
     digest_key: str | None = None
     digest_checked: date | None = None
+    one_liner: str | None = None
+    one_liner_key: str | None = None
 
 
 @dataclass(frozen=True)

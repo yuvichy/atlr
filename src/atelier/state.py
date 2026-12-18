@@ -170,7 +170,16 @@ def _part(raw: object) -> tuple[str, float, str]:
 
 # Added after profiles were first stored: missing in older files, read as their defaults.
 _OPTIONAL_PROFILE_FIELDS = frozenset(
-    {"email", "title", "awards", "digest", "digest_key", "digest_checked"}
+    {
+        "email",
+        "title",
+        "awards",
+        "digest",
+        "digest_key",
+        "digest_checked",
+        "one_liner",
+        "one_liner_key",
+    }
 )
 _PROFILE_TEXT_FIELDS = (
     "lab_url",
@@ -183,6 +192,8 @@ _PROFILE_TEXT_FIELDS = (
     "strict_rule_url",
     "email",
     "digest_key",
+    "one_liner",
+    "one_liner_key",
 )
 
 

@@ -16,7 +16,9 @@ write the site):
    extraction of hint-less pages and AI discovery (with the CCRF pages as places);
 2. ``merge_duplicates`` (by id, URL and same-site title), own program pages read for a
    missing deadline and eligibility tags (``follow_program_pages``; AI items from a listing
-   were first given their own page from its links, ``link_own_pages``), ``rank``, ``profile_people``, enrichment (OpenAlex author stats,
+   were first given their own page from its links, ``link_own_pages``), ``rank``,
+   ``profile_people``, ``write_one_liners`` (the table's "what they work on" line, cached by
+   summary hash), enrichment (OpenAlex author stats,
    NSF/NIH grants, connections, digest, prestige; rebuilt every run), ``rank`` again;
 3. ``carry_over`` (with ``unavailable`` = configured sources that failed, were skipped or were
    not run this run, so their items are kept rather than dropped);
@@ -110,6 +112,9 @@ from atelier.enrich.connections import apply_connections
 from atelier.enrich.digest import LABEL as DIGEST_LABEL
 from atelier.enrich.digest import digest_people
 from atelier.enrich.grants import collect_grants
+from atelier.enrich.one_liner import DEFAULT_BUDGET as ONE_LINER_BUDGET
+from atelier.enrich.one_liner import LABEL as ONE_LINER_LABEL
+from atelier.enrich.one_liner import write_one_liners
 from atelier.enrich.prestige import apply_prestige
 from atelier.links import LinkCache, apply_links, check_links, load_links, save_links
 from atelier.models import (
@@ -150,10 +155,12 @@ AI_UNAVAILABLE = "AI step unavailable"
 
 def _stale_after_backfill(warning: str) -> bool:
     """Saved run warnings a profile backfill supersedes: the "not yet profiled" count and the
-    run's own profile- and digest-step warnings (e.g. batches lost to a usage limit, people
-    without a profile or digest); the backfill makes profiles and digests and reports its
-    own."""
-    return bool(_BACKFILL.fullmatch(warning)) or warning.startswith((PROFILES_LABEL, DIGEST_LABEL))
+    run's own profile-, one-liner- and digest-step warnings (e.g. batches lost to a usage
+    limit, people without a profile or digest); the backfill makes profiles, one-liners and
+    digests and reports its own."""
+    return bool(_BACKFILL.fullmatch(warning)) or warning.startswith(
+        (PROFILES_LABEL, ONE_LINER_LABEL, DIGEST_LABEL)
+    )
 
 
 def _stale_after_ai_backfill(warning: str) -> bool:
@@ -1064,6 +1071,20 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.failed,
         run.warnings,
     )
+    profiled, before = run.items, cache
+    (run.items, cache), _ = _guard(
+        "One-liners",
+        lambda: write_one_liners(
+            run.ai,
+            profiled,
+            before,
+            budget=ONE_LINER_BUDGET if run.ai.available else 0,
+            warnings=run.warnings,
+        ),
+        (profiled, before),
+        run.failed,
+        run.warnings,
+    )
     cache = _enrich(run, cache, profile_budget)
     run.step(FULL_STEPS[18])
     run.items = rank(run.items, profile)
@@ -1262,6 +1283,16 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
         blocked_hosts=blocked_hosts(sources),
         warnings=warnings,
     )
+    env.log("one-liners")
+    failed: list[str] = []
+    profiled, before = items, cache
+    (items, cache), _ = _guard(
+        "One-liners",
+        lambda: write_one_liners(ai, profiled, before, budget=ONE_LINER_BUDGET, warnings=warnings),
+        (profiled, before),
+        failed,
+        warnings,
+    )
     env.log("enrich: digest")
     items, cache = digest_people(
         ai,
@@ -1279,7 +1310,6 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
     env.log("save state and profiles")
     save_state(paths.state, items)
     save_profiles(paths.profiles, cache)
-    failed: list[str] = []
     if ai.failures and not ai.successes:
         failed.append(AI_SOURCE)
         warnings.append(f"{AI_UNAVAILABLE} ({ai.reason or 'every call failed'}); no profiles made")

@@ -1,10 +1,14 @@
 """Merge duplicates, apply placeholder deadlines, and compute status."""
 
+import re
+import unicodedata
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date, timedelta
+from urllib.parse import urlsplit
 
 from atelier.models import (
+    DeadlineClaim,
     DeadlineKind,
     LabProfile,
     Opportunity,
@@ -15,6 +19,13 @@ from atelier.models import (
 
 PLACEHOLDER_DAYS = 14
 RECENT_WORKS_CAP = 5
+FORMER_IDS_CAP = 16  # as state.MAX_FORMER_IDS
+# Words that do not tell two programs apart in a title.
+_FILLER_WORDS = (
+    "a an and at for in of on the to uchicago university chicago undergraduate undergraduates "
+    "program programs programme"
+)
+_TITLE_FILLER = frozenset(_FILLER_WORDS.split())
 
 
 _KIND_RANK = {
@@ -35,6 +46,101 @@ def _deadline_source(base: Opportunity, dup: Opportunity) -> Opportunity:
     return base
 
 
+_CLAIM_KINDS = (DeadlineKind.REAL, DeadlineKind.UNCONFIRMED)
+
+
+def claims_of(item: Opportunity) -> tuple[DeadlineClaim, ...]:
+    """The deadline statements behind ``item``: its stored claims, else its own dated
+    deadline (real or unconfirmed; never an event date or a placeholder)."""
+    if item.deadline_claims:
+        return item.deadline_claims
+    if item.deadline is None or item.deadline_kind not in _CLAIM_KINDS:
+        return ()
+    if item.type is OppType.EVENT:
+        return ()
+    url = item.source_urls[0] if item.source_urls else ""
+    source = item.sources[0] if item.sources else ""
+    return (DeadlineClaim(item.deadline, item.deadline_kind, item.evidence_quote, url, source),)
+
+
+def _safer(a: DeadlineClaim, b: DeadlineClaim, today: date | None) -> bool:
+    """Whether ``a`` is the safer date of one source: an upcoming date beats a passed one,
+    then the earlier date wins."""
+    a_up = today is None or a.deadline >= today
+    b_up = today is None or b.deadline >= today
+    return (not a_up, a.deadline) < (not b_up, b.deadline)
+
+
+def _resolve(
+    claims: tuple[DeadlineClaim, ...], today: date | None
+) -> tuple[DeadlineClaim, DeadlineKind, tuple[DeadlineClaim, ...]] | None:
+    """The shown claim, its kind and the claims to keep, when sources disagree: two sources
+    (source name and page) whose own safe dates differ. The safe date is the
+    earliest one (on or after ``today`` when one is), always unconfirmed. None when they
+    agree."""
+    per_origin: dict[tuple[str, str], DeadlineClaim] = {}
+    for claim in claims:  # one claim per source and page: its own safe (earliest) date
+        origin = (claim.source, claim.url)
+        kept = per_origin.get(origin)
+        if kept is None or _safer(claim, kept, today):
+            per_origin[origin] = claim
+    unique = tuple(per_origin.values())
+    if len({c.deadline for c in unique}) < 2:
+        return None
+    ordered = tuple(sorted(unique, key=lambda c: (c.deadline, -_KIND_RANK[c.kind], c.source)))
+    upcoming = [c for c in ordered if today is None or c.deadline >= today]
+    shown = upcoming[0] if upcoming else ordered[0]
+    return shown, DeadlineKind.UNCONFIRMED, ordered
+
+
+def with_claims(
+    item: Opportunity, claims: tuple[DeadlineClaim, ...], today: date | None
+) -> Opportunity:
+    """``item`` with the disagreement among ``claims`` resolved (``_resolve``): the safe date
+    shown unconfirmed with the claims kept, or ``item`` unchanged without claims when they
+    agree."""
+    resolved = _resolve(claims, today)
+    if resolved is None:
+        return replace(item, deadline_claims=())
+    shown, kind, kept = resolved
+    return replace(
+        item,
+        deadline=shown.deadline,
+        deadline_kind=kind,
+        evidence_quote=shown.quote,
+        deadline_claims=kept,
+    )
+
+
+def refresh_deadline(item: Opportunity, again: Opportunity, today: date) -> Opportunity:
+    """``item``'s deadline after a fresh read ``again`` of one of its sources: that source's
+    claim is replaced and any disagreement with the other sources' claims is resolved again;
+    without a disagreement the fresh deadline wins."""
+    fresh = replace(
+        item,
+        deadline=again.deadline,
+        deadline_kind=again.deadline_kind,
+        evidence_quote=again.evidence_quote,
+        deadline_claims=(),
+    )
+    if not item.deadline_claims:
+        return fresh
+    others = tuple(c for c in item.deadline_claims if c.source not in again.sources)
+    own = claims_of(again)
+    if not own and others:
+        # the re-read source states no date now: the other sources' safest date stands
+        safest = others[0]
+        for claim in others[1:]:
+            safest = claim if _safer(claim, safest, today) else safest
+        return replace(
+            fresh,
+            deadline=safest.deadline,
+            deadline_kind=safest.kind,
+            evidence_quote=safest.quote,
+        )
+    return with_claims(fresh, (*own, *others), today)
+
+
 def _union(a: tuple[str, ...], b: tuple[str, ...]) -> tuple[str, ...]:
     return tuple(dict.fromkeys((*a, *b)))
 
@@ -51,19 +157,21 @@ def _snapshot(a: date | None, b: date | None) -> date | None:
     return None if a is None or b is None else min(a, b)
 
 
-def _merge_pair(base: Opportunity, dup: Opportunity) -> Opportunity:
+def _merge_pair(base: Opportunity, dup: Opportunity, today: date | None = None) -> Opportunity:
     """Combine two copies of one opportunity. Lists are unioned (order kept), single values
     come from the base unless it has none, and flags that mean "a problem" (needs_login,
-    stale) survive only if every copy has them."""
+    stale) survive only if every copy has them. When the copies' sources state different
+    deadlines, the earliest (upcoming) one is shown as unconfirmed and every claim is kept."""
     src = _deadline_source(base, dup)
     status = Status.DISMISSED if Status.DISMISSED in (base.status, dup.status) else base.status
-    return replace(
+    merged = replace(
         base,
         source_urls=_union(base.source_urls, dup.source_urls),
         fields=_union(base.fields, dup.fields),
         restrictions=_union(base.restrictions, dup.restrictions),
         recent_works=_union(base.recent_works, dup.recent_works)[:RECENT_WORKS_CAP],
         sources=_union(base.sources, dup.sources),
+        former_ids=_union(base.former_ids, dup.former_ids),
         departments=_union(base.departments, dup.departments),
         profile=_newest_profile(base.profile, dup.profile),
         paid=base.paid if base.paid is not None else dup.paid,
@@ -85,6 +193,7 @@ def _merge_pair(base: Opportunity, dup: Opportunity) -> Opportunity:
         score=max(base.score, dup.score),
         status=status,
     )
+    return with_claims(merged, (*claims_of(base), *claims_of(dup)), today)
 
 
 # Which copy names a merged group: directory copies first, then parsed pages, OpenAlex, AI.
@@ -112,12 +221,18 @@ def _with_identity(merged: Opportunity, copies: list[Opportunity]) -> Opportunit
     if len(copies) < 2:
         return merged
     best = min(copies, key=_identity_key)
+    former = merged.former_ids
+    if best.type is not OppType.LAB:
+        # the other copies' ids, so tracking saved under any of them follows the program
+        # this run's copies first: trimming keeps the newest ids
+        former = _union(tuple(c.id for c in copies), former)
     return replace(
         merged,
         id=best.id,
         type=best.type,
         title=best.title,
         contact_url=best.contact_url or merged.contact_url,
+        former_ids=tuple(i for i in former if i != best.id)[:FORMER_IDS_CAP],
     )
 
 
@@ -129,6 +244,52 @@ def _url_keys(item: Opportunity) -> set[str]:
     if item.type is OppType.LAB and item.contact_url:
         urls.append(item.contact_url)
     return {f"{space}:{canonical_url(u)}" for u in urls}
+
+
+_ACRONYM_LABEL = re.compile(r"\(\s*[A-Z][A-Z0-9&.]{1,7}\s*\)")
+# Title-only matches need deadlines this close (or one side undated): further apart they are
+# different cycles or programs; closer, they are one program whose sources disagree.
+TITLE_DEADLINE_DAYS = 14
+
+
+def title_words(title: str, *, keep_filler: bool = False) -> list[str]:
+    """The words of a title in order: case, accents and punctuation ignored, an acronym label
+    in parentheses ("(TKSQ)") dropped, and (unless ``keep_filler``) filler such as
+    "Undergraduate ... Program" left out. Other qualifiers in parentheses ("(Summer)",
+    "(Academic Year)") are kept: they tell programs apart."""
+    folded = unicodedata.normalize("NFKD", _ACRONYM_LABEL.sub(" ", title))
+    plain = "".join(c for c in folded if not unicodedata.combining(c)).casefold()
+    words = re.findall(r"[a-z0-9]+", plain)
+    return words if keep_filler else [w for w in words if w not in _TITLE_FILLER]
+
+
+def title_key(title: str) -> str | None:
+    """The significant words of a program title, sorted (``title_words``); None when fewer
+    than two words are left, which is too little to call two programs the same."""
+    words = set(title_words(title))
+    return " ".join(sorted(words)) if len(words) >= 2 else None
+
+
+_GLOBAL_TITLE_WORDS = 4
+
+
+def _title_keys(item: Opportunity) -> set[str]:
+    """Programs (not labs, not events) with the same significant title words on the same site
+    are one program listed twice (e.g. a parsed page and an AI find with a guessed URL). On a
+    site, the site's own name is ignored ("CCRF Commons ..." on ccrf.uchicago.edu). A title of
+    at least four significant words is specific enough to match on any site."""
+    if item.type in (OppType.LAB, OppType.EVENT):
+        return set()
+    words = title_words(item.title)
+    keys: set[str] = set()
+    if len(set(words)) >= _GLOBAL_TITLE_WORDS:
+        keys.add("title:" + " ".join(sorted(set(words))))
+    for url in item.source_urls:
+        host = (urlsplit(url).hostname or "").lower()
+        local = set(words) - {host.split(".")[0]}
+        if host and len(local) >= 2:
+            keys.add(f"title:{' '.join(sorted(local))}@{host}")
+    return keys
 
 
 def _listing_keys(items: list[Opportunity]) -> set[str]:
@@ -145,21 +306,23 @@ def _listing_keys(items: list[Opportunity]) -> set[str]:
 
 
 def merge_duplicates(
-    items: list[Opportunity], *, listing_urls: Iterable[str] = ()
+    items: list[Opportunity], *, listing_urls: Iterable[str] = (), today: date | None = None
 ) -> list[Opportunity]:
-    """Merge items sharing an id, then items sharing a canonical item-level URL.
+    """Merge items sharing an id, then items sharing a canonical item-level URL, then programs
+    with the same significant title words on the same site (``_title_keys``).
 
     Listing-page URLs never merge anything: those in ``listing_urls`` (e.g. the registry's
     page URLs) and any URL one source attaches to several distinct items. Order follows each
     group's first occurrence; the first copy is the merge base for the other single values,
     but the id, type and title come from the preferred copy (``_with_identity``), whatever
-    the input order.
+    the input order. ``today`` lets a disagreement between sources prefer an upcoming date
+    over a passed one (``_resolve``).
     """
     by_id: dict[str, Opportunity] = {}
     copies: dict[str, list[Opportunity]] = {}
     for item in items:
         existing = by_id.get(item.id)
-        by_id[item.id] = item if existing is None else _merge_pair(existing, item)
+        by_id[item.id] = item if existing is None else _merge_pair(existing, item, today)
         copies.setdefault(item.id, []).append(item)
     merged = list(by_id.values())
     members = [copies[m.id] for m in merged]
@@ -183,26 +346,42 @@ def merge_duplicates(
             i = parent[i]
         return i
 
-    def unite(i: int, j: int) -> None:
+    # Per root: the program deadlines of the group (title-only matches check them).
+    deadlines = [{c.deadline for c in claims_of(item)} for item in merged]
+
+    def far_apart(a: set[date], b: set[date]) -> bool:
+        return bool(a and b) and min(abs((x - y).days) for x in a for y in b) > (
+            TITLE_DEADLINE_DAYS
+        )
+
+    def unite(i: int, j: int, *, by_title: bool = False) -> None:
         ri, rj = find(i), find(j)  # equal roots fall through harmlessly
         if dates[ri] and dates[rj] and dates[ri] != dates[rj]:
             return
+        if by_title and ri != rj and far_apart(deadlines[ri], deadlines[rj]):
+            return
         root, child = min(ri, rj), max(ri, rj)
         parent[child] = root
+        deadlines[root] |= deadlines[child]
         dates[root] |= dates[child]
 
     owners: dict[str, list[int]] = {}
-    for i, item in enumerate(merged):
+    for i, item in enumerate(merged):  # pages first, so title checks see whole URL groups
         for key in sorted(_url_keys(item) - excluded):
             for j in owners.setdefault(key, []):
                 unite(j, i)
+            owners[key].append(i)
+    for i, item in enumerate(merged):
+        for key in sorted(_title_keys(item)):
+            for j in owners.setdefault(key, []):
+                unite(j, i, by_title=True)
             owners[key].append(i)
 
     groups: dict[int, Opportunity] = {}
     group_copies: dict[int, list[Opportunity]] = {}
     for i, item in enumerate(merged):
         root = find(i)
-        groups[root] = item if root not in groups else _merge_pair(groups[root], item)
+        groups[root] = item if root not in groups else _merge_pair(groups[root], item, today)
         group_copies.setdefault(root, []).extend(members[i])
     return [_with_identity(g, group_copies[root]) for root, g in groups.items()]
 

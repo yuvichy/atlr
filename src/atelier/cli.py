@@ -407,13 +407,23 @@ def cmd_install(args: argparse.Namespace, hooks: Hooks) -> int:
     return install(config, launchctl=None if args.no_load else hooks.launchctl, uid=hooks.uid)
 
 
+def _busy(command: str) -> int:
+    return _err(f"a run is in progress; try `atelier {command}` again when it finishes")
+
+
 def cmd_browser_login(args: argparse.Namespace, hooks: Hooks) -> int:
-    return hooks.browser_login(args.site, Path(args.root) / PROFILE_DIR)
+    """Under the run lock: a run's browser step uses the same Chrome profile."""
+    try:
+        with run_lock(_paths(args).lock):
+            return hooks.browser_login(args.site, Path(args.root) / PROFILE_DIR)
+    except LockBusy:
+        return _busy("browser-login")
 
 
 def cmd_unblock(args: argparse.Namespace, hooks: Hooks) -> int:
     """``--list`` shows the queue (``--json`` for tools) without opening anything; otherwise
-    one Chrome window handles the queue and the summary is printed as JSON."""
+    one Chrome window handles the queue (under the run lock, as it rewrites the queue and the
+    saved pages a run reads) and the summary is printed as JSON."""
     paths = _paths(args)
     if args.list:
         items = queue_listing(paths.needs_human, registry_urls(paths.sources))
@@ -426,7 +436,10 @@ def cmd_unblock(args: argparse.Namespace, hooks: Hooks) -> int:
                 print(f"{item['priority']}  {item['kind']:<9}  {item['url']}")
         return 0
     try:
-        summary = hooks.unblock(Path(args.root), paths.sources)
+        with run_lock(paths.lock):
+            summary = hooks.unblock(Path(args.root), paths.sources)
+    except LockBusy:
+        return _busy("unblock")
     except (OSError, ValueError) as exc:
         return _err(str(exc))
     print(json.dumps(summary, sort_keys=True))
@@ -435,7 +448,7 @@ def cmd_unblock(args: argparse.Namespace, hooks: Hooks) -> int:
 
 def cmd_ingest(args: argparse.Namespace, hooks: Hooks) -> int:
     """Store the pages saved into DIR (default ``local/inbox``) for the browser sources; the
-    summary is JSON with ``--json``."""
+    summary is JSON with ``--json``. Under the run lock, as a run rewrites the same files."""
     del hooks
     paths = _paths(args)
     directory = Path(args.dir) if args.dir else paths.inbox
@@ -443,13 +456,16 @@ def cmd_ingest(args: argparse.Namespace, hooks: Hooks) -> int:
         return _err(f"{directory} is not a folder")
     today, _ = _today_now()
     try:
-        summary = ingest(
-            directory,
-            load_sources(paths.sources),
-            pages_path=paths.browser_pages,
-            queue_path=paths.needs_human,
-            today=today,
-        )
+        with run_lock(paths.lock):
+            summary = ingest(
+                directory,
+                load_sources(paths.sources),
+                pages_path=paths.browser_pages,
+                queue_path=paths.needs_human,
+                today=today,
+            )
+    except LockBusy:
+        return _busy("ingest")
     except (OSError, ValueError) as exc:
         return _err(str(exc))
     if args.json:

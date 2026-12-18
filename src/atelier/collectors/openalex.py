@@ -152,13 +152,6 @@ def _as_list(value: object, what: str) -> list[Any]:
     return value
 
 
-def _str(obj: dict[str, Any], key: str, what: str) -> str:
-    value = obj.get(key)
-    if not isinstance(value, str) or not value:
-        raise _fail(f"malformed response: {what}.{key} missing")
-    return value
-
-
 def _fetch_page(client: httpx.Client, topic: str, cursor: str, since: date) -> dict[str, Any]:
     clean = " ".join(topic.replace(",", " ").replace('"', " ").split())
     params = {
@@ -202,16 +195,16 @@ def _since(today: date, years: int) -> date:
 
 def _works(
     client: httpx.Client, topic: str, since: date, warnings: list[str], max_pages: int
-) -> tuple[list[dict[str, Any]], bool, bool]:
+) -> tuple[list[Any], bool, bool]:
     """Works for one topic, whether the list is complete and whether a later page hit HTTP 429.
     A failure on the first page raises; a failure on a later page keeps the earlier pages and
     warns."""
-    works: list[dict[str, Any]] = []
+    works: list[Any] = []
     cursor = "*"
     for page in range(max_pages):
         try:
             body = _fetch_page(client, topic, cursor, since)
-            results = [_as_dict(item, "work") for item in _as_list(body.get("results"), "results")]
+            results = _as_list(body.get("results"), "results")
             meta = _as_dict(body.get("meta"), "meta")
         except SourceFailure as exc:
             if page == 0:
@@ -232,30 +225,42 @@ def _works(
 _Hit = tuple[str, str, str, str, str]  # author url, author name, work id, date, title
 
 
-def _hits(works: list[dict[str, Any]]) -> tuple[list[_Hit], int]:
-    """UChicago authorships on the works (other institutions' co-authors are ignored) and how
-    many of them were skipped for having no author id or name (OpenAlex leaves unresolved
-    authors without an id; one such authorship must not fail the whole topic)."""
+def _text(obj: dict[str, Any], key: str) -> str | None:
+    value = obj.get(key)
+    return value if isinstance(value, str) and value else None
+
+
+def _hits(works: list[Any]) -> tuple[list[_Hit], int, int]:
+    """UChicago authorships on the works (other institutions' co-authors are ignored), and how
+    many works (no id, title or authorship list) and UChicago authorships (no author id or
+    name; OpenAlex leaves unresolved authors without an id) were skipped: one bad record must
+    not fail the whole topic. A non-object institution entry is ignored."""
     ours = {f"https://openalex.org/{i}" for i in UCHICAGO_INSTITUTION_IDS}
     hits: list[_Hit] = []
-    skipped = 0
+    bad_works = bad_ships = 0
     for work in works:
-        wid = _str(work, "id", "work")
-        title = _str(work, "display_name", "work")
-        when = work.get("publication_date")
-        when = when if isinstance(when, str) else ""
-        for ship in _as_list(work.get("authorships"), "authorships"):
-            ship = _as_dict(ship, "authorship")
-            insts = _as_list(ship.get("institutions"), "institutions")
-            if not {_as_dict(i, "institution").get("id") for i in insts} & ours:
+        work = work if isinstance(work, dict) else {}
+        wid, title = _text(work, "id"), _text(work, "display_name")
+        ships = work.get("authorships")
+        if wid is None or title is None or not isinstance(ships, list):
+            bad_works += 1
+            continue
+        when = _text(work, "publication_date") or ""
+        for ship in ships:
+            ship = ship if isinstance(ship, dict) else {}
+            insts = ship.get("institutions")
+            person = ship.get("author")
+            if not isinstance(insts, list) or not isinstance(person, dict):
+                bad_ships += 1
                 continue
-            person = _as_dict(ship.get("author"), "author")
-            url, name = person.get("id"), person.get("display_name")
-            if not isinstance(url, str) or not url or not isinstance(name, str) or not name:
-                skipped += 1
+            if not {i.get("id") for i in insts if isinstance(i, dict)} & ours:
+                continue
+            url, name = _text(person, "id"), _text(person, "display_name")
+            if url is None or name is None:
+                bad_ships += 1
                 continue
             hits.append((url, name, wid, when, title))
-    return hits, skipped
+    return hits, bad_works, bad_ships
 
 
 class _Author:
@@ -310,7 +315,7 @@ def collect_labs(
         limited = False
         try:
             works, complete, limited = _works(client, topic, since, warnings, max_pages)
-            hits, skipped = _hits(works)
+            hits, bad_works, bad_ships = _hits(works)
         except SourceFailure as exc:
             errors.append(f"{topic!r}: {exc}")
             warnings.append(f"OpenAlex topic '{topic}' failed: {exc}")
@@ -320,12 +325,19 @@ def collect_labs(
                 _skip_rest(topics[index + 1 :], errors, warnings, failed)
                 break
             continue
-        if skipped:
-            plural = "s" if skipped > 1 else ""
-            warnings.append(
-                f"OpenAlex topic '{topic}': skipped {skipped} authorship{plural} without an "
+        skipped = []
+        if bad_works:
+            skipped.append(
+                f"skipped {bad_works} work{'s' if bad_works > 1 else ''} without an id, a title "
+                "or an authorship list"
+            )
+        if bad_ships:
+            skipped.append(
+                f"skipped {bad_ships} authorship{'s' if bad_ships > 1 else ''} without an "
                 "author id or name"
             )
+        if skipped:
+            warnings.append(f"OpenAlex topic '{topic}': {'; '.join(skipped)}")
         if not complete and failed is not None:
             failed.append(source_name(topic))
         for url, name, wid, when, title in hits:

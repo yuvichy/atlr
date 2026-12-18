@@ -14,7 +14,8 @@ write the site):
    publications, contacts for OpenAlex-only people (``enrich_contacts``), public pages
    (``collect_public``), the listserv inbox (``read_inbox`` + ``extract_from_page``), AI
    extraction of hint-less pages and AI discovery (with the CCRF pages as places);
-2. ``merge_duplicates``, ``rank``, ``profile_people``, enrichment (OpenAlex author stats,
+2. ``merge_duplicates``, ``rank``, ``profile_people``, ``write_one_liners`` (the table's
+   "what they work on" line, cached by summary hash), enrichment (OpenAlex author stats,
    NSF/NIH grants, connections, digest, prestige; rebuilt every run), ``rank`` again;
 3. ``carry_over`` (with ``unavailable`` = configured sources that failed, were skipped or were
    not run this run, so their items are kept rather than dropped);
@@ -96,6 +97,9 @@ from atelier.collectors.public import Source, collect_public, enrich_contacts, l
 from atelier.enrich.connections import apply_connections
 from atelier.enrich.digest import digest_people
 from atelier.enrich.grants import collect_grants
+from atelier.enrich.one_liner import DEFAULT_BUDGET as ONE_LINER_BUDGET
+from atelier.enrich.one_liner import LABEL as ONE_LINER_LABEL
+from atelier.enrich.one_liner import write_one_liners
 from atelier.enrich.prestige import apply_prestige
 from atelier.links import LinkCache, apply_links, check_links, load_links, save_links
 from atelier.models import (
@@ -133,9 +137,11 @@ _BACKFILL = re.compile(re.escape(BACKFILL_WARNING).replace(r"\{n\}", r"\d+"))
 
 def _stale_after_backfill(warning: str) -> bool:
     """Saved run warnings a profile backfill supersedes: the "not yet profiled" count and the
-    run's own profile-step warnings (e.g. batches lost to a usage limit); the backfill
-    reports its own."""
-    return bool(_BACKFILL.fullmatch(warning)) or warning.startswith(PROFILES_LABEL)
+    run's own profile- and one-liner-step warnings (e.g. batches lost to a usage limit); the
+    backfill reports its own."""
+    return bool(_BACKFILL.fullmatch(warning)) or warning.startswith(
+        (PROFILES_LABEL, ONE_LINER_LABEL)
+    )
 
 
 def _stale_link_summary(warning: str) -> bool:
@@ -995,6 +1001,20 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.failed,
         run.warnings,
     )
+    profiled, before = run.items, cache
+    (run.items, cache), _ = _guard(
+        "One-liners",
+        lambda: write_one_liners(
+            run.ai,
+            profiled,
+            before,
+            budget=ONE_LINER_BUDGET if run.ai.available else 0,
+            warnings=run.warnings,
+        ),
+        (profiled, before),
+        run.failed,
+        run.warnings,
+    )
     cache = _enrich(run, cache, profile_budget)
     run.step(FULL_STEPS[17])
     run.items = rank(run.items, profile)
@@ -1197,6 +1217,8 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
         blocked_hosts=blocked_hosts(sources),
         warnings=warnings,
     )
+    env.log("one-liners")
+    items, cache = write_one_liners(ai, items, cache, budget=ONE_LINER_BUDGET, warnings=warnings)
     env.log("enrich: prestige")
     items = apply_prestige(items)
     env.log("rank")

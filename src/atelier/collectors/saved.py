@@ -141,9 +141,9 @@ def _mhtml(data: bytes) -> tuple[str | None, str, date | None]:
 def read_saved(path: Path) -> SavedPage:
     """The source URL, HTML and save date of a saved page. The date is the file's modification
     date, or for ``.mhtml`` the earlier of that and the file's ``Date:`` header. The URL is
-    Chrome's own record (saved-from mark, Snapshot-Content-Location); only without one is the
-    page's canonical link or og:url used, and then only when most of the page's own links
-    are on that site."""
+    Chrome's own record (saved-from mark, Snapshot-Content-Location), else the page's
+    canonical link or og:url. Either way, most of the page's own links must be on that
+    site (a mark is only a comment anyone can write)."""
     size = path.stat().st_size
     if size > MAX_SAVED_BYTES:
         limit = MAX_SAVED_BYTES / 1e6
@@ -156,17 +156,16 @@ def read_saved(path: Path) -> SavedPage:
     else:
         html = data.decode("utf-8", errors="replace")
         url = _saved_from(html)
-    declared = url is None
     url = url or _declared_url(html)
     if url is None:
         raise SavedPageError("no source URL (no saved-from mark, canonical link or og:url)")
     parts = urlsplit(url)
     if parts.scheme not in ("http", "https") or not parts.hostname:
         raise SavedPageError(f"source URL {url!r} is not an http(s) page")
-    if declared and not _links_agree(html, parts.hostname):
+    if not _links_agree(html, parts.hostname):
         raise SavedPageError(
-            f"no saved-from mark, and most of the page's links are not on {parts.hostname} "
-            "(its canonical link or og:url is not trusted)"
+            f"most of the page's links are not on {parts.hostname}, so it may not be a copy "
+            "of that page"
         )
     return SavedPage(urlunsplit(parts._replace(fragment="")), html, saved_on)
 

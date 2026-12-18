@@ -125,6 +125,11 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
 .grid tr.sel > td { background: var(--here); }
 .grid td.stop[tabindex="0"], .grid a.stop[tabindex="0"] { box-shadow: var(--rule-under); border-radius: 0; }
 .grid a.stop[tabindex="0"] { text-decoration-color: transparent; padding-bottom: 2px; }
+/* Chosen rows (⇧↑↓, ⇧-click, ⌘-click): the same tint, and the vertical-list rule down their
+   left edge, so a choice reads as one bracketed block. */
+.grid tr.picked > td { background: var(--here); }
+.grid tr.picked > td:first-child { box-shadow: var(--rule-left); }
+.grid tr.picked > td.stop[tabindex="0"]:first-child { box-shadow: var(--rule-left), var(--rule-under); }
 .grid .stop { cursor: default; }
 .grid td.stop[data-action="star"], .grid td.stop[data-action="level"], .grid td.stop[data-action="app"],
 .grid td.stop[data-action="note"], .grid td.stop[data-action="jump"], .grid a.stop { cursor: pointer; }

@@ -178,6 +178,7 @@ def _merge_pair(base: Opportunity, dup: Opportunity, today: date | None = None) 
         recent_works=_union(base.recent_works, dup.recent_works)[:RECENT_WORKS_CAP],
         sources=_union(base.sources, dup.sources),
         former_ids=_union(base.former_ids, dup.former_ids),
+        merged_ids=_union(base.merged_ids, dup.merged_ids),
         departments=_union(base.departments, dup.departments),
         profile=_newest_profile(base.profile, dup.profile),
         paid=base.paid if base.paid is not None else dup.paid,
@@ -239,6 +240,7 @@ def _with_identity(merged: Opportunity, copies: list[Opportunity]) -> Opportunit
         title=best.title,
         contact_url=best.contact_url or merged.contact_url,
         former_ids=tuple(i for i in former if i != best.id)[:FORMER_IDS_CAP],
+        merged_ids=tuple(i for i in merged.merged_ids if i != best.id)[:FORMER_IDS_CAP],
     )
 
 

@@ -12,6 +12,7 @@ from datetime import date
 from enum import Enum
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from atelier.models import (
     UNDERGRAD_POLICIES,
@@ -28,6 +29,7 @@ from atelier.models import (
     canonical_url,
     make_opportunity,
 )
+from atelier.normalize import PROGRAM_PAGES, claims_of, title_words, with_claims
 
 STATE_VERSION = 1
 MAX_FORMER_IDS = 16  # aliases kept per item (newest first)
@@ -293,8 +295,8 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
             value = profile_from_json(value)
         elif f.name == "extras":
             value = extras_from_json(value)
-        elif f.name == "former_ids":
-            value = _str_tuple(value, "former_ids")
+        elif f.name in ("former_ids", "merged_ids"):
+            value = _str_tuple(value, f.name)
         elif f.name == "link_status":
             value = _pairs(value, "link_status")
         elif f.name == "deadline_claims":
@@ -447,6 +449,69 @@ def _compatible(prev: Opportunity, cur: Opportunity) -> bool:
     return not (dated and prev.deadline != cur.deadline)
 
 
+_RETITLE_MIN_WORDS = 3
+
+
+def _hosts(item: Opportunity) -> set[str]:
+    return {h for u in item.source_urls if (h := (urlsplit(u).hostname or "").lower())}
+
+
+def _retitled_copy(prev: Opportunity, current: list[Opportunity]) -> int | None:
+    """The index of the one current item that a stale AI item is an earlier copy of, if any.
+
+    The AI words a title differently from run to run, which changes the id, so last run's copy
+    would be carried as stale beside this run's. Conservative: only an AI-found non-lab item
+    that is not dismissed, and only when exactly one current non-lab item shares a site and the
+    exact date with it and one title's significant words (at least three) contain the other's.
+    """
+    if prev.origin != "ai" or prev.type is OppType.LAB or prev.status is Status.DISMISSED:
+        return None
+    words = set(title_words(prev.title))
+    hosts = _hosts(prev)
+    found: list[int] = []
+    for ci, c in enumerate(current):
+        if c.type is OppType.LAB or c.deadline != prev.deadline or not hosts & _hosts(c):
+            continue
+        other = set(title_words(c.title))
+        if min(len(words), len(other)) >= _RETITLE_MIN_WORDS and (words <= other or other <= words):
+            found.append(ci)
+    return found[0] if len(found) == 1 else None
+
+
+def _merged_ids(prev: Opportunity, cur: Opportunity) -> tuple[str, ...]:
+    """``cur``'s merged ids, then the matched previous item's, never ``cur.id``, capped."""
+    ids = dict.fromkeys((*cur.merged_ids, *prev.merged_ids))
+    ids.pop(cur.id, None)
+    return tuple(ids)[:MAX_FORMER_IDS]
+
+
+def _absorb(kin: Opportunity, copy: Opportunity, today: date) -> Opportunity:
+    """``kin`` with an earlier wording ``copy`` folded in (``_retitled_copy``): its ids become
+    former ids, the earlier first_seen is kept (so ``kin`` is not new), and its deadline
+    claims join ``kin``'s (``with_claims``: sources that disagree keep their claims; when they
+    agree, program-page claims are kept)."""
+    ids = dict.fromkeys((*kin.former_ids, copy.id, *copy.former_ids))
+    ids.pop(kin.id, None)
+    folded = replace(
+        kin,
+        former_ids=tuple(ids)[:MAX_FORMER_IDS],
+        first_seen=min(kin.first_seen, copy.first_seen),
+        new=False,
+    )
+    out = with_claims(folded, (*claims_of(kin), *claims_of(copy)), today)
+    if out.deadline_claims:
+        return out
+    # The copies agree. A program page's claim (it filled a date the listing lacks) is kept,
+    # as ``refresh_deadline`` keeps it, so a later re-read of the dateless listing cannot
+    # wipe the date.
+    pages = tuple(
+        dict.fromkeys(
+            c for c in (*kin.deadline_claims, *copy.deadline_claims) if c.source == PROGRAM_PAGES
+        )
+    )
+    return replace(out, deadline_claims=pages) if pages else out
+
+
 def _former_ids(prev: Opportunity, cur: Opportunity) -> tuple[str, ...]:
     """The ids ``cur`` was known by before: the matched previous item's id (when it differs)
     and its own former ids, newest first, never ``cur.id``, capped at ``MAX_FORMER_IDS``."""
@@ -475,8 +540,11 @@ def carry_over(
     records the previous id (and the previous item's former ids) in ``former_ids`` when the
     id changed, so tracking keyed by an old id can follow the item (``_former_ids``). Dismissed (by
     id, by a former id or via the matched previous item) always wins. A previous item whose id
-    is a current item's former id (a merged duplicate) is not carried on its own. Current items are never stale.
-    Unmatched previous items are handled by ``_vanished``. Order: current items as given,
+    is a current item's former id (a merged duplicate) is not carried on its own; one whose id
+    is a current item's merged id is neither matched nor carried, and its dismissal never
+    reaches that item (``merged_ids`` are kept from the matched previous item). Current items are never stale.
+    Unmatched previous items are handled by ``_vanished``; a stale one that is an earlier AI
+    wording of a current item (``_retitled_copy``) becomes that item's former id instead. Order: current items as given,
     then vanished items in previous order.
     """
     skip = {f"{space}:{canonical_url(u)}" for u in listing_urls for space in ("lab", "item")}
@@ -496,6 +564,10 @@ def carry_over(
         if pi is not None and pi not in taken:
             claimed[ci] = pi
             taken.add(pi)
+    # A merged duplicate (a merged id) lives on in its item, but hands over nothing here: it
+    # is never matched (its dismissal must not reach the item) and never carried on its own.
+    merged = {m for c in current for m in c.merged_ids}
+    taken |= {i for i, p in enumerate(previous) if p.id in merged and i not in taken}
     # Then a former id: a copy merged into this item last run or this run hands over its
     # first_seen and dismissal (newest former id first).
     for ci, c in enumerate(current):
@@ -547,6 +619,7 @@ def carry_over(
                 first_seen=c.first_seen if m is None else min(c.first_seen, m.first_seen),
                 status=Status.DISMISSED if is_dismissed else c.status,
                 former_ids=c.former_ids if m is None else _former_ids(m, c),
+                merged_ids=c.merged_ids if m is None else _merged_ids(m, c),
             )
         )
 
@@ -556,6 +629,11 @@ def carry_over(
     for i, p in enumerate(previous):
         if i not in taken and p.id not in absorbed:
             kept = _vanished(p, today, dismissed, unavailable)
-            if kept is not None:
+            if kept is None:
+                continue
+            at = _retitled_copy(kept, current) if kept.stale and kept.id not in dismissed else None
+            if at is None:
                 result.append(kept)
+            else:  # an earlier wording of a current item: it lives on as a former id
+                result[at] = _absorb(result[at], kept, today)
     return result

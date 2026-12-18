@@ -8,12 +8,15 @@ filter or score it: the student decides whether to apply anyway (decided
 
 The rules are conservative: each sentence is read on its own, and a sentence that negates a
 rule adds no limit for it. Class years a sentence excludes ("not open to", "not eligible",
-"ineligible", "excluded") become "not open to: 4th years" (unless another sentence allows
+"ineligible", "excluded", "never eligible", "should apply ... instead"), or that directly follow "except",
+"other than" or "no", become "not open to: 4th years" (unless another sentence allows
 them); a major or a mentor rule in such a sentence ("do not need to be Neuroscience majors",
 "mentors are provided", "not required") adds nothing; citizenship that is "not required" reads
 "US citizenship not required", "non-US citizens are ineligible" still means US citizens only,
-and any other negated citizenship mention adds nothing. Majors in a sentence that states a
-preference read "preferred: biology majors".
+and any other negated citizenship mention adds nothing. Class years and majors in a sentence
+that states a preference ("preferred", "prioritizes", "encouraged", "ideal", "strongly
+considered") read "preferred: 2nd–3rd years" or "preferred: biology majors"; a negated
+preference ("not encouraged", "will not be prioritized") or a "priority deadline" adds nothing.
 """
 
 import re
@@ -48,14 +51,33 @@ _CLASS = re.compile(
 )
 _CLASS_VALUE = {"fresh": 1, "sopho": 2, "junio": 3, "senio": 4}
 _EXCLUDES = re.compile(
-    r"\b(?:not\s+open\s+to|not\s+eligible|ineligible|excluded|(?:may|can)\s*not\s+apply)\b",
+    r"\b(?:not\s+open\s+to|not\s+eligible|ineligible|excluded|(?:may|can)\s*not\s+apply"
+    r"|never\s+(?:be\s+)?(?:eligible|accepted|admitted|considered)"
+    # "should apply (to X) instead", never "instead of" ("instead of a transcript")
+    r"|should\s+(?:instead\s+apply|apply\b[^.;!?]{0,80}?\binstead(?!\s+of))"
+    r")\b",
     re.IGNORECASE,
 )
+# "except (for)", "other than" and "no" exclude only the class years right after them ("open
+# to second and third years, except students on leave" still limits to 2nd–3rd years).
+_EXCEPT = re.compile(r"\b(?:except(?:\s+for)?|other\s+than|no)\s+", re.IGNORECASE)
 _WAIVED = re.compile(
     r"\b(?:not\s+required|need\s+not|regardless\s+of|do(?:es)?\s+not\s+(?:need|have)\s+to)\b",
     re.IGNORECASE,
 )
-_PREFER = re.compile(r"\bprefer", re.IGNORECASE)
+_PREFER = re.compile(
+    r"\b(?:prefer|priorit|encourag|ideal)|\bstrongly\s+considered\b", re.IGNORECASE
+)
+# A negated preference ("not encouraged", "won't be prioritized", "not ideal") or a priority
+# deadline is neither a preference nor a limit, nor is a substitution ("instead of"): such a
+# sentence adds no years or majors.
+_NOT_PREFER = re.compile(
+    r"(?:\bnot|n't|\bnever)\s+(?:be\s+|being\s+)?(?:prefer|priorit|encourag|ideal|strongly)"
+    r"|\bpriority\s+(?:deadline|date)s?\b"
+    # "instead of a transcript, first-years submit an essay": materials, not who can apply
+    r"|\binstead\s+of\b",
+    re.IGNORECASE,
+)
 
 _MAJOR_IN = re.compile(
     r"\bmajoring(?P<minor>\s+or\s+minoring)?\s+in\s+(?P<m>[A-Za-z][A-Za-z &]{1,40}?)"
@@ -130,6 +152,17 @@ def _years(sentence: str, excludes: bool) -> set[int]:
     return found
 
 
+def _excepted(sentence: str) -> set[int]:
+    """Class years named right after "except", "other than" or "no" ("except first-years")."""
+    out: set[int] = set()
+    for m in _EXCEPT.finditer(sentence):
+        tail = sentence[m.end() :]
+        named = _YEARS.match(tail) or _CLASS.match(tail)
+        if named:
+            out |= _years(named.group(0), True)
+    return out
+
+
 def _majors(sentence: str) -> list[str]:
     if _NO_MAJOR.search(sentence):
         return []
@@ -158,12 +191,16 @@ def eligibility_tags(text: str) -> tuple[str, ...]:
     intl: str | None = None
     for sentence in _SENTENCE.split(" ".join(text.split())):
         prefers, excludes = bool(_PREFER.search(sentence)), bool(_EXCLUDES.search(sentence))
-        found = _years(sentence, excludes)
+        neutral = bool(_NOT_PREFER.search(sentence))
+        excepted = _excepted(sentence)
+        excluded |= excepted
+        found = _years(sentence, excludes) - excepted
         if excludes:
             excluded |= found
-        elif not _WAIVED.search(sentence):
+        elif not neutral and not _WAIVED.search(sentence):
             (preferred if prefers else years).update(found)
-        majors += [f"preferred: {m}" if prefers else m for m in _majors(sentence)]
+        if not neutral:
+            majors += [f"preferred: {m}" if prefers else m for m in _majors(sentence)]
         if not _NO_MENTOR.search(sentence):
             submits = submits or bool(_SUBMITS.search(sentence))
             needed = needed or bool(_NEEDED.search(sentence))
@@ -196,7 +233,20 @@ def eligibility_tags(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(tags))
 
 
+_YEAR_TAG = re.compile(
+    r"^(?:(?:preferred|not open to):\s*)?[1-4](?:st|nd|rd|th)(?:(?:–|, )[1-4](?:st|nd|rd|th))*"
+    r" years$"
+)
+
+
 def with_eligibility(item: Opportunity, text: str) -> Opportunity:
-    """``item`` with the tags of ``text`` first in ``restrictions`` (stated limits kept)."""
-    restrictions = tuple(dict.fromkeys((*eligibility_tags(text), *item.restrictions)))
+    """``item`` with the tags of ``text`` first in ``restrictions`` (stated limits kept).
+
+    When ``text`` names class years, its year tags replace the item's older ones (one reading
+    of who can apply, the program page's, not a listing's tag beside it)."""
+    tags = eligibility_tags(text)
+    kept = item.restrictions
+    if any(_YEAR_TAG.match(t) for t in tags):
+        kept = tuple(r for r in kept if not _YEAR_TAG.match(r))
+    restrictions = tuple(dict.fromkeys((*tags, *kept)))
     return item if restrictions == item.restrictions else replace(item, restrictions=restrictions)

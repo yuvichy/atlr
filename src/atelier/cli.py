@@ -5,6 +5,7 @@ check coverage, and install the background jobs.
                 [--browser | --no-browser]
     atelier browser-login SITE
     atelier unblock [--list] [--json]
+    atelier ingest [DIR] [--json]
     atelier serve [--port N]
     atelier profile [--budget N]
     atelier dismiss [--undo] ID
@@ -29,7 +30,7 @@ import subprocess
 import sys
 import tempfile
 from collections.abc import Callable
-from dataclasses import dataclass, field, replace
+from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
 from functools import partial
 from pathlib import Path
@@ -54,6 +55,7 @@ from atelier.collectors.fetch import USER_AGENT
 from atelier.collectors.openalex import load_api_key
 from atelier.collectors.openalex import make_client as openalex_client
 from atelier.collectors.public import load_sources
+from atelier.collectors.saved import ingest
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
 from atelier.models import Status
@@ -431,6 +433,40 @@ def cmd_unblock(args: argparse.Namespace, hooks: Hooks) -> int:
     return 0
 
 
+def cmd_ingest(args: argparse.Namespace, hooks: Hooks) -> int:
+    """Store the pages saved into DIR (default ``local/inbox``) for the browser sources; the
+    summary is JSON with ``--json``."""
+    del hooks
+    paths = _paths(args)
+    directory = Path(args.dir) if args.dir else paths.inbox
+    if not directory.is_dir():
+        return _err(f"{directory} is not a folder")
+    today, _ = _today_now()
+    try:
+        summary = ingest(
+            directory,
+            load_sources(paths.sources),
+            pages_path=paths.browser_pages,
+            queue_path=paths.needs_human,
+            today=today,
+        )
+    except (OSError, ValueError) as exc:
+        return _err(str(exc))
+    if args.json:
+        print(json.dumps(asdict(summary), indent=2))
+        return 0
+    for done in summary.ingested:
+        print(f"ingested  {done['file']}  ->  {done['source']} ({done['saved_on']})")
+    for skip in summary.skipped:
+        print(f"skipped   {skip['file']}: {skip['reason']}")
+    left = len(summary.remaining)
+    print(
+        f"{len(summary.ingested)} ingested, {len(summary.skipped)} skipped, "
+        f"{left} page{'' if left == 1 else 's'} still queued for `atelier unblock`"
+    )
+    return 0
+
+
 def cmd_uninstall(args: argparse.Namespace, hooks: Hooks) -> int:
     launchctl = None if args.no_load else hooks.launchctl
     return uninstall(hooks.home, launchctl=launchctl, uid=hooks.uid)
@@ -495,6 +531,13 @@ def build_parser() -> argparse.ArgumentParser:
     unblock_cmd.add_argument("--list", action="store_true", help="show the queue, open nothing")
     unblock_cmd.add_argument("--json", action="store_true", help="with --list: print JSON")
     unblock_cmd.set_defaults(func=cmd_unblock)
+
+    ingest_cmd = sub.add_parser(
+        "ingest", help="use pages you saved from Chrome (Cmd-S) for the browser sources"
+    )
+    ingest_cmd.add_argument("dir", nargs="?", help="folder of saved pages (default: local/inbox)")
+    ingest_cmd.add_argument("--json", action="store_true", help="print the summary as JSON")
+    ingest_cmd.set_defaults(func=cmd_ingest)
 
     profile = sub.add_parser("profile", help="backfill professor profiles, then rewrite the site")
     profile.add_argument("--budget", type=int, default=60, help="people profiled this time")

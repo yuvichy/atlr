@@ -199,7 +199,20 @@ def eligibility_tags(text: str) -> tuple[str, ...]:
     return tuple(dict.fromkeys(tags))
 
 
+_YEAR_TAG = re.compile(
+    r"^(?:(?:preferred|not open to):\s*)?[1-4](?:st|nd|rd|th)(?:(?:–|, )[1-4](?:st|nd|rd|th))*"
+    r" years$"
+)
+
+
 def with_eligibility(item: Opportunity, text: str) -> Opportunity:
-    """``item`` with the tags of ``text`` first in ``restrictions`` (stated limits kept)."""
-    restrictions = tuple(dict.fromkeys((*eligibility_tags(text), *item.restrictions)))
+    """``item`` with the tags of ``text`` first in ``restrictions`` (stated limits kept).
+
+    When ``text`` names class years, its year tags replace the item's older ones (one reading
+    of who can apply, the program page's, not a listing's tag beside it)."""
+    tags = eligibility_tags(text)
+    kept = item.restrictions
+    if any(_YEAR_TAG.match(t) for t in tags):
+        kept = tuple(r for r in kept if not _YEAR_TAG.match(r))
+    restrictions = tuple(dict.fromkeys((*tags, *kept)))
     return item if restrictions == item.restrictions else replace(item, restrictions=restrictions)

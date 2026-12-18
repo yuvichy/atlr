@@ -242,10 +242,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
                  decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void) {
         guard let url = navigationAction.request.url else { return decisionHandler(.cancel) }
-        let fromSite = navigationAction.sourceFrame.request.url.map(isSite) ?? false
+        // Never read navigationAction.sourceFrame.request: WebKit hands back a nil request for
+        // the app's own first load, and bridging it to URLRequest traps.
         if navigationAction.shouldPerformDownload {
-            // The site's export: a blob: URL it made itself, saved to ~/Downloads.
-            let ok = (url.scheme == "blob" && fromSite) || isSite(url)
+            // The site's export: a blob: URL it made itself ("blob:http://127.0.0.1:8765/<id>"),
+            // saved to ~/Downloads.
+            let origin = url.scheme == "blob"
+                ? URL(string: String(url.absoluteString.dropFirst("blob:".count))) : nil
+            let ok = origin.map(isSite) ?? isSite(url)
             return decisionHandler(ok ? .download : .cancel)
         }
         if isSite(url) { return decisionHandler(.allow) }
@@ -316,14 +320,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
                   completionHandler: @escaping @MainActor (URL?) -> Void) {
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
         var name = (suggestedFilename as NSString).lastPathComponent
-        if name.isEmpty || name.hasPrefix(".") { name = "atelier-export.json" }
+        // Only plain data files: anything else (no name, a dotfile, .app, .command...) becomes
+        // atelier-export.json.
+        let allowedExtensions: Set<String> = ["json", "csv", "txt"]
+        if name.hasPrefix(".")
+            || !allowedExtensions.contains((name as NSString).pathExtension.lowercased()) {
+            name = "atelier-export.json"
+        }
         let base = (name as NSString).deletingPathExtension
         let ext = (name as NSString).pathExtension
         var target = downloads.appendingPathComponent(name)
         var n = 2
         while FileManager.default.fileExists(atPath: target.path) {
-            target = downloads.appendingPathComponent(
-                ext.isEmpty ? "\(base) \(n)" : "\(base) \(n).\(ext)")
+            target = downloads.appendingPathComponent("\(base) \(n).\(ext)")
             n += 1
         }
         completionHandler(target)

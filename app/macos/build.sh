@@ -5,7 +5,7 @@
 #   app/macos/build.sh --no-install  build only (app/macos/build/Atelier.app)
 set -euo pipefail
 
-HERE="$(cd "$(dirname "$0")" && pwd)"
+HERE="$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd -P)"
 BUILD="$HERE/build"
 APP="$BUILD/Atelier.app"
 BUNDLE_ID="local.atelier.app"
@@ -37,11 +37,11 @@ if grep -qs "module SwiftBridging" "$SWIFT_INC/module.modulemap" &&
 fi
 
 echo "compiling Atelier ($TARGET)"
-swiftc -O -swift-version 6 -target "$TARGET" "${OVERLAY[@]}" -framework AppKit -framework WebKit \
+swiftc -O -swift-version 6 -target "$TARGET" ${OVERLAY[@]+"${OVERLAY[@]}"} -framework AppKit -framework WebKit \
   "$HERE/main.swift" -o "$APP/Contents/MacOS/Atelier"
 
 echo "drawing the icon"
-swiftc -O -target "$TARGET" "${OVERLAY[@]}" -framework AppKit "$HERE/icon.swift" -o "$BUILD/makeicon"
+swiftc -O -target "$TARGET" ${OVERLAY[@]+"${OVERLAY[@]}"} -framework AppKit "$HERE/icon.swift" -o "$BUILD/makeicon"
 "$BUILD/makeicon" "$BUILD/Atelier.iconset"
 iconutil -c icns "$BUILD/Atelier.iconset" -o "$APP/Contents/Resources/Atelier.icns"
 

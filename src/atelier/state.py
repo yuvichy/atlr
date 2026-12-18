@@ -29,7 +29,7 @@ from atelier.models import (
     canonical_url,
     make_opportunity,
 )
-from atelier.normalize import claims_of, title_words, with_claims
+from atelier.normalize import PROGRAM_PAGES, claims_of, title_words, with_claims
 
 STATE_VERSION = 1
 MAX_FORMER_IDS = 16  # aliases kept per item (newest first)
@@ -488,7 +488,8 @@ def _merged_ids(prev: Opportunity, cur: Opportunity) -> tuple[str, ...]:
 def _absorb(kin: Opportunity, copy: Opportunity, today: date) -> Opportunity:
     """``kin`` with an earlier wording ``copy`` folded in (``_retitled_copy``): its ids become
     former ids, the earlier first_seen is kept (so ``kin`` is not new), and its deadline
-    claims join ``kin``'s (``with_claims``: sources that disagree keep their claims)."""
+    claims join ``kin``'s (``with_claims``: sources that disagree keep their claims; when they
+    agree, program-page claims are kept)."""
     ids = dict.fromkeys((*kin.former_ids, copy.id, *copy.former_ids))
     ids.pop(kin.id, None)
     folded = replace(
@@ -497,7 +498,18 @@ def _absorb(kin: Opportunity, copy: Opportunity, today: date) -> Opportunity:
         first_seen=min(kin.first_seen, copy.first_seen),
         new=False,
     )
-    return with_claims(folded, (*claims_of(kin), *claims_of(copy)), today)
+    out = with_claims(folded, (*claims_of(kin), *claims_of(copy)), today)
+    if out.deadline_claims:
+        return out
+    # The copies agree. A program page's claim (it filled a date the listing lacks) is kept,
+    # as ``refresh_deadline`` keeps it, so a later re-read of the dateless listing cannot
+    # wipe the date.
+    pages = tuple(
+        dict.fromkeys(
+            c for c in (*kin.deadline_claims, *copy.deadline_claims) if c.source == PROGRAM_PAGES
+        )
+    )
+    return replace(out, deadline_claims=pages) if pages else out
 
 
 def _former_ids(prev: Opportunity, cur: Opportunity) -> tuple[str, ...]:

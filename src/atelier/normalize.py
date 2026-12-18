@@ -123,7 +123,19 @@ def refresh_deadline(item: Opportunity, again: Opportunity, today: date) -> Oppo
     if not item.deadline_claims:
         return fresh
     others = tuple(c for c in item.deadline_claims if c.source not in again.sources)
-    return _with_claims(fresh, (*claims_of(again), *others), today)
+    own = claims_of(again)
+    if not own and others:
+        # the re-read source states no date now: the other sources' safest date stands
+        safest = others[0]
+        for claim in others[1:]:
+            safest = claim if _safer(claim, safest, today) else safest
+        return replace(
+            fresh,
+            deadline=safest.deadline,
+            deadline_kind=safest.kind,
+            evidence_quote=safest.quote,
+        )
+    return _with_claims(fresh, (*own, *others), today)
 
 
 def _union(a: tuple[str, ...], b: tuple[str, ...]) -> tuple[str, ...]:
@@ -208,7 +220,8 @@ def _with_identity(merged: Opportunity, copies: list[Opportunity]) -> Opportunit
     former = merged.former_ids
     if best.type is not OppType.LAB:
         # the other copies' ids, so tracking saved under any of them follows the program
-        former = _union(former, tuple(c.id for c in copies))
+        # this run's copies first: trimming keeps the newest ids
+        former = _union(tuple(c.id for c in copies), former)
     return replace(
         merged,
         id=best.id,
@@ -229,11 +242,18 @@ def _url_keys(item: Opportunity) -> set[str]:
     return {f"{space}:{canonical_url(u)}" for u in urls}
 
 
+_ACRONYM_LABEL = re.compile(r"\(\s*[A-Z][A-Z0-9&.]{1,7}\s*\)")
+# Title-only matches need deadlines this close (or one side undated): further apart they are
+# different cycles or programs; closer, they are one program whose sources disagree.
+TITLE_DEADLINE_DAYS = 14
+
+
 def title_words(title: str, *, keep_filler: bool = False) -> list[str]:
-    """The words of a title in order: case, accents and punctuation ignored, words in
-    parentheses dropped, and (unless ``keep_filler``) filler such as "Undergraduate ...
-    Program" left out."""
-    folded = unicodedata.normalize("NFKD", re.sub(r"\([^)]*\)", " ", title))
+    """The words of a title in order: case, accents and punctuation ignored, an acronym label
+    in parentheses ("(TKSQ)") dropped, and (unless ``keep_filler``) filler such as
+    "Undergraduate ... Program" left out. Other qualifiers in parentheses ("(Summer)",
+    "(Academic Year)") are kept: they tell programs apart."""
+    folded = unicodedata.normalize("NFKD", _ACRONYM_LABEL.sub(" ", title))
     plain = "".join(c for c in folded if not unicodedata.combining(c)).casefold()
     words = re.findall(r"[a-z0-9]+", plain)
     return words if keep_filler else [w for w in words if w not in _TITLE_FILLER]
@@ -322,19 +342,35 @@ def merge_duplicates(
             i = parent[i]
         return i
 
-    def unite(i: int, j: int) -> None:
+    # Per root: the program deadlines of the group (title-only matches check them).
+    deadlines = [{c.deadline for c in claims_of(item)} for item in merged]
+
+    def far_apart(a: set[date], b: set[date]) -> bool:
+        return bool(a and b) and min(abs((x - y).days) for x in a for y in b) > (
+            TITLE_DEADLINE_DAYS
+        )
+
+    def unite(i: int, j: int, *, by_title: bool = False) -> None:
         ri, rj = find(i), find(j)  # equal roots fall through harmlessly
         if dates[ri] and dates[rj] and dates[ri] != dates[rj]:
             return
+        if by_title and ri != rj and far_apart(deadlines[ri], deadlines[rj]):
+            return
         root, child = min(ri, rj), max(ri, rj)
         parent[child] = root
+        deadlines[root] |= deadlines[child]
         dates[root] |= dates[child]
 
     owners: dict[str, list[int]] = {}
-    for i, item in enumerate(merged):
-        for key in sorted((_url_keys(item) - excluded) | _title_keys(item)):
+    for i, item in enumerate(merged):  # pages first, so title checks see whole URL groups
+        for key in sorted(_url_keys(item) - excluded):
             for j in owners.setdefault(key, []):
                 unite(j, i)
+            owners[key].append(i)
+    for i, item in enumerate(merged):
+        for key in sorted(_title_keys(item)):
+            for j in owners.setdefault(key, []):
+                unite(j, i, by_title=True)
             owners[key].append(i)
 
     groups: dict[int, Opportunity] = {}

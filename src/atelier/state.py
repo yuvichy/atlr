@@ -455,7 +455,8 @@ def carry_over(
 ) -> list[Opportunity]:
     """Merge last run's state into this run's items.
 
-    Matching is one-to-one. An id match claims a previous item first. Then, for current
+    Matching is one-to-one. An id match claims a previous item first, then a former-id match
+    (a merged copy's previous item). Then, for current
     items still unmatched, a canonical key URL held by exactly one previous and exactly one
     current item may match a not-yet-claimed previous item, unless the URL is in
     ``listing_urls`` or the dates differ (see ``_compatible``). A match carries first_seen
@@ -484,6 +485,17 @@ def carry_over(
         if pi is not None and pi not in taken:
             claimed[ci] = pi
             taken.add(pi)
+    # Then a former id: a copy merged into this item last run or this run hands over its
+    # first_seen and dismissal (newest former id first).
+    for ci, c in enumerate(current):
+        if ci in claimed:
+            continue
+        for former in c.former_ids:
+            pi = prev_by_id.get(former)
+            if pi is not None and pi not in taken:
+                claimed[ci] = pi
+                taken.add(pi)
+                break
     # URL matches must be unambiguous both ways, independent of input order: a pair counts
     # only if its current item has exactly one compatible unclaimed candidate and that
     # previous item is a candidate for exactly one current item.

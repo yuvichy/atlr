@@ -2,8 +2,8 @@
 
 ``atelier serve`` binds 127.0.0.1 only. The page switches to server mode when it is loaded
 from ``http://127.0.0.1`` or ``http://localhost`` (see ``site/app.js``); it then keeps your
-tracking (statuses, dates, notes, your own entries) in ``local/tracking.json`` instead of only
-in the browser.
+tracking (statuses, stars, dates, notes, your own entries and your lenses) in
+``local/tracking.json`` instead of only in the browser.
 
 Security:
 
@@ -54,10 +54,14 @@ LEVELS = ("interested", "emailed", "replied")
 APPS = ("planning", "applied", "interview", "decision")
 KINDS = ("person", "position", "funding", "event", "other")
 BAD_KEYS = frozenset({"__proto__", "constructor", "prototype"})
-RECORD_KEYS = frozenset({"level", "app", "nfm", "nfm_at", "note", "dates", "follow"})
+RECORD_KEYS = frozenset(
+    {"level", "app", "nfm", "nfm_at", "note", "dates", "follow", "star", "star_at"}
+)
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 MANUAL_KEYS = frozenset({"id", "title", "kind", "url", "added"})
-STATE_KEYS = frozenset({"version", "items", "manual"})
+STATE_KEYS = frozenset({"version", "items", "manual", "lenses"})
+LENS_KEYS = frozenset({"id", "name", "topics"})
+LENS_LIMITS = {"lenses": 30, "name": 40, "topics": 40, "topic": 60}
 _ISO = re.compile(
     r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:?(?P<off_min>\d{2}))?)?"
 )
@@ -150,6 +154,10 @@ def _record(raw: object, item_id: str) -> dict[str, Any]:
         raise ValueError("not-for-me is not true/false")
     if raw.get("nfm_at") is not None:
         _iso(raw["nfm_at"], "date")
+    if "star" in raw and not isinstance(raw["star"], bool):
+        raise ValueError("star is not true/false")
+    if raw.get("star_at") is not None:
+        _iso(raw["star_at"], "date")
     if "note" in raw:
         _text(raw["note"], LIMITS["note"], "note")
     if "follow" in raw and raw["follow"] not in ("", "off"):
@@ -181,6 +189,29 @@ def _manual(raw: object) -> str:
     return entry_id
 
 
+def _lenses(raw: object) -> None:
+    """The page's lenses (validateLenses in site/app.js): a short list of {id, name, topics}
+    with unique ids, a non-blank name and short text topics."""
+    if not isinstance(raw, list) or len(raw) > LENS_LIMITS["lenses"]:
+        raise ValueError("lenses must be a short list")
+    ids: set[str] = set()
+    for lens in raw:
+        if not isinstance(lens, dict):
+            raise ValueError("lens is not an object")  # noqa: TRY004
+        _only(lens, LENS_KEYS, "lens")
+        lens_id = _key(lens.get("id"), "lens id")
+        if lens_id in ids:
+            raise ValueError("duplicate lens id")
+        ids.add(lens_id)
+        if not _text(lens.get("name"), LENS_LIMITS["name"], "lens name").strip():
+            raise ValueError("lens has no name")
+        topics = lens.get("topics")
+        if not isinstance(topics, list) or len(topics) > LENS_LIMITS["topics"]:
+            raise ValueError("lens topics must be a short list")
+        for topic in topics:
+            _text(topic, LENS_LIMITS["topic"], "topic")
+
+
 def validate_state(raw: object) -> dict[str, Any]:
     """Return a copy of ``raw`` if it is a valid v2 tracking state, with unknown record fields
     dropped; raise ValueError saying what is wrong otherwise (unknown top-level or entry keys,
@@ -203,6 +234,8 @@ def validate_state(raw: object) -> dict[str, Any]:
     clean_items = {
         item_id: _record(record, _key(item_id, "item id")) for item_id, record in items.items()
     }
+    if "lenses" in raw:
+        _lenses(raw["lenses"])
     seen: set[str] = set()
     for entry in manual:
         entry_id = _manual(entry)

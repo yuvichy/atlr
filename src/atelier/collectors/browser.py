@@ -394,7 +394,7 @@ def wayback_snapshot(fetcher: PageFetcher, url: str, today: date) -> tuple[date,
         if not closest.get("available") or str(closest.get("status", "200")) != "200":
             return None
         taken = date(int(stamp[:4]), int(stamp[4:6]), int(stamp[6:8]))
-        if (today - taken).days > WAYBACK_MAX_AGE_DAYS:
+        if taken > today or (today - taken).days > WAYBACK_MAX_AGE_DAYS:
             return None
         html = fetcher.text(WAYBACK, f"https://web.archive.org/web/{stamp}id_/{url}")
     except (SourceFailure, ValueError, KeyError, TypeError):
@@ -961,11 +961,13 @@ def _headed_session(
     timeout: float,
 ) -> SessionResult:
     """One visible window for ``items``; always closed, also at the hard limit and on Ctrl-C
-    (then ``finished_by`` is "timeout" or "interrupted" and ``done`` keeps what passed)."""
+    (then ``finished_by`` is "timeout" or "interrupted" and ``done`` keeps what passed). The
+    hard limit starts once the window is open (a slow Chrome start does not eat the user's
+    time), and its interrupt unwinds through ``chrome_window``, which closes the window."""
     done: dict[str, str] = {}
     limit = HardLimit(timeout)
     try:
-        with limit, chrome_window(profile_dir, headless=False, start=start) as window:
+        with chrome_window(profile_dir, headless=False, start=start) as window, limit:
             return human_session(
                 window, items, pressed=pressed, clock=clock, sleep=sleep, timeout=timeout, done=done
             )

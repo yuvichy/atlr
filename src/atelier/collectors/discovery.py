@@ -669,6 +669,8 @@ def _discover_prompt(profile: Profile, today: date, places: Sequence[str]) -> st
         f"Today is {today.isoformat()}. Search the web (WebSearch, WebFetch) for UChicago "
         "faculty labs taking undergraduates, research assistant and internship postings, "
         "fellowships and funding, and seminars, for this academic year and next summer. "
+        "Include academic-year (term-time) research programs and grants as well as summer "
+        "ones, especially any with an application deadline in the next few weeks. "
         "Only report items stated on uchicago.edu pages (any subdomain); "
         "source_url is required and must be the https uchicago.edu page that states the item, "
         "and evidence_quote must be copied verbatim from that page."

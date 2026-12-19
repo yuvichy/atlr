@@ -7,8 +7,10 @@ Tiers are rule-based (``RULE``) until a later AI pass, and they never hide anyth
 * ``core``: an interest matches what the item says it is about (topic tags, one-liner, title,
   department, description) and no exclusion matches anywhere;
 * ``off-topic``: an exclusion matches and no interest does, anywhere;
-* ``maybe``: both match (the reason names both), an interest appears only in the summary or
-  paper titles (a passing mention), or nothing matches.
+* ``maybe``: both match (the reason names both), only a ``broad`` interest (a generic one such
+  as "ML and AI", listed in ``fit.toml``) matches, an interest appears only in the summary or
+  paper titles (a passing mention), or nothing matches. A broad interest still counts as core
+  when a specific one matches too.
 
 Matching uses the search index's normalisation and plural forms, over the item's search blob
 (never the person's name) plus its description. ``site/app.js`` ports ``tier_of`` and must agree with it.
@@ -41,6 +43,7 @@ class FitConfig:
     enabled: bool = True
     interests: tuple[Interest, ...] = ()
     exclusions: tuple[str, ...] = ()
+    broad: tuple[str, ...] = ()
 
 
 def _strings(value: object, what: str) -> tuple[str, ...]:
@@ -83,7 +86,11 @@ def load_fit(path: Path) -> FitConfig:
         interests.append(Interest(label, found))
     if len(interests) > MAX_INTERESTS or len({_slug(i.label) for i in interests}) != len(interests):
         raise ValueError(f"fit: at most {MAX_INTERESTS} interests, with distinct names")
-    return FitConfig(enabled, tuple(interests), exclusions)
+    broad = _strings(fit.get("broad", []), "broad")
+    unknown = [b for b in broad if b not in {i.label.lower() for i in interests}]
+    if unknown:
+        raise ValueError(f"fit: broad names interests that do not exist: {unknown}")
+    return FitConfig(enabled, tuple(interests), exclusions, broad)
 
 
 STRONG = ("tag", "one_liner", "title", "department")
@@ -108,6 +115,10 @@ def _hit_terms(terms: Iterable[str], text: str) -> list[str]:
     return [t for t in unique_terms(terms) if _has(t, text)]
 
 
+def _broad(interest: Interest, config: FitConfig) -> bool:
+    return interest.label.lower() in config.broad
+
+
 def _first_interest(config: FitConfig, text: str) -> tuple[str, str] | None:
     for interest in config.interests:
         hits = _hit_terms(interest.terms, text)
@@ -121,9 +132,13 @@ def tier_of(item: Opportunity, config: FitConfig) -> tuple[str, str] | None:
     if not config.enabled:
         return None
     strong, everything = _texts(item)
-    main = _first_interest(config, strong)
-    passing = None if main else _first_interest(config, everything)
-    interest = main or passing
+    specific = replace(
+        config, interests=tuple(i for i in config.interests if not _broad(i, config))
+    )
+    main = _first_interest(specific, strong)
+    generic = None if main else _first_interest(config, strong)
+    passing = None if main or generic else _first_interest(config, everything)
+    interest = main or generic or passing
     excluded = _hit_terms(config.exclusions, everything)
     if main and not excluded:
         return "core", f"{main[0]}: {main[1]}"
@@ -131,6 +146,8 @@ def tier_of(item: Opportunity, config: FitConfig) -> tuple[str, str] | None:
         return "off-topic", f"{excluded[0]}, with no interest matched"
     if interest and excluded:
         return "maybe", f"{interest[0]}, but also {excluded[0]}"
+    if generic:
+        return "maybe", f"{generic[0]}: {generic[1]}, a broad topic on its own"
     if interest:
         return "maybe", f"{interest[0]}: {interest[1]}, only in the summary or papers"
     return "maybe", "no interest or exclusion matched"
@@ -170,4 +187,5 @@ def config_json(config: FitConfig) -> dict[str, Any]:
             for i in config.interests
         ],
         "exclusions": list(config.exclusions),
+        "broad": list(config.broad),
     }

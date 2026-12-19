@@ -48,13 +48,16 @@ class FacultyCheck:
     * ``show_unverified``: show people who pass only that OpenAlex test (labelled unverified,
       at the bottom); false hides them (they stay in ``data/openalex_unmatched.json``);
     * ``min_h_index``: the OpenAlex h-index that test also needs (0 switches the floor off).
-      It separates faculty from trainees (2026-12-18 data: h >= 15 kept 243 of 466; sampled
-      students had h 1-7). Directory people are never filtered.
+      Default 5: people below it are hidden; people at or above it are shown in the
+      unverified bottom group. A floor of 15 separated faculty from trainees best (2026-12-18
+      data: h >= 15 kept 243 of 466; sampled students had h 1-7) but hid junior faculty
+      (h 5-14), and losing a real chance is worse than some noise at the bottom. Directory
+      people are never filtered.
     """
 
     min_uchicago_works: int = 3
     show_unverified: bool = True
-    min_h_index: int = 15
+    min_h_index: int = 5
 
 
 def _default_outside() -> dict[str, str]:

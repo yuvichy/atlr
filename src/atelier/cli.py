@@ -473,13 +473,14 @@ def _expand_runner(
 def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
     paths = _paths(args)
     store = TrackingStore(paths.tracking, backups=paths.tracking.parent / "backups")
-    smart = SmartFilters(paths.tracking.parent / "smart_filters.json", _expand_runner(args, hooks))
-    # Search by meaning asks the small fast model, through its own bounded runner (it never
-    # touches the smart-filter cache: only run_prompt is used).
-    quick = SmartFilters(
-        paths.tracking.parent / "smart_filters.json", _expand_runner(args, hooks, MEANING_MODEL)
+    # One service, so one claude call runs at a time at one rate; search by meaning asks the
+    # small fast model through its own runner on that service (only run_prompt uses it).
+    smart = SmartFilters(
+        paths.tracking.parent / "smart_filters.json",
+        _expand_runner(args, hooks),
+        quick_runner=_expand_runner(args, hooks, MEANING_MODEL),
     )
-    meaning = MeaningSearch(quick, paths.tracking.parent / "search_expansions.json")
+    meaning = MeaningSearch(smart, paths.tracking.parent / "search_expansions.json")
     try:
         srv = make_server(
             paths.site,

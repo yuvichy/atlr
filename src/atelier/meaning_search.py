@@ -18,8 +18,9 @@ Rules (the query is the user's own text, but the answer is still checked):
   the query itself first at weight 1. A weight is a number clamped to ``MIN_WEIGHT``-1 (a
   missing or non-numeric weight drops the term).
 * Cache: ``local/search_expansions.json`` (mode 600), ``{"version": 1, "queries": {query:
-  {"terms": [[term, weight], ...], "created", "seq"}}}``, at most ``max_cached`` queries, the
-  oldest dropped first. Only AI answers are cached. A damaged file is moved aside.
+  {"terms": [[term, weight], ...], "created", "seq"}}}``, at most ``max_cached`` queries (500), the
+  least recently used dropped first. The file is read into memory once and again only when its
+  size or modification time changes; one over ``MAX_CACHE_BYTES`` is set aside unread. Only AI answers are cached. A damaged file is moved aside.
 * Without a runner, or when it fails or answers badly, the result is ``source: "fallback"`` with
   no terms and a note: the site keeps plain keyword search and shows the note quietly.
 """
@@ -51,7 +52,8 @@ MAX_QUERY = 100  # characters after normalising
 MAX_RAW_QUERY = 300
 MAX_WEIGHTED = 30
 MIN_WEIGHT = 0.1
-MAX_CACHED = 300
+MAX_CACHED = 500
+MAX_CACHE_BYTES = 2_000_000  # a larger file is not ours: set aside unread
 MEANING_MODEL = "haiku"  # the small fast model: a query is a few words, the answer a list
 
 Source = Literal["ai", "cache", "fallback"]
@@ -175,10 +177,26 @@ class MeaningSearch:
         self._today = today
         self._max_cached = max_cached
         self._lock = threading.Lock()
+        self._mem: dict[str, dict[str, Any]] = {}
+        self._stamp: tuple[int, int] | None = None  # (mtime_ns, size) of what _mem holds
         self.notices: list[str] = []
 
     def _load(self) -> dict[str, dict[str, Any]]:
-        if not self.path.exists():
+        """The cache, from memory unless the file changed since it was read (caller holds
+        the lock)."""
+        try:
+            st = self.path.stat()
+        except OSError:
+            self._mem, self._stamp = {}, None
+            return self._mem
+        stamp = (st.st_mtime_ns, st.st_size)
+        if stamp != self._stamp:
+            self._mem, self._stamp = self._read(st.st_size), stamp
+        return self._mem
+
+    def _read(self, size: int) -> dict[str, dict[str, Any]]:
+        if size > MAX_CACHE_BYTES:
+            back_up_corrupt(self.path, self._today(), self.notices)
             return {}
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
@@ -191,7 +209,7 @@ class MeaningSearch:
             back_up_corrupt(self.path, self._today(), self.notices)
             return {}
         out: dict[str, dict[str, Any]] = {}
-        for key, entry in entries.items():
+        for key, entry in list(entries.items())[: self._max_cached * 2]:
             if not isinstance(entry, dict) or normalize(key) != key or not key:
                 continue
             terms = clean_weighted(_pairs(entry.get("terms")), key)
@@ -219,13 +237,18 @@ class MeaningSearch:
             for k, e in entries.items()
         }
         atomic_write_json(self.path, {"version": CACHE_VERSION, "queries": stored})
+        st = self.path.stat()
+        self._mem, self._stamp = entries, (st.st_mtime_ns, st.st_size)
 
     def expand(self, raw_query: object) -> MeaningResult:
         """Cached, freshly asked, or the fallback. Raises ValueError (bad query), ``Busy`` or
         ``RateLimited``."""
         query = normalize_query(raw_query)
         with self._lock:
-            hit = self._load().get(query)
+            entries = self._load()
+            hit = entries.get(query)
+            if hit is not None:  # most recently used: kept longest (memory only, no write)
+                hit["seq"] = max(e["seq"] for e in entries.values()) + 1
         if hit is not None:
             return MeaningResult(query, list(hit["terms"]), True, "cache")
         try:

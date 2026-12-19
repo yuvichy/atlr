@@ -310,6 +310,15 @@ def _new_guard(runner: Runner | None) -> "GuardedRunner":
     return GuardedRunner(runner)
 
 
+class _Lane:
+    """One runner with its own failure guard (the busy flag and rate window are shared)."""
+
+    def __init__(self, runner: Runner | None, now: float) -> None:
+        self.runner = runner
+        self.guard = _new_guard(runner)
+        self.since = now
+
+
 class SmartFilters:
     """The expansion service behind ``POST /api/expand`` (thread-safe)."""
 
@@ -322,11 +331,15 @@ class SmartFilters:
         today: Callable[[], date] = date.today,
         rate: tuple[int, float] = DEFAULT_RATE,
         max_cached: int = MAX_CACHED,
+        quick_runner: Runner | None = None,
     ) -> None:
         self.path = cache_path
         self.runner = runner
-        self._guard = _new_guard(runner)
-        self._guard_since = clock()
+        self.quick_runner = quick_runner
+        self._lane = _Lane(runner, clock())
+        # ``run_prompt`` uses the quick runner (another model) when there is one; it shares the
+        # busy flag and the rate window, so the two never run at once or at twice the rate.
+        self._quick = _Lane(quick_runner, clock()) if quick_runner is not None else self._lane
         self._clock = clock
         self._today = today
         self._rate = rate
@@ -409,37 +422,37 @@ class SmartFilters:
         finally:
             self._busy.release()
 
-    def _call(self, prompt: str) -> str:
+    def _call(self, prompt: str, lane: _Lane) -> str:
         """One guarded, rate-limited runner call (the caller holds ``_busy``). Raises
         ``Unavailable`` (with the note to show) when the runner is off or failed, and
         ``RateLimited``."""
-        if not self._guard.available and self._clock() - self._guard_since >= RETRY_AI_AFTER:
-            self._guard, self._guard_since = _new_guard(self.runner), self._clock()
-        if not self._guard.available:
-            raise Unavailable(f"AI expansion unavailable: {self._guard.reason}")
+        if not lane.guard.available and self._clock() - lane.since >= RETRY_AI_AFTER:
+            lane.guard, lane.since = _new_guard(lane.runner), self._clock()
+        if not lane.guard.available:
+            raise Unavailable(f"AI expansion unavailable: {lane.guard.reason}")
         self._take_rate_slot()
         try:
-            return self._guard(prompt)
+            return lane.guard(prompt)
         except RunnerError as exc:
-            if not self._guard.available:
-                self._guard_since = self._clock()
+            if not lane.guard.available:
+                lane.since = self._clock()
             raise Unavailable(f"AI expansion failed: {exc}") from exc
 
     def run_prompt(self, prompt: str) -> str:
         """Another feature's runner call through the same bounds (one at a time, the rate
         window, the failure guard). Raises ``Unavailable``, ``Busy`` or ``RateLimited``."""
-        if self.runner is None:
+        if self._quick.runner is None:
             raise Unavailable("AI expansion is off")
         if not self._busy.acquire(blocking=False):
             raise Busy("another expansion is running; try again in a moment")
         try:
-            return self._call(prompt)
+            return self._call(prompt, self._quick)
         finally:
             self._busy.release()
 
     def _ask(self, interest: str) -> Expansion:
         try:
-            text = self._call(expand_prompt(interest))
+            text = self._call(expand_prompt(interest), self._lane)
         except Unavailable as exc:
             return self._fallback(interest, str(exc))
         raw = parse_terms(text)

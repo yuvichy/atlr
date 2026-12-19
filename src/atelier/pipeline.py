@@ -830,10 +830,11 @@ def _collect_reporter(run: _Run) -> list[Opportunity]:
     client = run.env.reporter
     if client is None:
         return []
+    no_people: list[Opportunity] = []
     people, ok = _guard(
         REPORTER_SOURCE,
         lambda: collect_reporter(client, run.env.today, warnings=run.warnings, sleep=run.env.sleep),
-        [],
+        no_people,
         run.failed,
         run.warnings,
     )

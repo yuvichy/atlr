@@ -91,7 +91,7 @@ UNBLOCK_HINT = "run `atelier unblock`"
 CHALLENGE_GRACE = 15.0  # seconds a non-interactive challenge may take to clear by itself
 MAX_TABS = 10
 WAYBACK_API = "https://archive.org/wayback/available"
-WAYBACK_MAX_AGE_DAYS = 60
+WAYBACK_MAX_AGE_DAYS = 548  # 18 months
 WAYBACK = "Wayback Machine"
 
 BrowserStatus = Literal["ok", "failed", "needs_human", "skipped"]

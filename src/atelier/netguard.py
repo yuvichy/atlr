@@ -36,7 +36,7 @@ def public_url(url: str, *, https_only: bool = False, any_port: bool = False) ->
         return False
     host = (parts.hostname or "").lower().rstrip(".")
     schemes = ("https",) if https_only else ("http", "https")
-    if parts.scheme not in schemes or not host or parts.username:
+    if parts.scheme not in schemes or not host or "@" in parts.netloc:  # any userinfo
         return False
     if port is not None and not any_port:
         return False

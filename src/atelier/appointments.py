@@ -142,8 +142,14 @@ def _primary_role(roles: list[str]) -> str:
     return primary
 
 
+def _rank(role: str) -> str:
+    """The rank part of a role: the words before " of " ("Professor" in "Professor of
+    Clinical Pharmacology", where "Clinical" names the field, not the rank)."""
+    return re.split(r"\s+of\s+", role, maxsplit=1)[0]
+
+
 def _plain_professor(role: str) -> bool:
-    return bool(_PROFESSOR.search(role)) and not _NOT_PLAIN.search(role)
+    return bool(_PROFESSOR.search(role)) and not _NOT_PLAIN.search(_rank(role))
 
 
 def _title_status(title: str) -> str | None:
@@ -154,7 +160,8 @@ def _title_status(title: str) -> str | None:
     # every plain professorship held: other roles, or "Assistant Professor and Clinical ..."
     professor = any(_plain_professor(r) for r in [*roles, *re.split(r"\band\b|&", primary)])
     for status, rule in _TITLE_RULES:
-        if not rule.search(primary):
+        # clinical, instructor, lecturer...: only the rank counts, never the field after "of"
+        if not rule.search(_rank(primary) if status == NON_TENURE_LINE else primary):
             continue
         affiliate = status == ADJUNCT and _AFFILIATE_ONLY.search(primary)
         if (affiliate or status == NON_TENURE_LINE) and professor:

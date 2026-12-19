@@ -56,6 +56,26 @@ class FacultyCheck:
     min_h_index: int = 15
 
 
+def _default_outside() -> dict[str, str]:
+    return {"TTIC": "TTIC", "PME CASE members": "Argonne or a partner lab"}
+
+
+@dataclass(frozen=True)
+class FacultyStatus:
+    """Knobs of the faculty-status marker (``[faculty_status]``, see ``atelier.appointments``):
+
+    * ``enabled``: mark people whose primary appointment is elsewhere, adjunct, emeritus or
+      visiting (they sort in a group below core faculty); false marks only "unverified";
+    * ``outside_directories``: directory (source) name -> institution, for directories of
+      people whose primary appointment is outside UChicago; someone listed only on such
+      directories is marked "elsewhere" (default: TTIC; PME CASE members, Argonne or a partner
+      lab).
+    """
+
+    enabled: bool = True
+    outside_directories: dict[str, str] = field(default_factory=_default_outside)
+
+
 @dataclass
 class Profile:
     class_year: int
@@ -66,6 +86,7 @@ class Profile:
     openalex_topics: tuple[str, ...] = ()
     fit: FitConfig = field(default_factory=FitConfig)
     faculty_check: FacultyCheck = field(default_factory=FacultyCheck)
+    faculty_status: FacultyStatus = field(default_factory=FacultyStatus)
 
 
 # OpenAlex search phrases must be specific: short acronyms ("ai", "cs", "ml") match noise.
@@ -160,6 +181,25 @@ def _faculty_check(value: object) -> FacultyCheck:
     return FacultyCheck(min_uchicago_works=works, show_unverified=show, min_h_index=floor)
 
 
+def _faculty_status(value: object) -> FacultyStatus:
+    if not isinstance(value, dict):
+        raise ValueError("[faculty_status] must be a table")  # noqa: TRY004
+    unknown = sorted(set(value) - {f.name for f in fields(FacultyStatus)})
+    if unknown:
+        raise ValueError(f"[faculty_status] has unknown settings: {', '.join(unknown)}")
+    enabled = value.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ValueError("[faculty_status] enabled must be true or false")  # noqa: TRY004
+    outside = value.get("outside_directories", _default_outside())
+    if not isinstance(outside, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in outside.items()
+    ):
+        raise ValueError(
+            "[faculty_status] outside_directories must be a table of directory = institution"
+        )
+    return FacultyStatus(enabled=enabled, outside_directories=dict(outside))
+
+
 def load_profile(path: Path) -> Profile:
     if not path.is_file():
         raise FileNotFoundError(f"profile file not found: {path}")
@@ -174,4 +214,5 @@ def load_profile(path: Path) -> Profile:
         openalex_topics=_openalex_topics(data.get("openalex_topics", [])),
         fit=_fit(data.get("fit", {}), include),
         faculty_check=_faculty_check(data.get("faculty_check", {})),
+        faculty_status=_faculty_status(data.get("faculty_status", {})),
     )

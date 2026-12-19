@@ -20,8 +20,8 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from atelier.appointments import group
 from atelier.models import Coverage, Enrichment, Opportunity
-from atelier.rank import unverified
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
 STATIC_FILES = ("index.html", "app.js", "style.css")
@@ -86,11 +86,11 @@ def _coverage_json(row: Coverage) -> dict[str, Any]:
     return asdict(row)
 
 
-def _sort_key(item: Opportunity) -> tuple[bool, float, bool, date, str, str]:
-    """Unverified people last (``rank.unverified``), then topical fit (never ease or
-    eligibility), then date, title and id for stability."""
+def _sort_key(item: Opportunity) -> tuple[int, float, bool, date, str, str]:
+    """Non-core people last (``appointments.group``: appointment elsewhere or part-time, then
+    unverified), then topical fit (never ease or eligibility), then date, title and id."""
     return (
-        unverified(item),
+        group(item),
         -item.score,
         item.deadline is None,
         item.deadline or date.max,

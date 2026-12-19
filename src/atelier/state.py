@@ -301,8 +301,8 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
             value = _pairs(value, "link_status")
         elif f.name == "deadline_claims":
             value = tuple(_claim(c) for c in _list(value, "deadline_claims"))
-        elif f.name == "faculty_check":
-            value = _opt_text(value, "faculty_check")
+        elif f.name in ("faculty_check", "faculty_status", "faculty_note"):
+            value = _opt_text(value, f.name)
         changes[f.name] = value
     return replace(base, **changes)
 

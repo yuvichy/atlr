@@ -183,6 +183,10 @@ class Opportunity:
     ``faculty_check`` (OpenAlex-only people; ``atelier.faculty_check``) says why the person is
     shown: "listed" (name on a UChicago people page), "affiliation" (OpenAlex says UChicago,
     unverified) or "tracked" (kept for the user's tracking, unverified). None for everyone else.
+    ``faculty_status`` (people only; ``atelier.appointments``): "core", "elsewhere", "adjunct",
+    "emeritus", "visiting" or "unverified"; non-core people carry a short ``faculty_note``
+    ("primary appointment elsewhere: Westbrook University"). The site pins non-core people
+    in a separate group at the bottom.
     """
 
     id: str
@@ -223,6 +227,8 @@ class Opportunity:
     link_status: tuple[tuple[str, str], ...] = ()
     deadline_claims: tuple[DeadlineClaim, ...] = ()
     faculty_check: str | None = None
+    faculty_status: str | None = None
+    faculty_note: str | None = None
 
 
 def from_snapshot(

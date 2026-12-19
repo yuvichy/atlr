@@ -2,6 +2,7 @@
 // #2b2b2b (never pure black) on a white rounded tile with the site's hairline rule #e3e0da as
 // its edge, like the page itself.
 // The word is fitted to 600 px of the 1024 grid and optically centred on its measured ink.
+// At 32 px and below it is a single heavy "a" instead, which still reads at that size.
 // Usage: makeicon <output.iconset>
 
 import AppKit
@@ -61,16 +62,18 @@ func render(pixels: Int) -> Data {
     path.lineWidth = max(1, 3 * s)
     path.stroke()
 
-    // The word, shrunk until it fits 600 px of the grid.
-    var size: CGFloat = 400 * s
+    // The word, shrunk until it fits 600 px of the grid. At 32 px and below the four letters
+    // blur to grey, so the icon is one heavy "a", larger, in the same ink.
+    let small = pixels <= 32
+    var size: CGFloat = (small ? 1200 : 400) * s
     var str: NSAttributedString
     repeat {
-        let font = NSFont.monospacedSystemFont(ofSize: size, weight: .medium)
-        str = NSAttributedString(string: "atlr", attributes: [
+        let font = NSFont.monospacedSystemFont(ofSize: size, weight: small ? .heavy : .medium)
+        str = NSAttributedString(string: small ? "a" : "atlr", attributes: [
             .font: font, .foregroundColor: rgb(0x2b2b2b), .kern: -4 * s,
         ])
         size -= 4 * s
-    } while str.size().width > 600 * s
+    } while str.size().width > (small ? 640 * s : 600 * s)
 
     // Optical centre: the measured ink, not the line box, sits in the middle of the tile.
     let ink = inkBounds(str, px: pixels)

@@ -22,6 +22,7 @@ from typing import Any
 
 from atelier.appointments import group
 from atelier.models import LAB_FROM_SEARCH, Coverage, Enrichment, Opportunity
+from atelier.netguard import public_url
 from atelier.search_index import build_blob
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
@@ -82,7 +83,12 @@ def _item_json(item: Opportunity) -> dict[str, Any]:
     out["link_status"] = dict(item.link_status)
     out["lab_url"] = lab_url(item)
     found = item.contacts
-    if found is not None and found.lab_url and found.lab_status == LAB_FROM_SEARCH:
+    if (
+        found is not None
+        and found.lab_url
+        and found.lab_status == LAB_FROM_SEARCH
+        and public_url(found.lab_url)
+    ):
         out["link_status"].setdefault(found.lab_url, LAB_FROM_SEARCH)
     out["search_blob"] = build_blob(item)
     return out
@@ -96,7 +102,13 @@ def lab_url(item: Opportunity) -> str | None:
     searched = found is not None and found.lab_status == LAB_FROM_SEARCH
     own = found.lab_url if found is not None and not searched else None
     profile = item.profile.lab_url if item.profile is not None else None
-    return own or profile or (found.lab_url if found is not None else None)
+    searched_link = found.lab_url if found is not None else None
+    # Each candidate must pass the same address guard as a fetched page (no loopback, internal
+    # or private host, no explicit port); a link that fails it is never shown.
+    for link in (own, profile, searched_link):
+        if link and public_url(link):
+            return link
+    return None
 
 
 def _coverage_json(row: Coverage) -> dict[str, Any]:

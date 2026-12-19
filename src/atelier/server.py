@@ -69,13 +69,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from atelier.calendar_feed import CALENDAR_PATH, build_calendar
 from atelier.inbox import MAX_UPLOAD, Inbox, UnsupportedType, UploadError
 from atelier.kits import KitError, load_kit
-<<<<<<< HEAD
-from atelier.refresh_health import REFRESH_FILE, summarize
-=======
 from atelier.me.materials import MAX_BYTES as ME_MAX_UPLOAD
 from atelier.me.materials import MaterialError, MissingMaterial, UnsupportedMaterial
 from atelier.me.service import MeService
->>>>>>> feat/me-backend
+from atelier.refresh_health import REFRESH_FILE, summarize
 from atelier.smart_filters import MAX_INTEREST, MAX_TERM_CHARS, MAX_TERMS, Busy, RateLimited
 from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.status import empty_status, load_status

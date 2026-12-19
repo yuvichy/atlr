@@ -192,13 +192,10 @@ class Hooks:
     browser_login: Callable[[str, Path], int] = field(
         default=lambda site, profile: browser_login(site, profile)
     )
-<<<<<<< HEAD
     notify: Callable[[str, str], None] = osascript_notify
-=======
     runner_factory: Callable[[str, str], Runner] = field(
         default=lambda exe, model: partial(default_runner, executable=exe, model=model, tools=())
     )
->>>>>>> feat/me-backend
     unblock: Callable[[Path, Path], dict[str, int]] = field(
         default=lambda root, registry: unblock(root, load_sources(registry), today=date.today())
     )

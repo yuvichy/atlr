@@ -309,11 +309,8 @@ class Paths:
     recommend: Path
     fit: Path
     page_checks: Path
-<<<<<<< HEAD
     people_dedupe: Path
-=======
     me: Path
->>>>>>> feat/me-backend
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -341,11 +338,8 @@ class Paths:
             recommend=root / "recommend.toml",
             fit=root / "fit.toml",
             page_checks=root / "data" / "page_checks.json",
-<<<<<<< HEAD
             people_dedupe=root / "data" / "people_dedupe.json",
-=======
             me=root / "local" / "me",
->>>>>>> feat/me-backend
         )
 
 

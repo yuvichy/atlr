@@ -13,9 +13,10 @@ Directories are the ``kind = "lab"`` entries of ``sources.toml``. Each is read t
 
 Name-only people have no contact page; their id is the name scoped by the canonical listing URL
 (models.py id contract). The same person on several directories is one record whose
-``departments`` lists every directory: records join when their canonical profile URLs are equal
-or their normalized names (``normalized_name``) are equal, except that a name listed with two
-different profile URLs on one directory means two people and is never merged by name.
+``departments`` lists every directory: records join when their canonical profile URLs are equal,
+or when their normalized names (``normalized_name``) are equal and the profile links share a
+path family or the directories' fields overlap (``_same_person``), except that a name listed
+with two different profile URLs on one directory means two people and is never merged by name.
 
 Every lab directory gets one ``Coverage`` row (ok, failed, empty or skipped); manual or gated
 non-directory sources get a "skipped" row too, so the coverage panel lists everything that has
@@ -290,9 +291,40 @@ def _sweep_source(source: Source, fetcher: Fetcher | BrowserPages) -> tuple[list
 # ---- merging across directories ----------------------------------------------------------
 
 
+# Words too generic to make two directories' fields overlap ("data science", "computer science").
+_GENERIC_FIELD_WORDS = frozenset({"and", "of", "the", "science", "sciences", "studies"})
+
+
+def _path_family(url: str) -> tuple[str, str]:
+    """(parent domain, path without its last segment): ``physics.uchicago.edu/people/profile/
+    ada/`` and ``kicp.uchicago.edu/people/profile/ada-b/`` share ("uchicago.edu",
+    "/people/profile")."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower().removeprefix("www.")
+    path = parts.path.rstrip("/").lower()
+    return ".".join(host.split(".")[-2:]), path.rsplit("/", 1)[0]
+
+
+def _field_words(card: _Card) -> set[str]:
+    words = {w for f in (*card.source.fields, *card.extra_fields) for w in f.casefold().split()}
+    return words - _GENERIC_FIELD_WORDS
+
+
+def _same_person(a: _Card, b: _Card) -> bool:
+    """Two same-name cards are one person: same directory, profile links in one path family
+    (``_path_family``), or overlapping departments (a shared word in the directories'
+    fields). Otherwise they are two people (e.g. "Wenxi Tamsett" in Chemistry and in Medicine)."""
+    if a.source.name == b.source.name:
+        return True
+    if a.url and b.url and _path_family(a.url) == _path_family(b.url):
+        return True
+    return bool(_field_words(a) & _field_words(b))
+
+
 def _groups(cards: list[_Card]) -> list[list[_Card]]:
-    """Union-find: same canonical link, or same normalized name unless one directory lists that
-    name with two different links (two people). Groups are ordered by first card."""
+    """Union-find: same canonical link, or same normalized name when ``_same_person`` says
+    so, unless one directory lists that name with two different links (two people). Groups
+    are ordered by first card."""
     parent = list(range(len(cards)))
 
     def find(i: int) -> int:
@@ -320,8 +352,10 @@ def _groups(cards: list[_Card]) -> list[list[_Card]]:
             if url:
                 links.setdefault(cards[i].source.name, set()).add(canonical_url(url))
         if all(len(urls) == 1 for urls in links.values()):
-            for i in members[1:]:
-                unite(members[0], i)
+            for n, i in enumerate(members):
+                for j in members[n + 1 :]:
+                    if _same_person(cards[i], cards[j]):
+                        unite(i, j)
     grouped: dict[int, list[_Card]] = {}
     for i, card in enumerate(cards):
         grouped.setdefault(find(i), []).append(card)

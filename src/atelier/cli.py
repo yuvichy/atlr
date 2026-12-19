@@ -34,6 +34,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
 from functools import partial
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -55,7 +56,8 @@ from atelier.collectors.fetch import USER_AGENT
 from atelier.collectors.openalex import load_api_key
 from atelier.collectors.openalex import make_client as openalex_client
 from atelier.collectors.public import load_sources
-from atelier.collectors.saved import ingest
+from atelier.collectors.saved import IngestSummary, ingest
+from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
 from atelier.models import Status
@@ -371,11 +373,44 @@ def cmd_check(args: argparse.Namespace, hooks: Hooks) -> int:
     return 0 if found == len(results) else 1
 
 
+def _ingest(paths: Paths, directory: Path) -> IngestSummary:
+    """``atelier ingest`` on ``directory`` under the run lock (LockBusy when a run holds it)."""
+    today, _ = _today_now()
+    with run_lock(paths.lock, holder="ingest"):
+        return ingest(
+            directory,
+            load_sources(paths.sources),
+            pages_path=paths.browser_pages,
+            queue_path=paths.needs_human,
+            today=today,
+        )
+
+
+def _inbox_ingest(paths: Paths) -> Callable[[], dict[str, Any]]:
+    """What the server runs after a saved page is uploaded: the ingest summary, or
+    ``{"busy": ...}`` while a run holds the lock (the page is ingested by the next try)."""
+
+    def run() -> dict[str, Any]:
+        try:
+            return asdict(_ingest(paths, paths.inbox))
+        except LockBusy as exc:
+            reason = str(exc).split(" (lock:", 1)[0]
+            return {"busy": f"{reason}; run `atelier ingest` when it finishes"}
+
+    return run
+
+
 def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
     paths = _paths(args)
     store = TrackingStore(paths.tracking, backups=paths.tracking.parent / "backups")
     try:
-        srv = make_server(paths.site, store, port=args.port)
+        srv = make_server(
+            paths.site,
+            store,
+            port=args.port,
+            status_path=paths.tracking.parent / "status.json",
+            inbox=Inbox(paths.inbox, ingest=_inbox_ingest(paths)),
+        )
     except OSError as exc:
         return _err(f"could not listen on 127.0.0.1:{args.port}: {exc}")
     print(
@@ -455,16 +490,8 @@ def cmd_ingest(args: argparse.Namespace, hooks: Hooks) -> int:
     directory = Path(args.dir) if args.dir else paths.inbox
     if not directory.is_dir():
         return _err(f"{directory} is not a folder")
-    today, _ = _today_now()
     try:
-        with run_lock(paths.lock, holder="ingest"):
-            summary = ingest(
-                directory,
-                load_sources(paths.sources),
-                pages_path=paths.browser_pages,
-                queue_path=paths.needs_human,
-                today=today,
-            )
+        summary = _ingest(paths, directory)
     except LockBusy as exc:
         return _busy("ingest", exc)
     except (OSError, ValueError) as exc:

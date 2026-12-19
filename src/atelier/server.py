@@ -21,6 +21,14 @@ Security:
   logged (``atelier run`` also lists such files as a site warning).
 * Request logs carry the request line only, never a body.
 
+Two more routes (v7): ``GET /api/status`` returns ``local/status.json`` as the Status tab shows
+it (see ``atelier.status``), read on every request. ``GET /api/inbox`` lists the screenshots
+waiting to be read and hands out the per-process upload token; ``POST /api/inbox`` stores one
+uploaded file in ``local/inbox`` (see ``atelier.inbox``) and is stricter than the PUT: the
+Origin header must be present and ours, ``Sec-Fetch-Site`` (when sent) must be same-origin, the
+token must match (constant-time), the body must be ``application/octet-stream`` with the name
+in ``X-Atelier-Filename``, and bodies over ``MAX_UPLOAD`` are refused unread.
+
 The /api/state contract (Task 10e, revisions from the final review I4): GET returns 200 with
 the v2 state, or 204 when there is none yet, and always an ``ETag`` naming the stored revision
 (a hash of the file, so it survives restarts and notices edits by hand). PUT takes the full v2
@@ -32,20 +40,24 @@ tracking with an older copy: the page re-reads, merges and saves again.
 """
 
 import hashlib
+import hmac
 import json
 import re
 import shutil
 import sys
 import threading
+import time
 from collections.abc import Callable
 from datetime import date, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
+from atelier.inbox import MAX_UPLOAD, Inbox, UnsupportedType, UploadError
 from atelier.state import atomic_write_json, back_up_corrupt
+from atelier.status import empty_status, load_status
 
 DEFAULT_PORT = 8765
 MAX_BODY = 5 * 1024 * 1024
@@ -76,6 +88,19 @@ STATIC = {
     "/data.json": ("data.json", "application/json; charset=utf-8"),
 }
 API_STATE = "/api/state"
+API_STATUS = "/api/status"
+API_INBOX = "/api/inbox"
+_URI_COMPONENT = re.compile(r"(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-Fa-f]{2}){1,3000}")
+# A Content-Length the server will read: ASCII digits only (str.isdigit also takes "²", and
+# int() refuses more than 4300 digits), at most 9 of them; anything else is a 411.
+_LENGTH = re.compile(r"[0-9]{1,9}")
+UPLOAD_DEADLINE = 120.0  # seconds for a whole upload body, however slowly it trickles in
+
+
+def content_length(text: str | None) -> int | None:
+    return int(text) if text is not None and _LENGTH.fullmatch(text) else None
+
+
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
     "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -433,9 +458,20 @@ class TrackingStore:
 class AtelierServer(ThreadingHTTPServer):
     daemon_threads = True
 
-    def __init__(self, port: int, site_dir: Path, store: TrackingStore) -> None:
+    def __init__(
+        self,
+        port: int,
+        site_dir: Path,
+        store: TrackingStore,
+        *,
+        status_path: Path | None = None,
+        inbox: Inbox | None = None,
+    ) -> None:
         self.site_dir = site_dir
         self.store = store
+        self.status_path = status_path
+        self.inbox = inbox
+        self.upload_deadline = UPLOAD_DEADLINE
         super().__init__(("127.0.0.1", port), _Handler)
 
 
@@ -446,6 +482,28 @@ class _Handler(BaseHTTPRequestHandler):
     sys_version = ""
 
     # -- helpers --
+
+    def _read_body(self, length: int, deadline: float) -> bytes | None:
+        """Up to ``length`` bytes (fewer if the client stops), or None when the whole body
+        does not arrive within ``deadline`` seconds: a slow trickle cannot hold a thread."""
+        end = time.monotonic() + deadline
+        chunks: list[bytes] = []
+        left = length
+        try:
+            while left:
+                # Past the deadline the next read times out at once (a timeout of 0 would mean
+                # non-blocking, so the floor is a millisecond).
+                self.connection.settimeout(max(end - time.monotonic(), 0.001))
+                chunk = self.rfile.read1(min(left, 1 << 16))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                left -= len(chunk)
+        except TimeoutError:
+            return None
+        finally:
+            self.connection.settimeout(self.timeout)
+        return b"".join(chunks)
 
     def _send(
         self,
@@ -496,6 +554,15 @@ class _Handler(BaseHTTPRequestHandler):
         if path == API_STATE:
             self._get_state()
             return
+        if path == API_STATUS:
+            self._get_status()
+            return
+        if path == API_INBOX:
+            if self.server.inbox is None:
+                self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+                return
+            self._json(HTTPStatus.OK, self.server.inbox.listing())
+            return
         entry = STATIC.get(path)
         file = self.server.site_dir / entry[0] if entry else None
         if entry is None or file is None or not file.is_file():
@@ -517,25 +584,114 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.dumps(state, sort_keys=True, ensure_ascii=True).encode()
         self._send(HTTPStatus.OK, body, "application/json; charset=utf-8", etag=revision)
 
+    def _json(self, status: int, payload: object) -> None:
+        body = json.dumps(payload, sort_keys=True, ensure_ascii=True).encode()
+        self._send(status, body, "application/json; charset=utf-8")
+
+    def _same_origin(self, *, required: bool) -> bool:
+        """The Origin header names this server (and, when sent, Sec-Fetch-Site agrees);
+        ``required``: a request without Origin is refused too."""
+        origin = self.headers.get("Origin")
+        ours = {f"http://{o}" for o in self._origins()}
+        if origin is None:
+            ok = not required
+        else:
+            ok = origin.lower() in ours
+        site = self.headers.get("Sec-Fetch-Site")
+        return ok and (site is None or site == "same-origin")
+
+    def do_POST(self) -> None:
+        """``POST /api/inbox``: one file as the raw body (``application/octet-stream``) with
+        ``X-Atelier-Filename`` (encodeURIComponent of its name), optional
+        ``X-Atelier-Modified`` (its lastModified, ms) and ``X-Atelier-Token`` (from ``GET
+        /api/inbox``). Stricter than the PUT: Origin must be present and ours, the token is
+        per process and only readable same-origin, and the custom headers and content type
+        force a CORS preflight that this server never answers."""
+        if not self._guard():
+            return
+        if self._path() != API_INBOX:
+            self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
+            return
+        inbox = self.server.inbox
+        if inbox is None:
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+        if not self._same_origin(required=True):
+            self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden origin"})
+            return
+        if not hmac.compare_digest(
+            (self.headers.get("X-Atelier-Token") or "").encode(), inbox.token.encode()
+        ):
+            self._json(HTTPStatus.FORBIDDEN, {"error": "missing or stale upload token; reload"})
+            return
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/octet-stream":
+            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "expected the raw file"})
+            return
+        raw_name = self.headers.get("X-Atelier-Filename") or ""
+        modified = self.headers.get("X-Atelier-Modified")
+        try:
+            if not _URI_COMPONENT.fullmatch(raw_name):
+                raise ValueError("bad name")
+            name = unquote(raw_name, errors="strict")
+            modified_ms = None if modified is None else int(modified)
+        except ValueError:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "bad file name or date header"})
+            return
+        length = content_length(self.headers.get("Content-Length"))
+        if length is None:
+            self._send(HTTPStatus.LENGTH_REQUIRED, b"content length required\n")
+            return
+        if length > MAX_UPLOAD:
+            limit = MAX_UPLOAD // 10**6
+            self._json(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": f"{name} is larger than {limit} MB"}
+            )
+            return
+        data = self._read_body(length, self.server.upload_deadline)
+        if data is None:
+            self.close_connection = True
+            self._json(HTTPStatus.REQUEST_TIMEOUT, {"error": f"{name} took too long to arrive"})
+            return
+        if len(data) < length:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": f"{name} arrived incomplete"})
+            return
+        try:
+            result = inbox.save(name, data, modified_ms)
+        except UnsupportedType as exc:
+            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+            return
+        except UploadError as exc:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        except OSError as exc:
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"not saved: {exc}"})
+            return
+        self._json(HTTPStatus.CREATED, result)
+
+    def _get_status(self) -> None:
+        """``local/status.json`` as the page shows it (atelier.status), read on every request."""
+        path = self.server.status_path
+        out = load_status(path) if path is not None else empty_status("missing")
+        self._json(HTTPStatus.OK, out)
+
     def do_PUT(self) -> None:
         if not self._guard():
             return
         if self._path() != API_STATE:
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
             return
-        origin = self.headers.get("Origin")
-        if origin is not None and origin.lower() not in {f"http://{o}" for o in self._origins()}:
+        if not self._same_origin(required=False):
             self._send(HTTPStatus.FORBIDDEN, b"forbidden origin\n")
             return
         ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
         if ctype != "application/json":
             self._send(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, b"expected application/json\n")
             return
-        length_text = self.headers.get("Content-Length") or ""
-        if not length_text.isdigit():
+        length = content_length(self.headers.get("Content-Length"))
+        if length is None:
             self._send(HTTPStatus.LENGTH_REQUIRED, b"content length required\n")
             return
-        length = int(length_text)
         if length > MAX_BODY:
             self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, b"body too large\n")
             return
@@ -565,9 +721,17 @@ class _Handler(BaseHTTPRequestHandler):
         if self._guard():
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
 
-    do_POST = do_DELETE = do_OPTIONS = do_PATCH = _not_allowed
+    do_DELETE = do_OPTIONS = do_PATCH = _not_allowed
 
 
-def make_server(site_dir: Path, store: TrackingStore, *, port: int = DEFAULT_PORT) -> AtelierServer:
-    """A server bound to 127.0.0.1:``port`` (0 picks a free port)."""
-    return AtelierServer(port, site_dir, store)
+def make_server(
+    site_dir: Path,
+    store: TrackingStore,
+    *,
+    port: int = DEFAULT_PORT,
+    status_path: Path | None = None,
+    inbox: Inbox | None = None,
+) -> AtelierServer:
+    """A server bound to 127.0.0.1:``port`` (0 picks a free port); ``status_path`` is the
+    ``local/status.json`` that ``GET /api/status`` reads."""
+    return AtelierServer(port, site_dir, store, status_path=status_path, inbox=inbox)

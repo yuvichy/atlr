@@ -1,4 +1,4 @@
-// Atelier: a Dock app that shows the local research-atelier site (atelier serve) in its own
+// atlr: a Dock app that shows the local research-atelier site (atelier serve) in its own
 // window. Only http://127.0.0.1:8765 loads inside; other http(s) links go to the default
 // browser. No JavaScript bridge, no file:// access, no network beyond localhost (ATS allows
 // local networking only).
@@ -42,7 +42,7 @@ final class OfflineView: NSView {
         wantsLayer = true
         layer?.backgroundColor = NSColor.white.cgColor
 
-        let title = NSTextField(labelWithString: "Atelier isn't running right now")
+        let title = NSTextField(labelWithString: "atlr isn't running right now")
         title.font = NSFont.monospacedSystemFont(ofSize: 15, weight: .semibold)
         title.textColor = NSColor(srgbRed: 0x2b / 255, green: 0x2b / 255, blue: 0x2b / 255, alpha: 1)
 
@@ -119,7 +119,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
             styleMask: [.titled, .closable, .miniaturizable, .resizable],
             backing: .buffered, defer: false)
-        window.title = "Atelier"
+        window.title = "atlr"
         window.contentView = content
         window.minSize = NSSize(width: 720, height: 420)
         window.isReleasedWhenClosed = false
@@ -168,6 +168,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc func showWindowAction(_ sender: Any?) { showWindow() }
+
+    /// View > People … Coverage (⌘1–⌘6): the page is the site URL's fragment; the site switches
+    /// tabs on hashchange (or reads the fragment when it loads), so no JavaScript bridge.
+    @objc func showPage(_ sender: NSMenuItem) {
+        guard let page = sender.representedObject as? String,
+              var parts = URLComponents(url: siteURL, resolvingAgainstBaseURL: false) else { return }
+        parts.fragment = page
+        guard let url = parts.url else { return }
+        showWindow()
+        if !offline.isHidden { return retry(sender) }
+        webView.load(URLRequest(url: url))
+    }
 
     private func showOffline(_ error: Error) {
         offline.setMessage(error.localizedDescription)
@@ -369,17 +381,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         servicesItem.submenu = services
         NSApp.servicesMenu = services
 
-        main.addItem(submenu("Atelier", [
-            item("About Atelier", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+        main.addItem(submenu("atlr", [
+            item("About atlr", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
             .separator(),
             servicesItem,
             .separator(),
-            item("Hide Atelier", #selector(NSApplication.hide(_:)), "h"),
+            item("Hide atlr", #selector(NSApplication.hide(_:)), "h"),
             item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h",
                  [.command, .option]),
             item("Show All", #selector(NSApplication.unhideAllApplications(_:)), ""),
             .separator(),
-            item("Quit Atelier", #selector(NSApplication.terminate(_:)), "q"),
+            item("Quit atlr", #selector(NSApplication.terminate(_:)), "q"),
         ]))
         main.addItem(submenu("File", [
             item("Close Window", #selector(NSWindow.performClose(_:)), "w"),
@@ -396,7 +408,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             item("Delete", #selector(NSText.delete(_:)), ""),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
         ]))
-        main.addItem(submenu("View", [
+        let pages = [("People", "people"), ("Deadlines", "deadlines"), ("Starred", "starred"), ("Status", "status"), ("New", "new"), ("Coverage", "coverage")]
+        let pageItems: [NSMenuItem] = pages.enumerated().map { i, page in
+            let (title, fragment) = page
+            let it = item(title, #selector(showPage(_:)), "\(i + 1)", target: self)
+            it.representedObject = fragment
+            return it
+        }
+        main.addItem(submenu("View", pageItems + [
+            .separator(),
             item("Reload", #selector(reload(_:)), "r", target: self),
             .separator(),
             item("Actual Size", #selector(WKWebView.resetMagnification(_:)), "0"),
@@ -408,7 +428,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             item("Minimize", #selector(NSWindow.performMiniaturize(_:)), "m"),
             item("Zoom", #selector(NSWindow.performZoom(_:)), ""),
             .separator(),
-            item("Atelier", #selector(showWindowAction(_:)), "1", target: self),
+            item("atlr", #selector(showWindowAction(_:)), "", target: self),
         ])
         NSApp.windowsMenu = windowMenu.submenu
         main.addItem(windowMenu)

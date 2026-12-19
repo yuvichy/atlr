@@ -9,9 +9,14 @@
   --faint: #b9b6b0;    /*  decoration only (link underlines, separators) */
   --rule: #e3e0da;     /*  header rule, panel edge */
   --rule-soft: #efede9;/*  row separators */
-  --row: #f7f5f1;      /*  current row */
-  --cell: #ebe6dc;     /*  current cell */
-  --tint: #f2efe9;     /*  selected chip */
+  /* v7, one highlight system (DESIGN.md v7): a tint says where you are, a 2px ink-2 rule says
+     what the keys act on. No filled boxes, no rounded outlines. */
+  --here: #f5f3ee;     /*  where you are: cursor row, chosen rows, chip, menu option, stage, rail, landing */
+  --rule-left: inset 2px 0 0 var(--ink-2);  /* the focused item in a vertical list; chosen rows */
+  --rule-under: inset 0 -1px 0 var(--ink-3); /* focus on a toolbar control: 1px ink-3, quieter than the
+                                                selected tab's bold text + 2px ink-2 line (v7c) */
+  --focus: #e8e4da;    /*  the focused cell or link slot, filled edge to edge (v7c); ink-3 4.52:1,
+                           ink-2 6.98, red 5.49, green 5.11, ink 11.15 */
   --red: #a3302a;      /*  7.0:1  confirmed deadline within 7 days, always with ! */
   --green: #2c6a3d;    /*  6.6:1  good news, always with ✓ */
   --row-h: 32px;
@@ -46,7 +51,7 @@ a:hover { text-decoration-color: var(--ink); }
 .nolink { color: var(--ink); }
 
 :focus { outline: none; }
-:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 1px; }
+:focus-visible { outline: none; box-shadow: var(--rule-under); }
 
 /* ---- header: line, toolbar, lens strip --------------------------------------------- */
 .top { padding: 8px 16px 0; border-bottom: 1px solid var(--rule); flex: 0 0 auto; }
@@ -72,21 +77,37 @@ a:hover { text-decoration-color: var(--ink); }
 .search input { width: 30ch; background: transparent; border: 0; border-bottom: 1px solid var(--faint); padding: 2px 2px; }
 .search input:focus { border-bottom-color: var(--ink-2); outline: none; }
 .search input::placeholder { color: var(--ink-3); }
+/* v7: the numbered tabs and the Status tab made the toolbar wrap below 1600px. Tighter gaps and
+   a shorter search box keep it on one row from 1280 (the placeholder ends in an ellipsis). */
+@media (max-width: 1599px) {
+  .toolbar { gap: 0 16px; }
+  .tabs { gap: 12px; }
+  .search input { width: 14ch; text-overflow: ellipsis; }
+}
+@media (max-width: 1365px) {
+  .toolbar { gap: 0 12px; }
+  .tabs { gap: 9px; }
+  .search input { width: 10ch; }
+}
 .plain, .toggle, .menu-btn { border: 0; background: none; padding: 2px 0; cursor: pointer; color: var(--ink); }
 .plain { color: var(--ink-2); }
 #issues { color: var(--ink-3); }
 .plain:hover, .toggle:hover, .menu-btn:hover { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
-.top .tb:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 2px; border-radius: 2px; }
+/* v7b: toolbar focus is the tab underline: 2px ink-2 under the control, square; a chip also
+   takes the tint. The search box already has its own bottom rule. */
+.top .tb:focus, .top .tb:focus-visible { outline: none; box-shadow: var(--rule-under); }
+.top .chip.tb:focus, .top .chip.tb:focus-visible { background: var(--here); }
+.top #search:focus, .top #search:focus-visible { box-shadow: none; }
 
 .strip { display: flex; align-items: center; gap: 8px; height: 36px; white-space: nowrap; min-width: 0; }
-.strip-label { color: var(--ink-3); width: 5ch; flex: 0 0 auto; }
+.strip-label { color: var(--ink-3); width: 6ch; flex: 0 0 auto; }
 .chip {
-  flex: 0 0 auto; border: 1px solid var(--rule); border-radius: 3px; background: var(--bg);
+  flex: 0 0 auto; border: 1px solid var(--rule); border-radius: 0; background: var(--bg);
   padding: 1px 8px; line-height: 20px; cursor: pointer; color: var(--ink-2);
 }
 .chip:hover { border-color: var(--faint); color: var(--ink); }
 .chip .chip-n { color: var(--ink-3); }
-.chip.on { background: var(--tint); border-color: var(--faint); color: var(--ink); font-weight: 600; }
+.chip.on { background: var(--here); border-color: var(--faint); color: var(--ink); font-weight: 600; }
 .chip.on .chip-n { font-weight: 400; }
 .strip .plain { flex: 0 0 auto; margin-left: 4px; }
 .lens-topics { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); margin-left: 8px; }
@@ -99,7 +120,7 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
 .panel { outline: none; }
 .keys {
   flex: 0 0 auto; padding: 5px 16px; border-top: 1px solid var(--rule); font-size: 12px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3);
+  white-space: nowrap; overflow: hidden; color: var(--ink-3);
 }
 
 /* ---- the grid ------------------------------------------------------------------------ */
@@ -120,18 +141,30 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle;
   scroll-margin-top: 36px;
 }
-.grid tr.sel > td { background: var(--row); }
-.grid td.stop[tabindex="0"] { background: var(--cell); box-shadow: inset 0 0 0 1px var(--ink-3); }
-.grid a.stop[tabindex="0"] { background: var(--cell); box-shadow: 0 0 0 1px var(--ink-3); border-radius: 2px; }
+.grid tr.sel > td { background: var(--here); }
+/* v7b: the focused cell is filled edge to edge with --focus, square; a link fills the slot it
+   occupies, top to bottom, and keeps its own underline. No ring, no rounding. */
+.grid td.stop[tabindex="0"], .grid a.stop[tabindex="0"] { background: var(--focus); border-radius: 0; box-shadow: none; }
+.grid td.links a.stop { display: inline-block; line-height: calc(var(--row-h) - 1px); padding: 0 4px; margin: 0 -4px; }
+/* Chosen rows (⇧↑↓, ⇧-click, ⌘-click): the same tint, and the vertical-list rule down their
+   left edge, so a choice reads as one bracketed block. */
+.grid tr.picked > td { background: var(--here); }
+.grid tr.picked > td:first-child { box-shadow: var(--rule-left); }
+.grid tr.picked > td.stop[tabindex="0"]:first-child { box-shadow: var(--rule-left); }
 .grid .stop { cursor: default; }
 .grid td.stop[data-action="star"], .grid td.stop[data-action="level"], .grid td.stop[data-action="app"],
 .grid td.stop[data-action="note"], .grid td.stop[data-action="jump"], .grid a.stop { cursor: pointer; }
 .grid th.h-star, .grid td.star { text-align: center; padding: 0; }
-td.star { color: transparent; } /* ☆ only on the cursor row; ★ always */
-td.star.on { color: var(--ink); }
-tr.sel td.star { color: var(--ink-3); }
-tr.sel td.star.on { color: var(--ink); }
+/* v7: a starred row shows a plain mono x; an unstarred cell is empty, and only the cursor row
+   previews a faint x (what x or Enter would do there). See DESIGN.md v7, "the x". */
+td.star { color: var(--ink); font-family: var(--mono); }
+tr.sel td.star:not(.on)::after { content: "x"; color: var(--faint); }
 td.name { color: var(--ink); }
+/* v7c: the faculty word ("unverified", "emeritus", ...) leads the department cell, quiet, so the
+   name is never cut; when the department column is dropped it follows the name instead. */
+td.dept[data-mark]::before { content: attr(data-mark) " · "; color: var(--ink-3); }
+td.dept[data-mark]:empty::before { content: attr(data-mark); }
+td.name[data-mark]::after { content: " " attr(data-mark); color: var(--ink-3); }
 td.dept { color: var(--ink-2); }
 td.dept.mine { font-style: italic; }
 td.research { color: var(--ink-2); }
@@ -157,7 +190,6 @@ td.links { text-overflow: clip; }
 
 tr.is-grey > td, tr.is-grey td .good, tr.is-grey td .cycle-value, tr.is-grey td .hit-list,
 tr.is-grey a { color: var(--ink-3); }
-tr.is-grey td.star { color: transparent; } /* ☆ only on the cursor row; ★ always */
 tr.is-grey td.star.on { color: var(--ink-3); }
 tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 
@@ -180,8 +212,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 }
 .d-body { padding: 14px 20px 32px; overflow-wrap: anywhere; }
 .d-title { font-size: 15px; font-weight: 600; margin: 0 0 2px; line-height: 1.4; }
-.d-star { color: var(--faint); font-weight: 400; }
-.d-star.on { color: var(--ink); }
+.d-star { color: var(--ink); font-weight: 400; font-family: var(--mono); }
 .d-sub { margin: 0 0 4px; color: var(--ink-2); }
 .d-sec { margin-top: 16px; }
 .d-h { margin: 0 0 4px; font-size: 12px; font-weight: 400; color: var(--ink-3); }
@@ -196,7 +227,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 .jump { border: 0; background: none; padding: 0; color: var(--ink); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
 .jump:hover, .linkish:hover { text-decoration-color: var(--ink); }
 .linkish { border: 0; background: none; padding: 0; color: var(--ink-3); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; font-size: 12px; }
-.copy, .act { border: 1px solid var(--rule); border-radius: 3px; background: var(--bg); color: var(--ink-2); padding: 0 1ch; cursor: pointer; }
+.copy, .act { border: 1px solid var(--rule); border-radius: 0; background: var(--bg); color: var(--ink-2); padding: 0 1ch; cursor: pointer; }
 .copy:hover, .act:hover { border-color: var(--faint); color: var(--ink); }
 
 /* ---- floating: menu, note editor, dialogs ------------------------------------------- */
@@ -206,8 +237,8 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 }
 .opt { padding: 2px 1.5ch; cursor: pointer; white-space: nowrap; }
 .opt.on::before { content: "\2713 "; }
-.opt:focus, .opt:hover { background: var(--row); outline: none; }
-.opt:focus { box-shadow: inset 2px 0 0 var(--ink-2); }
+.opt:focus, .opt:hover { background: var(--here); outline: none; }
+.opt:focus { box-shadow: var(--rule-left); }
 .note-editor {
   position: fixed; z-index: 20; width: 44ch; height: 7.5em; padding: 4px 6px; resize: both;
   background: var(--bg); border: 1px solid var(--ink-3); border-radius: 3px; box-shadow: 0 6px 20px rgba(40, 36, 30, 0.10);
@@ -235,7 +266,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 .d-list.hits { list-style: none; padding-left: 0; }
 .d-p.dim { color: var(--ink-3); }
 .legend .urgent, .legend .good { font-weight: 600; }
-.legend { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; margin-right: 14px; }
+.legend { flex: 0 0 auto; white-space: nowrap; margin-right: 14px; } /* a colour key is never cut */
 .strip > .lens-topics:last-of-type { flex: 1 1 0; }
 #help-box:focus, #help-box:focus-visible { outline: none; }
 @media (max-width: 1199px) { #lens-strip .lens-topics { visibility: hidden; } }
@@ -244,10 +275,9 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 /* REVISE (v6.1) */
 tr.pin-end > td { border-bottom: 1px solid var(--faint); }
 .status-ctl { display: flex; flex-wrap: wrap; gap: 6px; }
-.act.stage.on { border-color: var(--ink-3); color: var(--ink); background: var(--tint); font-weight: 600; }
+.act.stage.on { border-color: var(--ink-3); color: var(--ink); background: var(--here); font-weight: 600; }
 /* DESIGN.md entry 5: sans for the explanation only (76 vs 65 characters at 1440 under a lens) */
 td.research { font-family: var(--sans); font-size: 13.5px; }
-tr.is-grey.sel td.star { color: var(--ink-3); }
 .grid td.notes, .grid th.h-notes { text-align: center; padding-left: 0; padding-right: 0; }
 .note-mark { color: var(--ink-2); }
 
@@ -262,3 +292,134 @@ a.lk-broken { text-decoration-line: line-through; text-decoration-color: var(--i
 .lk-note { color: var(--ink-3); font-size: 12px; }
 .claims-note { color: var(--ink-2); }
 .d-list.claims li { margin-bottom: 2px; }
+
+/* ---- v7: numbered tabs ---------------------------------------------------------------- */
+.tab-k {
+  display: inline-block; min-width: 1.6ch; margin-right: 0.5ch; padding: 0 3px;
+  border: 1px solid var(--rule); border-radius: 3px;
+  font-size: 11px; line-height: 15px; text-align: center; color: var(--ink-3); font-weight: 400;
+}
+.tab.active .tab-k { border-color: var(--faint); color: var(--ink-2); }
+
+/* ---- v7: the Status page (rail + one column, see site-v6-DESIGN.md "v7") --------------- */
+kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3px; padding: 1px 4px; color: var(--ink-2); background: var(--bg); white-space: nowrap; }
+#panel-status { height: 100%; }
+.st-wrap { display: flex; align-items: flex-start; min-height: 100%; }
+.rail {
+  position: sticky; top: 0; flex: 0 0 auto; width: 200px; align-self: flex-start;
+  height: calc(100vh - 140px); padding: 12px 0 16px; margin-left: -16px;
+  border-right: 1px solid var(--rule); display: flex; flex-direction: column;
+}
+.rail-h { margin: 0; padding: 4px 16px 6px; font-size: 12px; color: var(--ink-3); }
+.rail ol { list-style: none; margin: 0; padding: 0; }
+.rail-item {
+  display: flex; justify-content: space-between; align-items: center; gap: 1ch; width: 100%;
+  height: var(--row-h); padding: 0 12px 0 16px; border: 0; background: none; cursor: pointer;
+  color: var(--ink-2); text-align: left; white-space: nowrap;
+  transition: background-color 160ms ease, box-shadow 160ms ease;
+}
+.rail-item:hover { color: var(--ink); }
+.rail-n { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.rail-item.on { color: var(--ink); font-weight: 600; background: var(--here); box-shadow: var(--rule-left); }
+.rail-item.on .rail-n { font-weight: 400; }
+.rail-keys { margin: auto 0 0; padding: 12px 16px 0; font-size: 12px; line-height: 2; color: var(--ink-3); }
+
+.st-col { flex: 1 1 auto; min-width: 0; max-width: 920px; padding: 4px 0 40vh 32px; }
+.st-alone { padding-top: 24px; }
+.st-note { margin: 16px 0 8px; padding: 0 10px; color: var(--ink-2); max-width: 80ch; line-height: 1.55; }
+.st-note.error { color: var(--red); }
+.st-problems { margin: 8px 0 4px; color: var(--ink-3); }
+.st-problems .st-list > li { color: var(--ink-3); padding-top: 2px; padding-bottom: 2px; }
+.st-sec { position: relative; margin: 0 0 20px; padding-bottom: 6px; scroll-margin-top: 8px; }
+.st-h {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 2ch;
+  margin: 0; min-height: 40px; padding: 14px 8px 4px 10px;
+  font-size: 13px; font-weight: 600; color: var(--ink);
+  border-bottom: 1px solid var(--rule); white-space: nowrap;
+}
+.st-meta { font-size: 12px; font-weight: 400; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
+.st-row { outline: none; }
+.st-col .st-row:focus { background: var(--here); box-shadow: var(--rule-left); }
+.st-empty { margin: 8px 10px; color: var(--ink-3); }
+
+/* the section you jump to: the same paper tint as every "you are here", filling the section
+   and fading out, with the 2px rule held on its left; reduced motion: no fade, it stays until
+   the next key */
+/* v7b: the bar is its own layer on the section wrapper (::before, square, full height), so
+   the heading's tint and rule cannot cut it and no corner curls. */
+.st-sec.landed { animation: landed 1400ms ease-out 1; }
+.st-sec.landed::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
+  background: var(--ink-2); z-index: 1; animation: landed-bar 1400ms ease-out 1 forwards;
+}
+.st-sec.landed .st-row:focus { box-shadow: none; }
+@keyframes landed {
+  0%, 30% { background-color: var(--here); }
+  100% { background-color: rgba(245, 243, 238, 0); }
+}
+@keyframes landed-bar { 0%, 30% { opacity: 1; } 100% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .st-sec.landed { animation: none; background-color: var(--here); }
+  .st-sec.landed::before { animation: none; }
+}
+
+.st-list { list-style: none; margin: 0; padding: 4px 0 0; }
+.st-list > li, .st-pathrow { padding: 6px 8px 6px 10px; line-height: 1.55; }
+.st-todo > li { display: grid; grid-template-columns: 2ch minmax(0, 1fr); column-gap: 1ch; }
+.st-todo .n { color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.st-todo b { font-weight: 600; color: var(--ink); }
+.st-todo .opt-tag { color: var(--ink-3); }
+.st-todo .first { display: block; margin-top: 2px; color: var(--ink-2); }
+.st-group { margin: 10px 0 0; padding: 0 8px 4px 10px; font-size: 12px; color: var(--ink-3); border-bottom: 1px solid var(--rule-soft); }
+.st-dash > li { position: relative; padding-left: calc(10px + 2ch); }
+.st-dash > li::before { content: "-"; color: var(--ink-3); position: absolute; left: 10px; }
+.st-log { display: grid; grid-template-columns: 11ch minmax(0, 1fr); column-gap: 1ch; padding-top: 4px; }
+.st-log .when { margin: 0; padding: 6px 0 0 10px; color: var(--ink-3); font-size: 12px; line-height: 20px; }
+.st-log .st-list { padding-top: 0; }
+.st-col code { font-family: var(--mono); color: var(--ink-2); }
+.st-path-label { display: flex; justify-content: space-between; align-items: baseline; gap: 2ch; color: var(--ink-3); font-size: 12px; }
+.st-pathrow .copy { font-size: 12px; line-height: 18px; flex: 0 0 auto; }
+code.path { display: block; margin-top: 2px; hyphens: none; overflow-wrap: normal; word-break: normal; }
+code.path > span { white-space: nowrap; }
+
+/* Add from Handshake */
+.drop {
+  margin: 8px 0 4px; padding: 14px 16px; border: 1px dashed var(--faint); border-radius: 3px;
+  display: flex; flex-direction: column; gap: 2px; cursor: pointer;
+}
+.drop-main { color: var(--ink); }
+.drop-sub { color: var(--ink-3); font-size: 12px; }
+.st-col .drop:focus { border-color: var(--ink-2); box-shadow: none; }
+body.dropping .drop, .drop:hover { border-color: var(--ink-2); background: var(--here); }
+body.dropping #views { box-shadow: inset 0 0 0 2px var(--ink-2); }
+.up-log { list-style: none; margin: 0; padding: 0; }
+.up-row { padding: 3px 8px 3px 10px; line-height: 1.5; }
+.up-row .up-name { color: var(--ink); }
+.up-row.good .up-text { color: var(--green); }
+.up-row.good .up-text::before { content: "✓ "; }
+.up-row.error .up-text { color: var(--red); }
+.up-row.error .up-text::before { content: "! "; }
+.up-row.info .up-text { color: var(--ink-3); }
+.st-hint { margin: 6px 10px 4px; color: var(--ink-3); font-size: 12px; line-height: 1.55; max-width: 92ch; }
+/* row 3 of the header on Status and Deadlines: a lead sentence, quiet context on the right */
+.lead { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+.lead b { color: var(--ink); font-weight: 700; }
+.strip-right { margin-left: auto; flex: 0 0 auto; color: var(--ink-3); padding-left: 2ch; }
+
+/* ---- v7: Deadlines, upgraded (checked block, mentor, notes, recommendation) ------------ */
+.strip-gap { margin-left: 24px; }
+/* v7b: the small caption over the pinned, checked deadlines */
+tr.dl-cap td, tr.out-cap td { height: 24px; padding-top: 6px; color: var(--ink-3); font-size: 12px; border-bottom: 0; }
+td.mentor { color: var(--ink); }
+td.mentor.dim { color: var(--ink-3); }
+td.vnote { color: var(--ink-2); }
+tr.near td.date, tr.near td.left { color: var(--ink); }
+tr.t1 td.date, tr.t1 td.left, tr.t1 td.program { font-weight: 700; }
+tr.t2 td.date, tr.t2 td.left { font-weight: 600; }
+.dl-rec { padding: 14px 8px 0; max-width: 92ch; }
+.dl-rec p { margin: 0 0 6px; line-height: 1.55; }
+.dl-rec .rec { color: var(--ink); }
+.dl-rec .aside { color: var(--ink-3); }
+
+/* v7b: words for screen readers only (aria-live), e.g. "Starred Ada Lindqvist." */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

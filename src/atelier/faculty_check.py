@@ -1,0 +1,292 @@
+"""Faculty check for OpenAlex-only people: show people the student could actually email.
+
+OpenAlex lists every author with a UChicago affiliation on a matching paper: graduate
+students, postdocs, clinicians, visitors. A person found only through OpenAlex (no directory
+match, see ``link_publications``) is shown only when one of these cheap, conservative tests
+passes (``check_people``):
+
+1. **listed**: their name is on a collected official UChicago people page. A name that fits
+   exactly one person read off such a page (a roster the AI read, a listing) is merged into
+   that person instead; a name that fits two or more (ambiguous) is kept as "listed".
+2. **affiliation**: OpenAlex's ``last_known_institutions`` includes UChicago AND they have at
+   least ``FacultyCheck.min_uchicago_works`` UChicago-affiliated works among the works fetched
+   this run. This is not proof of faculty status (trainees pass it too), so these people carry
+   ``UNVERIFIED_LABEL`` and sort to the bottom; ``FacultyCheck.show_unverified = false`` hides
+   them.
+
+Everyone else is hidden, never deleted: hidden people are written to
+``data/openalex_unmatched.json`` (``save_unmatched``) so a later run or the user can recover
+them. User state wins over the check: a hidden person the user tracks (star, status, note,
+dates, follow-up; ``tracked_ids``) stays visible as "tracked", labelled unverified. A
+not-for-me alone never keeps anyone. If OpenAlex could not say where an author works this run
+(a failed lookup), last run's verdict for that id is reused.
+"""
+
+import json
+from collections.abc import Collection, Iterable, Mapping
+from dataclasses import asdict, dataclass, replace
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from atelier.collectors.faculty import JUNK_NAME_KEYS, normalized_name
+from atelier.collectors.listings import roster_name_keys
+from atelier.collectors.openalex import UCHICAGO_INSTITUTION_IDS, author_urls
+from atelier.models import Opportunity, OppType
+from atelier.normalize import RECENT_WORKS_CAP
+from atelier.profile import FacultyCheck
+from atelier.state import STATE_VERSION, atomic_write_json, load_versioned
+
+LISTED = "listed"
+AFFILIATION = "affiliation"
+TRACKED = "tracked"
+CHECKS = (LISTED, AFFILIATION, TRACKED)
+UNVERIFIED_LABEL = "unverified: not in a UChicago faculty directory"
+
+NO_NAME = "no usable name"
+NOT_VERIFIED = "not on a UChicago people page; OpenAlex affiliation test failed"
+HIDDEN_UNVERIFIED = "passed only the OpenAlex affiliation test (show_unverified = false)"
+NOT_CHECKED = "carried from an earlier run without a faculty check"
+
+
+def is_openalex_only(item: Opportunity) -> bool:
+    """A person known only from OpenAlex: no directory or people-page record."""
+    return item.type is OppType.LAB and item.origin == "openalex" and not item.in_directory
+
+
+@dataclass(frozen=True)
+class Hidden:
+    """A person the check did not show, kept so a later run or the user can recover them."""
+
+    id: str
+    title: str
+    reason: str
+    openalex_urls: tuple[str, ...]
+    uchicago_works: int
+    uchicago_last_known: bool | None  # None: OpenAlex was not asked or did not answer
+    fields: tuple[str, ...]
+    recent_works: tuple[str, ...]
+    merged_ids: tuple[str, ...]
+    hidden_on: str
+
+
+def _hidden(item: Opportunity, reason: str, works: int, last: bool | None, today: date) -> Hidden:
+    return Hidden(
+        id=item.id,
+        title=item.title,
+        reason=reason,
+        openalex_urls=author_urls(item),
+        uchicago_works=works,
+        uchicago_last_known=last,
+        fields=item.fields,
+        recent_works=item.recent_works,
+        merged_ids=item.merged_ids,
+        hidden_on=today.isoformat(),
+    )
+
+
+def _ids(item: Opportunity) -> set[str]:
+    return {item.id, *item.former_ids, *item.merged_ids}
+
+
+def _union(values: Iterable[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys(values))
+
+
+def _merge(person: Opportunity, author: Opportunity) -> Opportunity:
+    """``author``'s works, fields, sources and URLs join ``person``. The author's own id
+    follows through ``carry_over``'s URL match; its folded variants stay merged ids."""
+    return replace(
+        person,
+        recent_works=_union([*person.recent_works, *author.recent_works])[:RECENT_WORKS_CAP],
+        fields=_union([*person.fields, *author.fields]),
+        source_urls=_union([*person.source_urls, *author.source_urls]),
+        sources=_union([*person.sources, *author.sources]),
+        merged_ids=_union(i for i in (*person.merged_ids, *author.merged_ids) if i != person.id),
+    )
+
+
+def _page_keys(item: Opportunity) -> set[str]:
+    keys = {normalized_name(item.contact_name or item.title)}
+    if not item.in_directory:  # an AI-titled roster entry: "Lab – Name (Dept)"
+        keys |= roster_name_keys(item.title)
+    return {k for k in keys if k and k not in JUNK_NAME_KEYS}
+
+
+def _affiliation(
+    item: Opportunity,
+    author_works: Mapping[str, Collection[str]],
+    institutions: Mapping[str, frozenset[str]],
+) -> tuple[int, bool | None]:
+    """UChicago works fetched this run, and whether OpenAlex's last known institutions include
+    UChicago (None when no author URL of the item was looked up)."""
+    urls = author_urls(item)
+    works = {w for u in urls for w in author_works.get(u, ())}
+    known = [institutions[u] for u in urls if u in institutions]
+    if not known:
+        return len(works), None
+    ours = set(UCHICAGO_INSTITUTION_IDS)
+    return len(works), any(ours & insts for insts in known)
+
+
+def needs_institutions(
+    items: Iterable[Opportunity],
+    author_works: Mapping[str, Collection[str]],
+    config: FacultyCheck,
+) -> list[str]:
+    """The OpenAlex author URLs worth a last-known-institution lookup: those of OpenAlex-only
+    people with enough UChicago works to pass the affiliation test (saves requests)."""
+    urls: list[str] = []
+    for item in items:
+        if not is_openalex_only(item):
+            continue
+        works, _ = _affiliation(item, author_works, {})
+        if works >= config.min_uchicago_works:
+            urls += author_urls(item)
+    return urls
+
+
+def check_people(
+    items: list[Opportunity],
+    *,
+    author_works: Mapping[str, Collection[str]],
+    institutions: Mapping[str, frozenset[str]],
+    config: FacultyCheck,
+    tracked: Collection[str],
+    previous: Mapping[str, str | None],
+    today: date,
+) -> tuple[list[Opportunity], list[Hidden]]:
+    """Run the faculty check (module docstring) over this run's items.
+
+    Returns the items to keep (in order; people merged into a people-page record are gone and
+    OpenAlex-only people carry ``faculty_check``) and the hidden people. ``author_works``:
+    UChicago work ids per author URL (``collect_labs``); ``institutions``: last known
+    institutions per author URL (``author_institutions``; a missing URL is unknown);
+    ``previous``: last run's ``faculty_check`` per id, reused when the lookup failed;
+    ``tracked``: ids the user tracks (``tracked_ids``).
+    """
+    out = list(items)
+    index: dict[str, set[int]] = {}
+    for i, item in enumerate(out):
+        if item.type is OppType.LAB and not is_openalex_only(item):
+            for key in _page_keys(item):
+                index.setdefault(key, set()).add(i)
+    gone: set[int] = set()
+    hidden: list[Hidden] = []
+    for i, item in enumerate(items):
+        if not is_openalex_only(item):
+            continue
+        key = normalized_name(item.title)
+        usable = bool(key) and key not in JUNK_NAME_KEYS
+        matches = index.get(key, set()) if usable else set()
+        if len(matches) == 1:
+            (at,) = matches
+            out[at] = _merge(out[at], item)
+            gone.add(i)
+            continue
+        works, last = _affiliation(item, author_works, institutions)
+        if last is None and previous.get(item.id) == AFFILIATION:
+            last = True  # OpenAlex did not answer this run: last run's verdict stands
+        check: str | None = None
+        if matches:
+            check = LISTED
+        elif usable and last and works >= config.min_uchicago_works:
+            check = AFFILIATION if config.show_unverified else None
+        if not usable:
+            reason = NO_NAME
+        elif last and works >= config.min_uchicago_works:
+            reason = HIDDEN_UNVERIFIED
+        else:
+            reason = NOT_VERIFIED
+        if check is None and _ids(item) & set(tracked):
+            check = TRACKED
+        if check is None:
+            hidden.append(_hidden(item, reason, works, last, today))
+            gone.add(i)
+            continue
+        out[i] = replace(item, faculty_check=check)
+    return [item for i, item in enumerate(out) if i not in gone], hidden
+
+
+def hide_unchecked(
+    items: list[Opportunity], *, config: FacultyCheck, tracked: Collection[str], today: date
+) -> tuple[list[Opportunity], list[Hidden]]:
+    """After ``carry_over``: an OpenAlex-only person carried from an earlier run without a
+    faculty check (state written before the check existed, or a run whose OpenAlex topics
+    failed), or one that passed only the affiliation test while ``show_unverified`` is off,
+    is hidden unless the user tracks them."""
+    keep: list[Opportunity] = []
+    hidden: list[Hidden] = []
+    for item in items:
+        stale = item.faculty_check is None or (
+            item.faculty_check == AFFILIATION and not config.show_unverified
+        )
+        if not is_openalex_only(item) or not stale:
+            keep.append(item)
+        elif _ids(item) & set(tracked):
+            keep.append(replace(item, faculty_check=TRACKED))
+        else:
+            reason = NOT_CHECKED if item.faculty_check is None else HIDDEN_UNVERIFIED
+            hidden.append(_hidden(item, reason, 0, None, today))
+    return keep, hidden
+
+
+# ---- user tracking ---------------------------------------------------------------------------
+
+_TRACKING_KEYS = ("level", "app", "note", "dates", "follow", "star")
+
+
+def tracked_ids(path: Path, warnings: list[str]) -> set[str]:
+    """Ids the user tracks in ``local/tracking.json`` (saved by ``atelier serve``): a record
+    with a star, status, application status, note, date or follow-up. A not-for-me alone does
+    not count. An unreadable file gives no ids and a warning (the faculty check may then hide
+    a tracked person; they stay in ``data/openalex_unmatched.json``)."""
+    if not path.exists():
+        return set()
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        records = data["items"]
+        if not isinstance(records, dict):
+            raise TypeError("items is not an object")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        warnings.append(
+            f"Faculty check: could not read your tracking file ({type(exc).__name__}); "
+            "people you track may be hidden (see data/openalex_unmatched.json)"
+        )
+        return set()
+    return {
+        str(i)
+        for i, rec in records.items()
+        if isinstance(rec, dict) and any(rec.get(k) for k in _TRACKING_KEYS)
+    }
+
+
+# ---- hidden people record ----------------------------------------------------------------------
+
+
+def load_unmatched(path: Path, *, today: date, warnings: list[str]) -> list[dict[str, Any]]:
+    """The saved hidden people (a corrupt file is backed up with a warning: empty)."""
+    raw = load_versioned(path, "people", list, today, warnings) or []
+    return [p for p in raw if isinstance(p, dict) and isinstance(p.get("id"), str)]
+
+
+def save_unmatched(
+    path: Path,
+    hidden: list[Hidden],
+    shown: Iterable[Opportunity],
+    *,
+    today: date,
+    warnings: list[str],
+) -> None:
+    """Write the hidden people: this run's, plus earlier entries that were neither hidden
+    again nor shown this run (so a run whose OpenAlex lookup failed loses nothing). A person
+    shown again leaves the record."""
+    visible = {i for item in shown for i in _ids(item)}
+    fresh = {h.id: asdict(h) for h in hidden if h.id not in visible}
+    older = [
+        p
+        for p in load_unmatched(path, today=today, warnings=warnings)
+        if p["id"] not in fresh and p["id"] not in visible
+    ]
+    people = sorted([*fresh.values(), *older], key=lambda p: (str(p.get("title")), p["id"]))
+    atomic_write_json(path, {"version": STATE_VERSION, "people": people})

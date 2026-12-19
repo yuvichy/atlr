@@ -180,6 +180,9 @@ class Opportunity:
     wrong-landing or bot-blocked (``atelier.links.apply_links``; set only for the site data).
     ``deadline_claims`` lists each source's date while two sources disagree (earliest first);
     the item then shows the earliest (upcoming) date as unconfirmed. Empty when they agree.
+    ``faculty_check`` (OpenAlex-only people; ``atelier.faculty_check``) says why the person is
+    shown: "listed" (name on a UChicago people page), "affiliation" (OpenAlex says UChicago,
+    unverified) or "tracked" (kept for the user's tracking, unverified). None for everyone else.
     """
 
     id: str
@@ -219,6 +222,7 @@ class Opportunity:
     saved_copy: bool = False
     link_status: tuple[tuple[str, str], ...] = ()
     deadline_claims: tuple[DeadlineClaim, ...] = ()
+    faculty_check: str | None = None
 
 
 def from_snapshot(

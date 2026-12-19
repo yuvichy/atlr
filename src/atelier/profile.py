@@ -37,6 +37,21 @@ class FitConfig:
     term_weights: dict[str, float] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class FacultyCheck:
+    """Knobs of the faculty check for people found only through OpenAlex (``[faculty_check]``,
+    see ``atelier.faculty_check``):
+
+    * ``min_uchicago_works``: UChicago-affiliated works (among those fetched for your topics)
+      an author needs, besides OpenAlex listing UChicago as a last known institution;
+    * ``show_unverified``: show people who pass only that OpenAlex test (labelled unverified,
+      at the bottom); false hides them (they stay in ``data/openalex_unmatched.json``).
+    """
+
+    min_uchicago_works: int = 3
+    show_unverified: bool = True
+
+
 @dataclass
 class Profile:
     class_year: int
@@ -46,6 +61,7 @@ class Profile:
     exclude_fields: tuple[str, ...]
     openalex_topics: tuple[str, ...] = ()
     fit: FitConfig = field(default_factory=FitConfig)
+    faculty_check: FacultyCheck = field(default_factory=FacultyCheck)
 
 
 # OpenAlex search phrases must be specific: short acronyms ("ai", "cs", "ml") match noise.
@@ -122,6 +138,21 @@ def _fit(value: object, include: tuple[str, ...]) -> FitConfig:
     return FitConfig(**values)
 
 
+def _faculty_check(value: object) -> FacultyCheck:
+    if not isinstance(value, dict):
+        raise ValueError("[faculty_check] must be a table")  # noqa: TRY004
+    unknown = sorted(set(value) - {f.name for f in fields(FacultyCheck)})
+    if unknown:
+        raise ValueError(f"[faculty_check] has unknown settings: {', '.join(unknown)}")
+    works = value.get("min_uchicago_works", FacultyCheck.min_uchicago_works)
+    if isinstance(works, bool) or not isinstance(works, int) or works < 1:
+        raise ValueError("[faculty_check] min_uchicago_works must be a whole number of at least 1")
+    show = value.get("show_unverified", FacultyCheck.show_unverified)
+    if not isinstance(show, bool):
+        raise ValueError("[faculty_check] show_unverified must be true or false")  # noqa: TRY004
+    return FacultyCheck(min_uchicago_works=works, show_unverified=show)
+
+
 def load_profile(path: Path) -> Profile:
     if not path.is_file():
         raise FileNotFoundError(f"profile file not found: {path}")
@@ -135,4 +166,5 @@ def load_profile(path: Path) -> Profile:
         exclude_fields=tuple(data.get("exclude_fields", [])),
         openalex_topics=_openalex_topics(data.get("openalex_topics", [])),
         fit=_fit(data.get("fit", {}), include),
+        faculty_check=_faculty_check(data.get("faculty_check", {})),
     )

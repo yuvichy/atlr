@@ -99,9 +99,35 @@ def score(item: Opportunity, profile: Profile) -> Opportunity:
     return SCORERS[profile.fit.method]([item], profile)[0]
 
 
-def _sort_key(item: Opportunity) -> tuple[float, bool, date, str]:
-    return (-item.score, item.deadline is None, item.deadline or date.max, item.title)
+# ``faculty_check`` values of people found only through OpenAlex who passed only its affiliation
+# test or are kept for the user's tracking (see atelier.faculty_check).
+UNVERIFIED_CHECKS = frozenset({"affiliation", "tracked"})
+UNVERIFIED_NOTE = "Unverified: not in a UChicago faculty directory."
+
+
+def unverified(item: Opportunity) -> bool:
+    return item.faculty_check in UNVERIFIED_CHECKS
+
+
+def _labelled(item: Opportunity) -> Opportunity:
+    """An unverified person says so first in "why listed" (fit score unchanged)."""
+    if not unverified(item) or item.why_match.startswith(UNVERIFIED_NOTE):
+        return item
+    return replace(item, why_match=f"{UNVERIFIED_NOTE} {item.why_match}".strip())
+
+
+def _sort_key(item: Opportunity) -> tuple[bool, float, bool, date, str]:
+    return (
+        unverified(item),
+        -item.score,
+        item.deadline is None,
+        item.deadline or date.max,
+        item.title,
+    )
 
 
 def rank(items: list[Opportunity], profile: Profile) -> list[Opportunity]:
-    return sorted(SCORERS[profile.fit.method](items, profile), key=_sort_key)
+    """Score with the profile's fit method, then sort by fit; unverified people (see
+    ``unverified``) come after everyone else, whatever their fit."""
+    scored = SCORERS[profile.fit.method](items, profile)
+    return sorted((_labelled(i) for i in scored), key=_sort_key)

@@ -1,5 +1,6 @@
-// Draws the atlr icon into an .iconset folder: "atlr" in SF Mono medium, paper-white #faf9f7 on
-// an ink #2b2b2b rounded tile (the site's ink; no blue, no hairline edge on the dark tile).
+// Draws the atlr icon into an .iconset folder: "atlr" in SF Mono medium, in the site's ink
+// #2b2b2b (never pure black) on a white rounded tile with the site's hairline rule #e3e0da as
+// its edge, like the page itself.
 // The word is fitted to 600 px of the 1024 grid and optically centred on its measured ink.
 // Usage: makeicon <output.iconset>
 
@@ -44,7 +45,7 @@ func render(pixels: Int) -> Data {
     NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: rep)
     let s = CGFloat(pixels) / 1024  // drawn on the 1024 macOS icon grid
 
-    // Ink tile: 824 x 824 with the system corner radius and a soft shadow.
+    // Paper tile: 824 x 824 with the system corner radius, a soft shadow and a hairline edge.
     let tile = NSRect(x: 100 * s, y: 100 * s, width: 824 * s, height: 824 * s)
     let path = NSBezierPath(roundedRect: tile, xRadius: 185 * s, yRadius: 185 * s)
     NSGraphicsContext.saveGraphicsState()
@@ -53,9 +54,12 @@ func render(pixels: Int) -> Data {
     shadow.shadowBlurRadius = 18 * s
     shadow.shadowOffset = NSSize(width: 0, height: -8 * s)
     shadow.set()
-    rgb(0x2b2b2b).setFill()
+    NSColor.white.setFill()
     path.fill()
     NSGraphicsContext.restoreGraphicsState()
+    rgb(0xe3e0da).setStroke()
+    path.lineWidth = max(1, 3 * s)
+    path.stroke()
 
     // The word, shrunk until it fits 600 px of the grid.
     var size: CGFloat = 400 * s
@@ -63,7 +67,7 @@ func render(pixels: Int) -> Data {
     repeat {
         let font = NSFont.monospacedSystemFont(ofSize: size, weight: .medium)
         str = NSAttributedString(string: "atlr", attributes: [
-            .font: font, .foregroundColor: rgb(0xfaf9f7), .kern: -4 * s,
+            .font: font, .foregroundColor: rgb(0x2b2b2b), .kern: -4 * s,
         ])
         size -= 4 * s
     } while str.size().width > 600 * s

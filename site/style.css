@@ -742,9 +742,9 @@ td.lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .strip .meaning-group { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .strip .meaning-label { width: auto; margin-left: 0; }
 .strip.wrapped { flex-wrap: wrap; height: auto; min-height: 36px; row-gap: 0; }
-.strip.wrapped .meaning-row { display: flex; align-items: flex-start; gap: 8px; flex: 0 0 100%; order: 5; padding-bottom: 8px; }
-.strip.wrapped .meaning-label { line-height: 26px; margin-top: 0; }
-.strip.wrapped .meaning-group { flex: 1 1 0; min-width: 0; flex-wrap: wrap; row-gap: 8px; }
+.strip.wrapped .meaning-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 0 0 100%; order: 5; padding-bottom: 8px; }
+.strip.wrapped .meaning-label { line-height: 26px; }
+.strip.wrapped .meaning-group { display: contents; }
 .strip.wrapped .meaning-row > .plain { line-height: 26px; padding: 0; }
 .strip.wrapped .chip.term { max-width: none; }
 .strip .meaning-row ~ .strip-count, .strip.wrapped .meaning-row .strip-count { margin-left: 12px; }

@@ -402,14 +402,15 @@ def _inbox_ingest(paths: Paths) -> Callable[[], dict[str, Any]]:
 
 
 def _expand_runner(args: argparse.Namespace, hooks: Hooks) -> Runner | None:
-    """The sandboxed ``claude`` runner for smart-filter expansion, with its own short hard
-    timeout; None (built-in fallback only) with ``--no-ai`` or when ``claude`` is not found."""
+    """The sandboxed ``claude`` runner for smart-filter expansion, with no tools and its own
+    short hard timeout; None (built-in fallback only) with ``--no-ai`` or when ``claude`` is not found."""
     if args.no_ai:
         return None
     executable = args.claude or hooks.which("claude")
     if executable is None:
         return None
-    return partial(default_runner, executable=executable, timeout=EXPAND_TIMEOUT)
+    # No tools at all: expansion needs no browsing (--tools "", web tools also denied).
+    return partial(default_runner, executable=executable, timeout=EXPAND_TIMEOUT, tools=())
 
 
 def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:

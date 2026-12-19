@@ -78,7 +78,7 @@ def main() -> int:
     blobs = {i["id"]: build_blob(as_item(i)) for i in people}
     smart = None
     if args.ai is not None:
-        runner = partial(default_runner, executable="claude", timeout=EXPAND_TIMEOUT)
+        runner = partial(default_runner, executable="claude", timeout=EXPAND_TIMEOUT, tools=())
         smart = SmartFilters(args.ai, runner)
     out: dict[str, Any] = {"people": len(people)}
     for interest in INTERESTS:

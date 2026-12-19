@@ -27,7 +27,7 @@ class ExtractError(ValueError):
 
 def _run(argv: list[str]) -> str:
     try:
-        done = subprocess.run(  # noqa: S603 - fixed tools, the path is one argv entry
+        done = subprocess.run(
             argv, capture_output=True, text=True, timeout=TOOL_TIMEOUT, check=False
         )
     except (OSError, subprocess.SubprocessError) as exc:

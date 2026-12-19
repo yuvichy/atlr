@@ -1,6 +1,6 @@
 """Static site lantern: writes ``data.json`` and ``data.js`` next to the static UI.
 
-The UI (``site/index.html``, ``app.js``, ``style.css``) is committed; the data files are
+The UI (``site/index.html``, ``theme.js``, ``smart.js``, ``app.js``, ``style.css``) is committed; the data files are
 gitignored because they hold the user's personal results. ``data.js`` exists because a page
 opened from disk (``file://``) cannot ``fetch`` a JSON file.
 
@@ -21,11 +21,11 @@ from pathlib import Path
 from typing import Any
 
 from atelier.appointments import group
-from atelier.models import Coverage, Enrichment, Opportunity
+from atelier.models import LAB_FROM_SEARCH, Coverage, Enrichment, Opportunity
 from atelier.search_index import build_blob
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
-STATIC_FILES = ("index.html", "app.js", "style.css")
+STATIC_FILES = ("index.html", "theme.js", "smart.js", "app.js", "style.css")
 DATA_JS_PREFIX = "window.ATELIER_DATA = "
 
 _WHITESPACE_CONTROLS = {"\n", "\r", "\t", "\x0b", "\x0c"}
@@ -80,8 +80,23 @@ def _item_json(item: Opportunity) -> dict[str, Any]:
     out: dict[str, Any] = _plain(item)
     out["extras"] = extras_json(item.extras)
     out["link_status"] = dict(item.link_status)
+    out["lab_url"] = lab_url(item)
+    found = item.contacts
+    if found is not None and found.lab_url and found.lab_status == LAB_FROM_SEARCH:
+        out["link_status"].setdefault(found.lab_url, LAB_FROM_SEARCH)
     out["search_blob"] = build_blob(item)
     return out
+
+
+def lab_url(item: Opportunity) -> str | None:
+    """The person's lab link for the page: one printed on their own pages, else the AI
+    profile's, else one found only by web search (its ``link_status`` then says
+    "unverified (found by search)")."""
+    found = item.contacts
+    searched = found is not None and found.lab_status == LAB_FROM_SEARCH
+    own = found.lab_url if found is not None and not searched else None
+    profile = item.profile.lab_url if item.profile is not None else None
+    return own or profile or (found.lab_url if found is not None else None)
 
 
 def _coverage_json(row: Coverage) -> dict[str, Any]:
@@ -110,9 +125,11 @@ def build_payload(
     warnings: list[str],
     now: datetime,
     health: list[str] | None = None,
+    fit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """``health``: feed-health items (e.g. pages waiting for `atelier unblock`), shown on the
-    Coverage tab apart from failures and warnings and never counted as issues."""
+    Coverage tab apart from failures and warnings and never counted as issues. ``fit``: the
+    You page's interests and exclusions (``atelier.fit.config_json``), left out when None."""
     payload: dict[str, Any] = {
         "coverage": [
             _coverage_json(c) for c in sorted(coverage, key=lambda c: (c.unit, c.url, c.status))
@@ -123,6 +140,8 @@ def build_payload(
         "needs_check": [{"name": name, "url": url} for name, url in needs_check],
         "warnings": list(warnings),
     }
+    if fit is not None:
+        payload["fit"] = fit
     cleaned: dict[str, Any] = _clean(payload)
     cleaned["generated_at"] = now.isoformat()
     return cleaned
@@ -156,6 +175,7 @@ def write_site(
     out_dir: Path,
     now: datetime,
     health: list[str] | None = None,
+    fit: dict[str, Any] | None = None,
 ) -> Path:
     """Write ``data.json`` and ``data.js`` into ``out_dir`` (copying the static UI there when
     it is not the repo's ``site/``) and return the path of ``index.html``.
@@ -164,7 +184,9 @@ def write_site(
     the UI decides where each one appears. Each item carries its ``departments`` and deep
     ``profile`` (or null) and its ``extras`` (prestige, grants, connections, digest; or null,
     see ``extras_json``) and its ``link_status`` (``{url: status}`` for links the link check
-    found broken, wrong-landing or bot-blocked; ``{}`` otherwise) and its ``search_blob`` (the
+    found broken, wrong-landing or bot-blocked, or "unverified (found by search)" for a lab
+    link found only by web search; ``{}`` otherwise), its derived ``lab_url`` (``lab_url``),
+    its ``contacts``, ``research_active`` and ``research_evidence``, and its ``search_blob`` (the
     smart-filter index, ``atelier.search_index.build_blob``); ``coverage`` lists every
     unit swept; ``health`` holds feed-health items such as "N pages need a human click".
     Output is deterministic apart
@@ -183,6 +205,7 @@ def write_site(
         warnings=warnings,
         now=now,
         health=health or [],
+        fit=fit,
     )
     _atomic_write(
         out_dir / "data.json",

@@ -62,7 +62,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
 from functools import partial
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 import httpx
@@ -83,8 +83,10 @@ from atelier.collectors.browser import (
     BrowserPages,
     BrowserStep,
     health_line,
+    queue_contact_pages,
     registry_urls,
     saved_pages,
+    stored_contact_pages,
 )
 from atelier.collectors.discovery import (
     CCRF_HOST,
@@ -96,7 +98,7 @@ from atelier.collectors.discovery import (
     extract_from_page,
 )
 from atelier.collectors.faculty import collect_faculty, link_publications
-from atelier.collectors.fetch import DEFAULT_DELAY, Fetcher, page_text
+from atelier.collectors.fetch import DEFAULT_DELAY, MAX_BYTES, Fetcher, page_text
 from atelier.collectors.inbox import InboxMessage, inbox_source, mark_seen, read_inbox
 from atelier.collectors.listings import attach_listed_people
 from atelier.collectors.openalex import (
@@ -133,6 +135,7 @@ from atelier.collectors.public import (
 )
 from atelier.dedupe import fold_cycles, fold_into_catalogue
 from atelier.enrich.connections import apply_connections
+from atelier.enrich.contacts import CONTACTS_FILE, load_contacts, read_contacts, save_contacts
 from atelier.enrich.digest import LABEL as DIGEST_LABEL
 from atelier.enrich.digest import digest_people
 from atelier.enrich.grants import collect_grants
@@ -148,6 +151,8 @@ from atelier.faculty_check import (
     save_unmatched,
     tracked_ids,
 )
+from atelier.fit import FitConfig, config_json, load_fit
+from atelier.fit import annotate as annotate_fit
 from atelier.links import LinkCache, apply_links, check_links, load_links, save_links
 from atelier.models import (
     Coverage,
@@ -159,10 +164,17 @@ from atelier.models import (
     from_snapshot,
 )
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
-from atelier.profile import Profile, load_profile
+from atelier.profile import Profile, Researchers, load_profile
 from atelier.rank import rank, unverified
 from atelier.recommend import LABEL as RECOMMEND_LABEL
 from atelier.recommend import annotate, load_recommend
+from atelier.researchers import (
+    NON_RESEARCH_FILE,
+    lookup_works,
+    mark_research,
+    researchers_only,
+    save_non_research,
+)
 from atelier.server import corrupt_tracking_files
 from atelier.site import write_site
 from atelier.state import (
@@ -234,6 +246,7 @@ FULL_STEPS = (
     "enrich: connections",
     "enrich: digest",
     "enrich: prestige",
+    "enrich: contacts and research activity",
     "rank (with profiles and enrichment)",
     "carry over",
     "placeholders",
@@ -280,8 +293,11 @@ class Paths:
     links: Path
     browser_pages: Path
     openalex_unmatched: Path
+    contacts: Path
+    non_research: Path
     opportunities: Path
     recommend: Path
+    fit: Path
     page_checks: Path
 
     @classmethod
@@ -304,8 +320,11 @@ class Paths:
             links=root / "data" / "links.json",
             browser_pages=root / PAGES_FILE,
             openalex_unmatched=root / "data" / "openalex_unmatched.json",
+            contacts=root / CONTACTS_FILE,
+            non_research=root / NON_RESEARCH_FILE,
             opportunities=root / "opportunities.toml",
             recommend=root / "recommend.toml",
+            fit=root / "fit.toml",
             page_checks=root / "data" / "page_checks.json",
         )
 
@@ -377,6 +396,18 @@ class GuardedRunner:
 _DROP_HEADERS = ("content-encoding", "content-length", "transfer-encoding")
 
 
+def _read_capped(response: httpx.Response) -> bytes:
+    """The decoded body, read in chunks and refused past MAX_BYTES. It must cap here: this
+    transport reads the body before the Fetcher's own size check ever sees it."""
+    body = bytearray()
+    for chunk in response.iter_bytes():
+        body += chunk
+        if len(body) > MAX_BYTES:
+            response.close()
+            raise httpx.ReadError(f"response larger than {MAX_BYTES} bytes")
+    return bytes(body)
+
+
 class CachingTransport(httpx.BaseTransport):
     """Serves repeated GETs of the same URL from memory for one run (200 responses only), so
     the contact lookup and the profile step do not fetch directory and faculty pages twice."""
@@ -393,7 +424,7 @@ class CachingTransport(httpx.BaseTransport):
         response = self._inner.handle_request(request)
         if request.method != "GET" or response.status_code != 200:
             return response
-        content = response.read()
+        content = _read_capped(response)
         headers = [(k, v) for k, v in response.headers.items() if k.lower() not in _DROP_HEADERS]
         self._cache[key] = (response.status_code, headers, content)
         return httpx.Response(
@@ -620,11 +651,8 @@ def _site_items(
 ) -> list[Opportunity]:
     """The items as the site shows them: cached link results applied (``apply_links``). A
     corrupt cache is moved aside with a warning; an unreadable one (OSError) becomes the
-    failed step "Link results" and the site is written without link results. Then the
-    recommendations and chosen applications of ``recommend.toml`` (``atelier.recommend``;
-    site-only fields, never saved in the state); a broken file is the failed step
-    "Recommendations" and the site is written without them. Every opportunity without a type
-    gets one inferred from the catalogue's ``[opp_types]`` (``catalogue.typed``); a broken
+    failed step "Link results" and the site is written without link results. Every
+    opportunity without a type gets one inferred from the catalogue's ``[opp_types]`` (``catalogue.typed``); a broken
     catalogue (already reported by the run) falls back to the default types."""
     no_cache: LinkCache = {}
     cache, _ = _guard(
@@ -636,15 +664,69 @@ def _site_items(
     )
     catalogue = load_opportunities(paths, [], []) if paths.opportunities.exists() else None
     types = catalogue.opp_types if catalogue is not None else DEFAULT_OPP_TYPES
-    linked = typed(apply_links(items, cache), types)
+    linked = _researchers_only(
+        paths, typed(apply_links(items, cache), types), today, failed, warnings
+    )
+    return linked
+
+
+def _recommended(
+    paths: Paths,
+    items: list[Opportunity],
+    today: date,
+    failed: list[str],
+    warnings: list[str],
+) -> list[Opportunity]:
+    """``items`` with the recommendations and chosen applications of ``recommend.toml``
+    (``atelier.recommend``; site-only fields, never saved in the state). It runs after the
+    fit tiers, because yellow follows the tier; a broken file is the failed step
+    "Recommendations" and the site is written without them."""
     if not paths.recommend.exists():
-        return linked
+        return items
     rec, _ = _guard(
         RECOMMEND_LABEL, lambda: load_recommend(paths.recommend), None, failed, warnings
     )
     if rec is None:
-        return linked
-    return annotate(linked, rec, today, warnings=warnings)
+        return items
+    return annotate(items, rec, today, warnings=warnings)
+
+
+def _fit(
+    paths: Paths, items: list[Opportunity], failed: list[str], warnings: list[str]
+) -> tuple[list[Opportunity], dict[str, Any] | None]:
+    """The items with their fit tiers (``atelier.fit``; site-only fields) and the config for the
+    You page. No ``fit.toml`` means no tiers; a broken one is the failed step "Fit tiers"."""
+    if not paths.fit.exists():
+        return items, None
+    config, ok = _guard("Fit tiers", lambda: load_fit(paths.fit), FitConfig(), failed, warnings)
+    if not ok or not config.enabled:
+        return items, None
+    return annotate_fit(items, config), config_json(config)
+
+
+def _researchers_only(
+    paths: Paths, items: list[Opportunity], today: date, failed: list[str], warnings: list[str]
+) -> list[Opportunity]:
+    """The site's people minus those marked not research-active (``[researchers]
+    only_active``), who are written to ``data/non_research_faculty.json``; tracked people
+    always stay. Any failure (an unreadable profile, a write error) shows everyone."""
+
+    def split() -> list[Opportunity]:
+        config = load_profile(paths.profile).researchers
+        tracked = tracked_ids(paths.tracking, [])
+        kept, moved = researchers_only(items, tracked, config, warnings)
+        if config.only_active:
+            save_non_research(paths.non_research, moved, today, config)
+        if moved:
+            warnings.append(
+                f"Researchers only: {len(moved)} people with no research signal are not shown "
+                f"(listed in {NON_RESEARCH_FILE}; set [researchers] only_active = false to "
+                "show them)"
+            )
+        return kept
+
+    kept, _ = _guard("Researchers only", split, items, failed, warnings)
+    return kept
 
 
 @dataclass
@@ -1217,6 +1299,57 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
     return cache
 
 
+def _contacts_step(
+    paths: Paths,
+    env: Env,
+    fetcher: Fetcher,
+    config: Researchers,
+    items: list[Opportunity],
+    warnings: list[str],
+    *,
+    openalex_ok: bool,
+) -> list[Opportunity]:
+    """Contacts from profile pages, OpenAlex recent works, then the research signal; cached
+    in ``data/contacts.json``. Bot-walled profile pages join the unblock queue."""
+    cache = load_contacts(paths.contacts, today=env.today, warnings=warnings)
+    found, cache, blocked = read_contacts(
+        fetcher,
+        items,
+        cache,
+        env.today,
+        config=config,
+        warnings=warnings,
+        stored=stored_contact_pages(paths.browser_pages, env.today),
+    )
+    if openalex_ok:
+        cache = lookup_works(env.openalex, found, cache, config, env.today, warnings=warnings)
+    else:
+        warnings.append("OpenAlex: rate limit hit earlier this run; recent works skipped")
+    save_contacts(paths.contacts, cache)
+    queue_contact_pages(paths.needs_human, blocked, env.today)
+    return mark_research(found, cache, config, env.today)
+
+
+def _contacts(run: _Run) -> None:
+    run.step(FULL_STEPS[23])
+    items = run.items
+    run.items, _ = _guard(
+        "Contacts",
+        lambda: _contacts_step(
+            run.paths,
+            run.env,
+            run.fetcher,
+            run.profile.researchers,
+            items,
+            run.warnings,
+            openalex_ok=not run.rate_limited,
+        ),
+        items,
+        run.failed,
+        run.warnings,
+    )
+
+
 def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     """The full pipeline; returns the path of the site's ``index.html``."""
     today = env.today
@@ -1329,7 +1462,8 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.warnings,
     )
     cache = _enrich(run, cache, profile_budget)
-    run.step(FULL_STEPS[23])
+    _contacts(run)
+    run.step(FULL_STEPS[24])
     run.items = rank(run.items, profile)
     _ai_unavailable(run)
 
@@ -1341,7 +1475,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             "be read, so the next scheduled run will try a full sweep again"
         )
 
-    run.step(FULL_STEPS[24])
+    run.step(FULL_STEPS[25])
     unavailable = run.unavailable | run.unread | set(run.failed)
     items = carry_over(
         previous,
@@ -1359,26 +1493,30 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     summary = _hidden_summary(hidden, items)
     if summary:
         run.warnings.append(summary)
-    run.step(FULL_STEPS[25])
-    items = apply_placeholders(items, today)
     run.step(FULL_STEPS[26])
-    items = rank(items, profile)
+    items = apply_placeholders(items, today)
     run.step(FULL_STEPS[27])
-    items = apply_status(items, today)
+    items = rank(items, profile)
     run.step(FULL_STEPS[28])
+    items = apply_status(items, today)
+    run.step(FULL_STEPS[29])
     _check_links(paths, env, items, run.failed, run.warnings)
 
-    run.step(FULL_STEPS[29])
+    run.step(FULL_STEPS[30])
     save_state(paths.state, items)
     save_profiles(paths.profiles, cache)
     _save_hidden(paths, hidden, items, today, run.warnings, run.failed)
-    run.step(FULL_STEPS[30])
+    run.step(FULL_STEPS[31])
     needs_check = [
         (s.name, s.url) for s in sources if s.kind is not OppType.LAB and s.name in run.unread
     ]
-    site_items = _site_items(paths, items, today, run.failed, run.warnings)
+    site_items, fit = _fit(
+        paths, _site_items(paths, items, today, run.failed, run.warnings), run.failed, run.warnings
+    )
+    site_items = _recommended(paths, site_items, today, run.failed, run.warnings)
     index = write_site(
         site_items,
+        fit=fit,
         coverage=run.coverage,
         failed=run.failed,
         needs_check=needs_check,
@@ -1407,7 +1545,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
 
 def feed_health(paths: Paths) -> list[str]:
     """Feed-health items for the site (not errors): pages waiting for `atelier unblock`."""
-    line = health_line(paths.needs_human, registry_urls(paths.sources))
+    line = health_line(paths.needs_human, registry_urls(paths.sources, contacts=paths.contacts))
     return [line] if line else []
 
 
@@ -1428,9 +1566,16 @@ def regenerate_site(
     all_failed = list(last.failed)
     _add(all_failed, *failed)
     link_warnings: list[str] = []
-    site_items = _site_items(paths, items, today, all_failed, link_warnings)
+    site_items, fit = _fit(
+        paths,
+        _site_items(paths, items, today, all_failed, link_warnings),
+        all_failed,
+        link_warnings,
+    )
+    site_items = _recommended(paths, site_items, today, all_failed, link_warnings)
     index = write_site(
         site_items,
+        fit=fit,
         coverage=last.coverage,
         failed=all_failed,
         needs_check=last.needs_check,
@@ -1659,4 +1804,29 @@ def run_one_liners(
     with run_lock(paths.lock, holder="one-liners"):
         state = load_state(paths.state, today=today, warnings=[])
         index, _ = regenerate_site(paths, state, [], today=today, now=env.now)
+    return index
+
+
+def _stale_contacts(warning: str) -> bool:
+    return warning.startswith(("Contacts:", "Research activity:", "Researchers only:"))
+
+
+def run_contacts(paths: Paths, env: Env, *, budget: int | None = None) -> Path:
+    """``atelier contacts``: read profile pages for emails and lab links, look up recent works,
+    mark research activity on the saved items (no other collection), then regenerate the
+    site. ``budget`` overrides ``[researchers] budget`` for this run."""
+    warnings: list[str] = []
+    config = load_profile(paths.profile).researchers
+    if budget is not None:
+        config = replace(config, budget=budget)
+    items = load_state(paths.state, today=env.today, warnings=warnings)
+    fetcher = Fetcher(env.client, env.delay, sleep=env.sleep)
+    env.log(FULL_STEPS[23])
+    items = _contacts_step(paths, env, fetcher, config, items, warnings, openalex_ok=True)
+    env.log("save state")
+    save_state(paths.state, items)
+    env.log("write site")
+    index, _ = regenerate_site(
+        paths, items, warnings, today=env.today, now=env.now, drop=_stale_contacts
+    )
     return index

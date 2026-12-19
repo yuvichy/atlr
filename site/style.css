@@ -2,6 +2,7 @@
    Monospace everywhere except the explanation column, which is read as prose (system sans);
    no external resources; no inline styles. */
 :root {
+  color-scheme: light dark; /* native controls and scrollbars follow the page (dark mode, v9) */
   --bg: #ffffff;
   --ink: #2b2b2b;      /* 14.4:1  body text, names */
   --ink-2: #4a4a4a;    /*  8.9:1  explanations, secondary text that must read */
@@ -17,11 +18,68 @@
                                                 selected tab's bold text + 2px ink-2 line (v7c) */
   --focus: #e8e4da;    /*  the focused cell or link slot, filled edge to edge (v7c); ink-3 4.52:1,
                            ink-2 6.98, red 5.49, green 5.11, ink 11.15 */
-  --red: #a3302a;      /*  7.0:1  confirmed deadline within 7 days, always with ! */
+  --red: #a3302a;      /*  7.0:1  closing soon / follow-up due (v8), always with words */
+  --red-bg: #f9e4e0;   /*  the red highlight; red on it 5.71:1 */
+  --yellow: #7a5600;   /*  6.65:1  worth a look (v8): ochre text, always with words */
+  --yellow-bg: #faefc8;/*  the yellow highlight; yellow on it 5.78:1 */
   --green: #2c6a3d;    /*  6.6:1  good news, always with ✓ */
+  --sel: #e2ddd4;      /*  selected text (v9): warm, not the browser's blue; ink on it 10.5:1 */
+  --scrim: rgba(255, 255, 255, 0.72); /* behind a dialog */
+  --shadow: rgba(40, 36, 30, 0.10);   /* under a menu or the note editor */
+  --shadow-2: rgba(40, 36, 30, 0.12); /* under a dialog */
   --row-h: 32px;
+  --ring: var(--ink-2); /* the keyboard focus ring: 8.9:1 on white, 7.0 on the cell fill; dark 9.5 / 7.2 */
+  --side-w: 184px;     /*  the page sidebar (v8c) */
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+}
+
+/* ---- dark mode (v9): one palette, written twice. macOS in dark mode (unless the ⋯ menu says
+   light), or the ⋯ menu's "dark". tests/test_site_tokens.py keeps the two copies identical. */
+:root[data-theme="light"] { color-scheme: light; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+  color-scheme: dark;
+  --bg: #22201d;       /* 12.5:1 with ink  deep warm grey paper, never black (DESIGN.md v9) */
+  --ink: #e6e1d8;      /* 12.5:1  warm off-white, not glaring */
+  --ink-2: #cbc6bc;    /*  9.5:1  (7.2 on the focused cell) */
+  --ink-3: #a8a398;    /*  6.4:1  (4.9 on the focused cell) */
+  --faint: #5e5952;    /*  decoration only */
+  --rule: #433f39;
+  --rule-soft: #2f2c28;
+  --here: #302d29;
+  --focus: #38342e;
+  --red: #f2917f;      /*  7.1:1  brick turned coral so it reads on dark */
+  --red-bg: #4a2622;   /*  red on it 5.7:1 */
+  --yellow: #e3bc5a;   /*  9.0:1  ochre turned gold */
+  --yellow-bg: #3b3016;/*  yellow on it 7.2:1 */
+  --green: #8fc79d;    /*  8.4:1 */
+  --sel: #4c463d;      /*  ink on it 7.2:1 */
+  --scrim: rgba(24, 22, 20, 0.72);
+  --shadow: rgba(0, 0, 0, 0.36);
+  --shadow-2: rgba(0, 0, 0, 0.44);
+  }
+}
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: #22201d;       /* 12.5:1 with ink  deep warm grey paper, never black (DESIGN.md v9) */
+  --ink: #e6e1d8;      /* 12.5:1  warm off-white, not glaring */
+  --ink-2: #cbc6bc;    /*  9.5:1  (7.2 on the focused cell) */
+  --ink-3: #a8a398;    /*  6.4:1  (4.9 on the focused cell) */
+  --faint: #5e5952;    /*  decoration only */
+  --rule: #433f39;
+  --rule-soft: #2f2c28;
+  --here: #302d29;
+  --focus: #38342e;
+  --red: #f2917f;      /*  7.1:1  brick turned coral so it reads on dark */
+  --red-bg: #4a2622;   /*  red on it 5.7:1 */
+  --yellow: #e3bc5a;   /*  9.0:1  ochre turned gold */
+  --yellow-bg: #3b3016;/*  yellow on it 7.2:1 */
+  --green: #8fc79d;    /*  8.4:1 */
+  --sel: #4c463d;      /*  ink on it 7.2:1 */
+  --scrim: rgba(24, 22, 20, 0.72);
+  --shadow: rgba(0, 0, 0, 0.36);
+  --shadow-2: rgba(0, 0, 0, 0.44);
 }
 
 * { box-sizing: border-box; }
@@ -35,9 +93,11 @@ body {
   font: 13px/1.5 var(--mono);
   font-variant-ligatures: none;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   overflow: hidden;
 }
+/* v8c: the pages live in a sidebar; everything else is one column beside it */
+.app { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 button, input, select, textarea { font: inherit; color: inherit; }
 .dim { color: var(--ink-3); }
 .good { color: var(--green); }
@@ -47,55 +107,106 @@ button, input, select, textarea { font: inherit; color: inherit; }
 
 a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
 a:hover { text-decoration-color: var(--ink); }
+::selection { background: var(--sel); color: var(--ink); }
 .domain { color: var(--ink-3); }
 .nolink { color: var(--ink); }
 
-:focus { outline: none; }
-:focus-visible { outline: none; box-shadow: var(--rule-under); }
+/* v6 focus (DESIGN.md "focus ring"): a real 2px outline in --ring on every keyboard focus,
+   on top of the older tint or underline. Outlines survive forced-colors mode (the browser
+   repaints them in a system colour); the old box-shadow cue did not. */
+:focus:not(:focus-visible) { outline: none; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; box-shadow: var(--rule-under); }
+@media (forced-colors: active) {
+  :focus-visible { outline: 2px solid Highlight; }
+}
+/* no ring for focus the page set itself on load, before any key was pressed (app.js sets data-input) */
+:root:not([data-input]) :focus-visible { outline: none; }
 
-/* ---- header: line, toolbar, lens strip --------------------------------------------- */
-.top { padding: 8px 16px 0; border-bottom: 1px solid var(--rule); flex: 0 0 auto; }
-.headline { display: flex; align-items: baseline; gap: 2ch; height: 24px; white-space: nowrap; min-width: 0; }
-.brand { font-weight: 600; }
-.msg { flex: 1 1 auto; min-width: 0; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; }
-.msg.error { color: var(--red); }
-.disk-note { color: var(--red); }
-.head-tools { display: inline-flex; gap: 2ch; align-items: baseline; flex: 0 0 auto; }
-
-.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 28px; min-height: 36px; }
-.tabs { display: flex; align-items: center; gap: 18px; }
+/* ---- v8c: the page sidebar ---------------------------------------------------------- */
+.pages {
+  flex: 0 0 var(--side-w); width: var(--side-w); display: flex; flex-direction: column;
+  border-right: 1px solid var(--rule); background: var(--bg); min-height: 0; overflow: auto;
+}
+.side-head { display: flex; flex-direction: column; gap: 0; padding: 10px 14px 8px; }
+.brand { font-weight: 600; font-size: inherit; line-height: inherit; margin: 0; display: inline; } /* an h1 that looks like the old span */
+.side-updated { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jump-open {
+  display: flex; align-items: center; justify-content: space-between; gap: 1ch;
+  margin: 2px 12px 10px; padding: 3px 6px 3px 8px; border: 1px solid var(--rule); border-radius: 3px;
+  background: var(--bg); color: var(--ink-3); font-size: 12px; cursor: pointer; text-align: left;
+}
+.jump-open:hover { border-color: var(--faint); color: var(--ink-2); }
+.jump-open:focus-visible { border-color: var(--ink-3); box-shadow: none; }
+.pages .tabs { display: flex; flex-direction: column; }
 .tab {
-  border: 0; background: none; cursor: pointer;
-  padding: 7px 0 5px; color: var(--ink-2);
-  border-bottom: 2px solid transparent;
+  display: flex; align-items: center; gap: 1ch; width: 100%; height: var(--row-h);
+  padding: 0 10px 0 14px; border: 0; background: none; cursor: pointer;
+  color: var(--ink-2); text-align: left; white-space: nowrap;
+  transition: background-color 160ms ease, box-shadow 160ms ease;
 }
 .tab:hover { color: var(--ink); }
-.tab.active { color: var(--ink); border-bottom-color: var(--ink-2); font-weight: 600; }
-.tab-n { color: var(--ink-3); font-weight: 400; }
-.vsep { width: 1px; height: 14px; background: var(--rule); }
-.search { display: inline-flex; align-items: baseline; gap: 1ch; }
-.search input { width: 30ch; background: transparent; border: 0; border-bottom: 1px solid var(--faint); padding: 2px 2px; }
-.search input:focus { border-bottom-color: var(--ink-2); outline: none; }
+.tab.active { color: var(--ink); font-weight: 600; background: var(--here); box-shadow: var(--rule-left); }
+.tab:focus-visible { background: var(--here); box-shadow: var(--rule-left); }
+.tab-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.tab-n { margin-left: auto; color: var(--ink-3); font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
+.side-sep { display: block; height: 1px; margin: 6px 14px; background: var(--rule); }
+/* 29px is the key line's height, so the sidebar's foot rule meets the key line's rule */
+.side-foot { margin-top: auto; box-sizing: border-box; height: 29px; display: flex; align-items: center; padding: 0 14px; border-top: 1px solid var(--rule); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .tab { transition: none; } }
+
+/* ---- header: one toolbar row (search, sort, toggles, ⋯) and the lens strip ----------- */
+.top { padding: 0 16px; border-bottom: 1px solid var(--rule); flex: 0 0 auto; }
+.disk-note { color: var(--red); }
+.toolbar { display: flex; align-items: center; gap: 0 24px; height: 40px; white-space: nowrap; min-width: 0; }
+.bar-right { margin-left: auto; display: inline-flex; align-items: center; gap: 2ch; flex: 0 0 auto; }
+.more { padding: 2px 6px; font-size: 15px; line-height: 1; color: var(--ink-2); }
+.search { display: inline-flex; align-items: baseline; gap: 1ch; flex: 0 0 auto; }
+.search input { width: 36ch; background: transparent; border: 0; border-bottom: 1px solid var(--faint); padding: 2px 2px; text-overflow: ellipsis; }
+.search input:focus { border-bottom-color: var(--ink-2); outline-offset: 0; }
 .search input::placeholder { color: var(--ink-3); }
-/* v7: the numbered tabs and the Status tab made the toolbar wrap below 1600px. Tighter gaps and
-   a shorter search box keep it on one row from 1280 (the placeholder ends in an ellipsis). */
-@media (max-width: 1599px) {
-  .toolbar { gap: 0 16px; }
-  .tabs { gap: 12px; }
-  .search input { width: 14ch; text-overflow: ellipsis; }
+
+/* ---- v8c: the message line, laid over the key line at the bottom, fading ------------- */
+#msg {
+  position: fixed; left: var(--side-w); right: 0; bottom: 0; z-index: 15;
+  padding: 5px 16px; border-top: 1px solid var(--rule); background: var(--bg);
+  font-size: 12px; line-height: 18px; color: var(--ink-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  opacity: 1; transition: opacity 400ms ease;
 }
-@media (max-width: 1365px) {
-  .toolbar { gap: 0 12px; }
-  .tabs { gap: 9px; }
-  .search input { width: 10ch; }
+#msg:empty { display: none; }
+#msg.fading { opacity: 0; }
+#msg.error { color: var(--red); }
+@media (prefers-reduced-motion: reduce) { #msg { transition: none; } }
+.msg.error { color: var(--red); }
+
+/* ---- v8c: the ⌘K jump box ----------------------------------------------------------- */
+/* two classes, so it wins over .overlay's centring further down */
+.overlay.jump-overlay { align-items: flex-start; padding-top: 14vh; }
+/* two classes: .dialog-box's padding comes later in the file and would win */
+.dialog-box.jump-box { width: 64ch; max-width: calc(100vw - 48px); padding: 0; overflow: hidden; }
+#jump-input {
+  display: block; width: 100%; border: 0; border-bottom: 1px solid var(--rule);
+  padding: 12px 16px; background: transparent; font-size: 14px;
 }
+#jump-input::placeholder { color: var(--ink-3); }
+#jump-input:focus { box-shadow: none; outline-offset: -2px; }
+.jump-list { max-height: 50vh; overflow: auto; padding: 4px 0; }
+.jump-opt {
+  display: flex; align-items: baseline; gap: 2ch; height: var(--row-h); padding: 0 16px;
+  line-height: var(--row-h); cursor: pointer; white-space: nowrap;
+}
+.jump-opt[aria-selected="true"] { background: var(--here); box-shadow: var(--rule-left); }
+.jump-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.jump-kind { flex: 0 0 auto; color: var(--ink-3); font-size: 12px; }
+.jump-none { padding: 6px 16px; color: var(--ink-3); }
+.jump-foot { margin: 0; padding: 6px 16px 8px; border-top: 1px solid var(--rule-soft); font-size: 12px; }
+
 .plain, .toggle, .menu-btn { border: 0; background: none; padding: 2px 0; cursor: pointer; color: var(--ink); }
 .plain { color: var(--ink-2); }
-#issues { color: var(--ink-3); }
 .plain:hover, .toggle:hover, .menu-btn:hover { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
 /* v7b: toolbar focus is the tab underline: 2px ink-2 under the control, square; a chip also
    takes the tint. The search box already has its own bottom rule. */
-.top .tb:focus, .top .tb:focus-visible { outline: none; box-shadow: var(--rule-under); }
+.top .tb:focus-visible { outline-offset: -2px; box-shadow: var(--rule-under); }
 .top .chip.tb:focus, .top .chip.tb:focus-visible { background: var(--here); }
 .top #search:focus, .top #search:focus-visible { box-shadow: none; }
 
@@ -112,12 +223,12 @@ a:hover { text-decoration-color: var(--ink); }
 .strip .plain { flex: 0 0 auto; margin-left: 4px; }
 .lens-topics { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); margin-left: 8px; }
 .strip-count { flex: 0 0 auto; color: var(--ink-2); margin-left: 12px; }
-.legend { flex: 0 0 auto; margin-right: 18px; }
 
 /* ---- main: table + detail panel side by side ---------------------------------------- */
 main { flex: 1 1 auto; min-height: 0; display: flex; }
 .views { flex: 1 1 auto; min-width: 0; overflow: auto; padding: 0 16px 24px; scrollbar-gutter: stable; }
-.panel { outline: none; }
+.panel:focus-visible, .detail:focus-visible { outline-offset: -2px; }
+.panel:focus-visible, .detail:focus-visible { box-shadow: none; } /* the row cursor or the rail shows where focus is */
 .keys {
   flex: 0 0 auto; padding: 5px 16px; border-top: 1px solid var(--rule); font-size: 12px;
   white-space: nowrap; overflow: hidden; color: var(--ink-3);
@@ -202,7 +313,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 
 /* ---- detail panel ------------------------------------------------------------------- */
 .detail {
-  flex: 0 0 auto; width: clamp(300px, 30vw, 540px);
+  flex: 0 0 auto; width: clamp(300px, calc((100vw - var(--side-w)) * 0.3), 440px);
   border-left: 1px solid var(--rule); overflow: auto; background: var(--bg);
 }
 .d-bar {
@@ -233,48 +344,51 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 /* ---- floating: menu, note editor, dialogs ------------------------------------------- */
 .menu {
   position: fixed; z-index: 20; min-width: 26ch; max-height: 60vh; overflow: auto; padding: 4px 0;
-  background: var(--bg); border: 1px solid var(--rule); border-radius: 4px; box-shadow: 0 6px 20px rgba(40, 36, 30, 0.10);
+  background: var(--bg); border: 1px solid var(--rule); border-radius: 4px; box-shadow: 0 6px 20px var(--shadow);
 }
 .opt { padding: 2px 1.5ch; cursor: pointer; white-space: nowrap; }
 .opt.on::before { content: "\2713 "; }
-.opt:focus, .opt:hover { background: var(--here); outline: none; }
+.opt:focus, .opt:hover { background: var(--here); }
+.opt:focus-visible { outline-offset: -2px; }
 .opt:focus { box-shadow: var(--rule-left); }
 .note-editor {
   position: fixed; z-index: 20; width: 44ch; height: 7.5em; padding: 4px 6px; resize: both;
-  background: var(--bg); border: 1px solid var(--ink-3); border-radius: 3px; box-shadow: 0 6px 20px rgba(40, 36, 30, 0.10);
+  background: var(--bg); border: 1px solid var(--ink-3); border-radius: 3px; box-shadow: 0 6px 20px var(--shadow);
 }
-.overlay { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: rgba(255, 255, 255, 0.72); }
+.overlay { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: var(--scrim); }
 .dialog-box {
   background: var(--bg); border: 1px solid var(--rule); border-radius: 4px; padding: 18px 24px;
-  max-width: 100ch; max-height: 88vh; overflow: auto; box-shadow: 0 10px 34px rgba(40, 36, 30, 0.12);
+  max-width: 100ch; max-height: 88vh; overflow: auto; box-shadow: 0 10px 34px var(--shadow-2);
 }
 .dialog-box h2 { font-size: 13px; margin: 0 0 12px; }
-.help-box dl { display: grid; grid-template-columns: 13ch 1fr; gap: 5px 2ch; margin: 0 0 12px; }
+/* v12: the keys sheet is three columns, so it fits a 900px-tall window without scrolling */
+.help-box { max-width: min(1500px, 97vw); padding: 14px 20px; font-size: 12px; column-count: 3; column-fill: balance; column-gap: 3ch; }
+.help-box h2 { column-span: all; margin: 0 0 8px; }
+.help-box dl { margin: 0 0 6px; }
+.help-box dl > div { display: grid; grid-template-columns: 9ch 1fr; gap: 0 1.2ch; margin: 0 0 3px; break-inside: avoid; }
 .help-box dt { font-weight: 600; }
 .help-box dd { margin: 0; color: var(--ink-2); }
-.help-box p { margin: 6px 0 0; max-width: 92ch; }
+.help-box p { margin: 4px 0 0; max-width: none; break-inside: avoid; }
 .entry-box { width: 66ch; }
 .lens-rule { margin: 0 0 12px; }
 .field { display: grid; grid-template-columns: 14ch 1fr; align-items: baseline; margin: 0 0 10px; border: 0; padding: 0; }
 .field > span, .field legend { color: var(--ink-3); }
 .field input[type="text"], .field textarea { border: 1px solid var(--rule); border-radius: 3px; background: var(--bg); padding: 3px 6px; width: 100%; }
-.field input[type="text"]:focus, .field textarea:focus { border-color: var(--ink-3); outline: none; }
+.field input[type="text"]:focus, .field textarea:focus { border-color: var(--ink-3); outline-offset: 0; }
 .kinds { display: flex; gap: 2ch; align-items: baseline; }
 .kinds legend { float: left; width: 14ch; padding: 0; }
 .entry-actions { display: flex; gap: 2ch; align-items: baseline; flex-wrap: wrap; margin: 8px 0 0; }
 .msg.error:empty { display: none; }
 .d-list.hits { list-style: none; padding-left: 0; }
 .d-p.dim { color: var(--ink-3); }
-.legend .urgent, .legend .good { font-weight: 600; }
-.legend { flex: 0 0 auto; white-space: nowrap; margin-right: 14px; } /* a colour key is never cut */
 .strip > .lens-topics:last-of-type { flex: 1 1 0; }
-#help-box:focus, #help-box:focus-visible { outline: none; }
+#help-box:focus-visible { outline-offset: -2px; }
 @media (max-width: 1199px) { #lens-strip .lens-topics { visibility: hidden; } }
-.grid .stop:focus-visible { outline: none; } /* the cell cursor already shows focus; a second ring made it heavy */
+.grid .stop:focus-visible { outline-offset: -2px; } /* the ring sits inside the cell, over the fill */
 
 /* REVISE (v6.1) */
 tr.pin-end > td { border-bottom: 1px solid var(--faint); }
-.status-ctl { display: flex; flex-wrap: wrap; gap: 6px; }
+.status-ctl { display: flex; flex-wrap: wrap; gap: 4px; }
 .act.stage.on { border-color: var(--ink-3); color: var(--ink); background: var(--here); font-weight: 600; }
 /* DESIGN.md entry 5: sans for the explanation only (76 vs 65 characters at 1440 under a lens) */
 td.research { font-family: var(--sans); font-size: 13.5px; }
@@ -286,7 +400,7 @@ td.research { font-family: var(--sans); font-size: 13.5px; }
 tr.fold-row td.fold { color: var(--ink-2); cursor: pointer; }
 .due-btn { flex: 0 0 auto; margin-left: 12px; color: var(--ink-2); }
 .due-btn.on { color: var(--ink); font-weight: 600; }
-.head-tools .warn { color: var(--red); }
+.bar-right .warn { color: var(--red); }
 a.lk-broken { text-decoration-line: line-through; text-decoration-color: var(--ink-3); color: var(--ink-3); }
 .lk-mark { color: var(--ink-3); }
 .lk-note { color: var(--ink-3); font-size: 12px; }
@@ -295,7 +409,7 @@ a.lk-broken { text-decoration-line: line-through; text-decoration-color: var(--i
 
 /* ---- v7: numbered tabs ---------------------------------------------------------------- */
 .tab-k {
-  display: inline-block; min-width: 1.6ch; margin-right: 0.5ch; padding: 0 3px;
+  display: inline-block; flex: 0 0 auto; min-width: 1.6ch; padding: 0 3px;
   border: 1px solid var(--rule); border-radius: 3px;
   font-size: 11px; line-height: 15px; text-align: center; color: var(--ink-3); font-weight: 400;
 }
@@ -303,11 +417,11 @@ a.lk-broken { text-decoration-line: line-through; text-decoration-color: var(--i
 
 /* ---- v7: the Status page (rail + one column, see site-v6-DESIGN.md "v7") --------------- */
 kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3px; padding: 1px 4px; color: var(--ink-2); background: var(--bg); white-space: nowrap; }
-#panel-status { height: 100%; }
+#panel-status, #panel-you { height: 100%; }
 .st-wrap { display: flex; align-items: flex-start; min-height: 100%; }
 .rail {
   position: sticky; top: 0; flex: 0 0 auto; width: 200px; align-self: flex-start;
-  height: calc(100vh - 140px); padding: 12px 0 16px; margin-left: -16px;
+  height: calc(100vh - 106px); /* the top bar, strip and key line are 106px */ padding: 12px 0 16px; margin-left: -16px;
   border-right: 1px solid var(--rule); display: flex; flex-direction: column;
 }
 .rail-h { margin: 0; padding: 4px 16px 6px; font-size: 12px; color: var(--ink-3); }
@@ -338,7 +452,7 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
   border-bottom: 1px solid var(--rule); white-space: nowrap;
 }
 .st-meta { font-size: 12px; font-weight: 400; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
-.st-row { outline: none; }
+.st-row:focus-visible { outline-offset: -2px; }
 .st-col .st-row:focus { background: var(--here); box-shadow: var(--rule-left); }
 .st-empty { margin: 8px 10px; color: var(--ink-3); }
 
@@ -355,10 +469,11 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .st-sec.landed .st-row:focus { box-shadow: none; }
 @keyframes landed {
   0%, 30% { background-color: var(--here); }
-  100% { background-color: rgba(245, 243, 238, 0); }
+  100% { background-color: transparent; }
 }
 @keyframes landed-bar { 0%, 30% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
+  .rail-item { transition: none; }
   .st-sec.landed { animation: none; background-color: var(--here); }
   .st-sec.landed::before { animation: none; }
 }
@@ -423,3 +538,111 @@ tr.t2 td.date, tr.t2 td.left { font-weight: 600; }
 
 /* v7b: words for screen readers only (aria-live), e.g. "Starred Ada Lindqvist." */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* v8: the To do page (DESIGN.md v8). Red and yellow are filled labels with words, never a
+   bare colour; captions split the one table into sections. */
+.flag-red, .flag-yellow { display: inline-block; padding: 0 6px; line-height: 20px; font-size: 12px; white-space: nowrap; }
+.flag-red { color: var(--red); background: var(--red-bg); }
+.flag-yellow { color: var(--yellow); background: var(--yellow-bg); }
+.grid td.flag { padding-left: 4px; padding-right: 4px; text-overflow: clip; }
+/* a caption is exactly one row tall, like every row (the geometry test holds all rows equal) */
+tr.sec-cap td { height: var(--row-h); padding-top: 8px; padding-bottom: 2px; border-bottom: 1px solid var(--rule); vertical-align: bottom; }
+.sec-name { color: var(--ink); font-weight: 600; }
+.sec-hint { color: var(--ink-3); font-size: 12px; margin-left: 2ch; }
+/* v8c: the colour key sits on the first section caption, right-aligned. The caption is one
+   flex line, so a long hint shortens with an ellipsis instead of running under the key. */
+.sec-line { display: flex; align-items: baseline; min-width: 0; white-space: nowrap; }
+.sec-name { flex: none; }
+.sec-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sec-key {
+  flex: none; margin-left: auto; padding-left: 2ch;
+  font-size: 12px; color: var(--ink-3); font-weight: 400; white-space: nowrap;
+}
+.sec-key > span + span { margin-left: 1.5ch; }
+.sec-key .unconf { font-weight: 600; }
+td.program .t-why { color: var(--ink-2); font-family: var(--sans); font-size: 13.5px; }
+td.program .t-dept { color: var(--ink-3); }
+.status-ctl .act.stage { padding: 0 0.75ch; }
+td.date.target { color: var(--ink); }
+tr.todo-empty td { color: var(--ink-3); }
+tr.is-done > td, tr.is-done td .cycle-value { color: var(--ink-3); }
+tr.is-done td.program { text-decoration: line-through; text-decoration-color: var(--faint); }
+.kit-q p { margin: 0 0 6px; line-height: 1.55; }
+.kit-q .kit-head { color: var(--ink); font-weight: 600; margin-top: 10px; }
+.kit-q .kit-note { color: var(--ink-3); }
+.kit-q .kit-l1 { padding-left: 2ch; }
+.kit-q .kit-l2, .kit-q .kit-l3 { padding-left: 4ch; }
+.kit-limit { display: block; color: var(--ink-3); font-size: 12px; }
+.kit-need .kit-done { color: var(--ink-3); }
+.no-drafts { margin-top: 16px; }
+
+/* ---- v10: fit tiers and the You page (DESIGN.md "v10") -----------------------------------
+   The tier is a word, not a colour: core is ink, maybe and off-topic are ink-3 (5.7:1 on white,
+   4.6:1 on the cursor tint), off-topic also italic so the two read apart without colour. */
+td.fit { color: var(--ink-3); white-space: nowrap; }
+.you-col .first { display: block; margin-top: 2px; color: var(--ink-2); }
+td.fit.fit-core { color: var(--ink); }
+td.fit.fit-off-topic { font-style: italic; }
+.you-col .st-todo > li { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }
+.you-col .st-todo .opt-tag { white-space: pre; }
+.you-col .you-item b { font-weight: 600; color: var(--ink); }
+.you-col .you-item .first { display: block; margin-top: 2px; color: var(--ink-2); }
+.you-col .dim { color: var(--ink-3); }
+#you-text { width: 100%; box-sizing: border-box; font: inherit; line-height: 1.5; resize: vertical; }
+
+/* v8c: below 1180px the sidebar folds to its number keys (56px), so the table keeps its
+   columns; the names and counts come back from 1180px. */
+@media (max-width: 1179px) {
+  :root { --side-w: 56px; }
+  .side-head { padding: 10px 8px 8px; }
+  .side-updated, .tab-name, .tab-n, .jump-open > span:first-child, .side-sep { display: none; }
+  .jump-open { justify-content: center; margin: 2px 6px 10px; padding: 3px 0; }
+  .tab { justify-content: center; padding: 0; }
+  .side-foot { padding: 0 6px; justify-content: center; }
+  #help-open { font-size: 0; }
+  #help-open::after { content: "?"; font-size: 12px; }
+}
+
+/* v9 smart filters (DESIGN.md v9) ------------------------------------------------------- */
+/* the search box's example: the typed form in ink-2, the explanation in ink-3, one line */
+.search-example { color: var(--ink-3); white-space: nowrap; font-size: 12px; }
+.search-example.short .ex-more { display: none; }
+.search-example .ex-q { color: var(--ink-2); border-bottom: 1px dotted var(--faint); }
+@media (max-width: 1179px) { .search-example { display: none; } }
+/* the editor: terms as quiet labels that wrap; the add box sits at the end of the run */
+.lens-box { width: 76ch; }
+.terms-box {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; min-height: 30px;
+  border: 1px solid var(--rule); border-radius: 3px; padding: 4px 6px;
+}
+.terms-box:focus-within { border-color: var(--ink-3); }
+.terms { display: contents; list-style: none; margin: 0; padding: 0; }
+.term { display: inline-flex; }
+.term-text { white-space: nowrap; }
+.term.is-interest .term-text { font-weight: 600; padding: 0 1px; }
+.term-btn {
+  display: inline-flex; gap: 4px; align-items: baseline; padding: 0 5px; cursor: pointer;
+  background: var(--here); border: 1px solid transparent; border-radius: 3px; color: var(--ink);
+}
+.term-btn .term-x { color: var(--ink-3); }
+.term-btn:hover { border-color: var(--faint); }
+.term-btn:hover .term-x, .term-btn:focus .term-x { color: var(--ink); }
+.term-btn:focus, .term-btn:focus-visible { box-shadow: none; border-color: var(--ink-2); background: var(--focus); }
+#lens-add { flex: 1 0 14ch; min-width: 14ch; border: 0; padding: 1px 2px; background: transparent; }
+#lens-add:focus { box-shadow: none; }
+.lens-source { margin: 0 0 6px; }
+.lens-source:empty { display: none; }
+.lens-keys { font-size: 12px; }
+/* the matches cell: the term shortens, the source ("paper title") is never cut (QA v9) */
+td.matches .hit-list { display: inline-flex; max-width: calc(100% - 6ch); margin-left: 1ch; vertical-align: bottom; }
+td.matches .hit-term { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td.matches .hit-src { flex: 0 0 auto; color: var(--ink-2); white-space: nowrap; }
+.d-list.hits + .d-p.dim { margin-top: 0.6em; }
+/* v12: below 1440px the toolbar gaps tighten (the search box keeps its width: its placeholder is never cut) so To do (which adds the talks
+   toggle) still has room for the short example "e.g. neuro imaging" at 1280 */
+@media (max-width: 1439px) {
+  .toolbar { gap: 0 16px; }
+  td.matches { font-size: 12px; } /* the longer smart-filter terms fit whole at 1280 */
+}
+/* v12: under 820px tall the sheet scrolls as a whole (the overlay does) instead of growing a hidden column */
+@media (max-height: 819px) { #help { overflow: auto; align-items: flex-start; } .help-box { max-height: none; } }

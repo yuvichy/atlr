@@ -7,6 +7,14 @@ deliberately coarse and transparent, and they never hide anything (they only ann
   within ``red_days`` (default 14), or a *strong match* that closes within ``red_days``.
 * ``rec_level = "yellow"`` ("worth a look"): a strong match closing later (or undated), any
   topic match, or an item in one of ``yellow_categories`` that a first-year can apply to.
+  Yellow also follows the item's fit tier (``atelier.fit``, set first): never for an
+  ``off-topic`` item; for a ``core`` item when ``core`` is in ``yellow_tiers``; for a ``maybe``
+  item when ``maybe`` is in ``yellow_tiers``, else only when it closes within
+  ``yellow_maybe_days`` (0: never). Items without a tier (no ``fit.toml``) are not filtered.
+  Red ignores the tier.
+  Yellow is also timely: a dated item must close (or happen) within ``yellow_days`` (0: no
+  limit), and an item with no real date (rolling, placeholder, none) needs a ``first_year``
+  in ``yellow_undated_first_year``, so open-ended boards only show when you can surely apply.
 * None otherwise, and always for people (labs), items that are past or dismissed, programs
   closed this cycle (``open_status`` "next_year" or "closed"), items a first-year cannot
   apply to (``first_year = "no"``), chosen applications that are not due soon (they are
@@ -72,6 +80,10 @@ class RecommendConfig:
     strong_first_year: tuple[str, ...] = ("yes",)
     yellow_categories: tuple[str, ...] = ()
     avoid: tuple[str, ...] = ()
+    yellow_tiers: tuple[str, ...] = ("core", "maybe")
+    yellow_maybe_days: int = 0
+    yellow_days: int = 0
+    yellow_undated_first_year: tuple[str, ...] = FIRST_YEAR
 
 
 @dataclass(frozen=True)
@@ -115,6 +127,16 @@ def _subset(values: tuple[str, ...], allowed: Iterable[str], key: str) -> tuple[
     return values
 
 
+FIT_TIERS = ("core", "maybe")
+
+
+def _days(raw: dict[str, Any], key: str, default: int) -> int:
+    value = raw.get(key, default)
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ValueError(f"recommend: {key} must be a whole number of days (0 or more)")
+    return value
+
+
 def _config(raw: dict[str, Any]) -> RecommendConfig:
     default = RecommendConfig()
     enabled = raw.get("enabled", default.enabled)
@@ -123,6 +145,9 @@ def _config(raw: dict[str, Any]) -> RecommendConfig:
     red_days = raw.get("red_days", default.red_days)
     if isinstance(red_days, bool) or not isinstance(red_days, int) or red_days < 0:
         raise ValueError("recommend: red_days must be a whole number of days (0 or more)")
+    yellow_days = {
+        key: _days(raw, key, getattr(default, key)) for key in ("yellow_maybe_days", "yellow_days")
+    }
     topics: list[Topic] = []
     for label, terms in _table(raw.get("topics"), "recommend: topics").items():
         if not isinstance(terms, list) or not terms or not all(isinstance(t, str) for t in terms):
@@ -144,6 +169,15 @@ def _config(raw: dict[str, Any]) -> RecommendConfig:
             _strings(raw, "yellow_categories", ()), CATEGORIES, "yellow_categories"
         ),
         avoid=tuple(t.lower() for t in _strings(raw, "avoid", ())),
+        yellow_tiers=_subset(
+            _strings(raw, "yellow_tiers", default.yellow_tiers), FIT_TIERS, "yellow_tiers"
+        ),
+        yellow_undated_first_year=_subset(
+            _strings(raw, "yellow_undated_first_year", default.yellow_undated_first_year),
+            FIRST_YEAR,
+            "yellow_undated_first_year",
+        ),
+        **yellow_days,
     )
 
 
@@ -235,6 +269,21 @@ def _why(head: str, item: Opportunity, today: date) -> str:
     return _SEP.join(parts)
 
 
+def _worth_a_look(item: Opportunity, config: RecommendConfig, days: int | None) -> bool:
+    """Whether the item's fit tier and timing let it be yellow (see the module doc)."""
+    tier = item.fit_tier
+    if tier == "off-topic":
+        return False
+    if tier == "core" and "core" not in config.yellow_tiers:
+        return False
+    soon = days is not None and 0 <= days <= config.yellow_maybe_days
+    if tier == "maybe" and "maybe" not in config.yellow_tiers and not soon:
+        return False
+    if days is None:
+        return item.first_year in config.yellow_undated_first_year
+    return config.yellow_days == 0 or days <= config.yellow_days
+
+
 def _level(item: Opportunity, config: RecommendConfig, today: date) -> tuple[str | None, str]:
     """(level, head of the why line) for an item that may be recommended."""
     hits = _hits(item, config)
@@ -244,11 +293,14 @@ def _level(item: Opportunity, config: RecommendConfig, today: date) -> tuple[str
     soon = days is not None and 0 <= days <= config.red_days
     strong_set = set(config.strong_topics) or {t.label for t in config.topics}
     strong = bool(strong_set & set(hits)) and item.first_year in config.strong_first_year
-    if strong:
-        return (RED if soon else YELLOW), hits[0]
-    if hits:
+    if strong and soon:
+        return RED, hits[0]
+    worth = _worth_a_look(item, config, days)
+    if strong and worth:
         return YELLOW, hits[0]
-    if item.category in config.yellow_categories and item.first_year == "yes":
+    if hits and worth:
+        return YELLOW, hits[0]
+    if item.category in config.yellow_categories and item.first_year == "yes" and worth:
         return YELLOW, CATEGORY_LABELS[item.category]
     return None, ""
 

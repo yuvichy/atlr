@@ -8,10 +8,46 @@ import WebKit
 
 let siteURL = URL(string: "http://127.0.0.1:8765/")!
 let serveLabel = "com.atelier.serve"
+/// The offline screen retries by itself: first after 1.5 s, then 1.5x longer each time, at most
+/// every 10 s. The server gets 5 s to answer before launchd is asked to start it.
+let firstRetryDelay: TimeInterval = 1.5
+let maxRetryDelay: TimeInterval = 10
+let kickAfter: TimeInterval = 5
 
 /// True only for the local site: plain http on 127.0.0.1, port 8765.
 func isSite(_ url: URL) -> Bool {
     url.scheme == "http" && url.host == "127.0.0.1" && url.port == 8765
+}
+
+/// The one message the page may send the app: its pinned appearance, so the title bar and the
+/// native screens follow it ("auto" hands the choice back to macOS). Only these three words are
+/// understood; anything else is ignored. The app never runs JavaScript in the page.
+let themeMessageName = "atlrTheme"
+
+enum PageTheme: String {
+    case auto, light, dark
+
+    var appearance: NSAppearance? {
+        switch self {
+        case .auto: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+@MainActor
+final class ThemeBridge: NSObject, WKScriptMessageHandler {
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame,
+              let url = message.webView?.url, isSite(url),
+              message.frameInfo.securityOrigin.host == "127.0.0.1",
+              message.frameInfo.securityOrigin.port == 8765,
+              let word = message.body as? String,
+              let theme = PageTheme(rawValue: word) else { return }
+        NSApp.appearance = theme.appearance
+    }
 }
 
 /// True for links that belong in the default browser (http/https elsewhere, or mailto).
@@ -30,6 +66,22 @@ func openExternally(_ url: URL, background: Bool) {
     NSWorkspace.shared.open(url, configuration: config, completionHandler: nil)
 }
 
+/// A colour that follows the system appearance, from the site's light and dark tokens
+/// (site/style.css, DESIGN.md v9).
+func siteColor(light: UInt32, dark: UInt32) -> NSColor {
+    func rgb(_ v: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255,
+                blue: CGFloat(v & 0xff) / 255, alpha: 1)
+    }
+    return NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? rgb(dark) : rgb(light)
+    }
+}
+
+let paper = siteColor(light: 0xffffff, dark: 0x22201d)
+let ink = siteColor(light: 0x2b2b2b, dark: 0xe6e1d8)
+let ink3 = siteColor(light: 0x666666, dark: 0xa8a398)
+
 /// A calm built-in notice shown when the server cannot be reached. Native views, so it needs
 /// no page, no script and no bridge.
 @MainActor
@@ -40,14 +92,14 @@ final class OfflineView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.white.cgColor
+        updatePaper()
 
         let title = NSTextField(labelWithString: "atlr isn't running right now")
         title.font = NSFont.monospacedSystemFont(ofSize: 15, weight: .semibold)
-        title.textColor = NSColor(srgbRed: 0x2b / 255, green: 0x2b / 255, blue: 0x2b / 255, alpha: 1)
+        title.textColor = ink
 
         detail.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        detail.textColor = NSColor(srgbRed: 0x66 / 255, green: 0x66 / 255, blue: 0x66 / 255, alpha: 1)
+        detail.textColor = ink3
         detail.alignment = .center
         detail.preferredMaxLayoutWidth = 460
 
@@ -71,10 +123,22 @@ final class OfflineView: NSView {
 
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updatePaper()
+    }
+
+    /// A layer's CGColor is a snapshot, so it is resolved again for the current appearance.
+    private func updatePaper() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = paper.cgColor
+        }
+    }
+
     func setMessage(_ reason: String?) {
         var text = "The local server at 127.0.0.1:8765 didn't answer. "
             + "It usually starts by itself at login; you can also run `atelier serve` in the "
-            + "repository folder."
+            + "repository folder.\n\natlr keeps trying and opens the site as soon as it answers."
         if let reason { text += "\n\n(\(reason))" }
         detail.stringValue = text
     }
@@ -86,9 +150,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 {
     private var window: NSWindow!
     private var webView: WKWebView!
+    private let themeBridge = ThemeBridge()
     private var offline: OfflineView!
     private var kickedServer = false
     private var waitingForServer = false
+    private var waitStarted = Date()
+    private var retryDelay = firstRetryDelay
+    private var retryWork: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = buildMenu()
@@ -96,6 +164,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()  // keeps the site's localStorage between launches
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.userContentController.add(themeBridge, name: themeMessageName)
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -163,13 +232,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc func retry(_ sender: Any?) {
+        stopAutoRetry()
         offline.retry.isEnabled = false
         load()
     }
 
     @objc func showWindowAction(_ sender: Any?) { showWindow() }
 
-    /// View > People … Coverage (⌘1–⌘6): the page is the site URL's fragment; the site switches
+    /// View > People … You (⌘1–⌘7): the page is the site URL's fragment; the site switches
     /// tabs on hashchange (or reads the fragment when it loads), so no JavaScript bridge.
     @objc func showPage(_ sender: NSMenuItem) {
         guard let page = sender.representedObject as? String,
@@ -187,10 +257,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         offline.isHidden = false
         webView.isHidden = true
         window.makeFirstResponder(offline.retry)
+        scheduleAutoRetry()
+    }
+
+    /// While the offline screen shows, asks the server again after `retryDelay` (1.5 s, growing
+    /// 1.5x up to 10 s) and loads the site as soon as it answers. Retry still works at any time.
+    private func scheduleAutoRetry() {
+        retryWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.offline.isHidden else { return }
+            self.probeServer { up, error in
+                guard !self.offline.isHidden else { return }
+                if up {
+                    self.stopAutoRetry()
+                    self.load()
+                } else {
+                    self.growRetryDelay()
+                    if let error { self.offline.setMessage(error.localizedDescription) }
+                    self.kickOnce()
+                    self.scheduleAutoRetry()
+                }
+            }
+        }
+        retryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay, execute: work)
+    }
+
+    private func growRetryDelay() {
+        retryDelay = min(retryDelay * 1.5, maxRetryDelay)
+    }
+
+    /// Ends the automatic retries (the site loaded, or Retry was pressed) and resets the delay.
+    private func stopAutoRetry() {
+        retryWork?.cancel()
+        retryWork = nil
+        retryDelay = firstRetryDelay
+    }
+
+    /// One HEAD request to the site; `up` is true when the server answered at all.
+    private func probeServer(_ done: @escaping @MainActor (Bool, Error?) -> Void) {
+        var request = URLRequest(url: siteURL, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: 2)
+        request.httpMethod = "HEAD"
+        URLSession.shared.dataTask(with: request) { _, response, error in
+            let up = (response as? HTTPURLResponse) != nil && error == nil
+            Task { @MainActor in done(up, error) }
+        }.resume()
+    }
+
+    private func kickOnce() {
+        if kickedServer { return }
+        kickedServer = true
+        kickstartServer()
     }
 
     /// Runs `launchctl kickstart gui/$UID/com.atelier.serve` once per launch (starts the job
-    /// if it is loaded but not running; never restarts a running one).
+    /// if it is loaded but not running; never restarts a running one). Fixed arguments, no
+    /// shell, and only this one label.
     private func kickstartServer() {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
@@ -214,38 +337,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         // A navigation we cancelled ourselves (external link, download) is not a failure.
         if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
         if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return }  // frame load interrupted
-        if isConnectionError(error) && !kickedServer {
-            kickedServer = true
+        if waitingForServer { return }
+        if isConnectionError(error) && offline.isHidden && !kickedServer {
             waitingForServer = true
-            kickstartServer()
-            pollServer(attempt: 0, lastError: error)
+            waitStarted = Date()
+            pollServer(lastError: error)
             return
         }
-        if waitingForServer { return }
         showOffline(error)
     }
 
-    /// After the kickstart, gives the server a few seconds to come up before showing the notice.
-    private func pollServer(attempt: Int, lastError: Error) {
+    /// The server may still be starting (at login launchd can take a few seconds, or restart
+    /// it after a failed first try): ask every second, and after `kickAfter` seconds ask
+    /// launchd to start it and show the offline screen, which keeps trying by itself.
+    private func pollServer(lastError: Error) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
             guard let self else { return }
-            var request = URLRequest(url: siteURL, cachePolicy: .reloadIgnoringLocalCacheData,
-                                     timeoutInterval: 2)
-            request.httpMethod = "HEAD"
-            URLSession.shared.dataTask(with: request) { _, response, error in
-                let up = (response as? HTTPURLResponse) != nil && error == nil
-                Task { @MainActor in
-                    if up {
-                        self.waitingForServer = false
-                        self.load()
-                    } else if attempt < 5 {
-                        self.pollServer(attempt: attempt + 1, lastError: error ?? lastError)
-                    } else {
-                        self.waitingForServer = false
-                        self.showOffline(error ?? lastError)
-                    }
+            self.probeServer { up, error in
+                if up {
+                    self.waitingForServer = false
+                    self.load()
+                } else if Date().timeIntervalSince(self.waitStarted) < kickAfter {
+                    self.pollServer(lastError: error ?? lastError)
+                } else {
+                    self.waitingForServer = false
+                    self.kickOnce()
+                    self.showOffline(error ?? lastError)
                 }
-            }.resume()
+            }
         }
     }
 
@@ -277,6 +396,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        stopAutoRetry()
         offline.isHidden = true
         webView.isHidden = false
         if window.isKeyWindow || window.isVisible { window.makeFirstResponder(webView) }
@@ -408,7 +528,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             item("Delete", #selector(NSText.delete(_:)), ""),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
         ]))
-        let pages = [("People", "people"), ("Deadlines", "deadlines"), ("Starred", "starred"), ("Status", "status"), ("New", "new"), ("Coverage", "coverage")]
+        let pages = [("People", "people"), ("To do", "deadlines"), ("Starred", "starred"), ("Status", "status"), ("New", "new"), ("Coverage", "coverage"), ("You", "you")]
         let pageItems: [NSMenuItem] = pages.enumerated().map { i, page in
             let (title, fragment) = page
             let it = item(title, #selector(showPage(_:)), "\(i + 1)", target: self)

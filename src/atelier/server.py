@@ -21,6 +21,9 @@ Security:
   logged (``atelier run`` also lists such files as a site warning).
 * Request logs carry the request line only, never a body.
 
+``GET /api/kit?name=<file>`` (v8) returns one application kit from ``local/applications`` as
+the To do page's panel shows it (see ``atelier.kits``): one plain ``.md`` name, no path.
+
 Two more routes (v7): ``GET /api/status`` returns ``local/status.json`` as the Status tab shows
 it (see ``atelier.status``), read on every request. ``GET /api/inbox`` lists the screenshots
 waiting to be read and hands out the per-process upload token; ``POST /api/inbox`` stores one
@@ -56,14 +59,16 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
+from atelier.calendar_feed import CALENDAR_PATH, build_calendar
 from atelier.inbox import MAX_UPLOAD, Inbox, UnsupportedType, UploadError
+from atelier.kits import KitError, load_kit
 from atelier.smart_filters import MAX_INTEREST, MAX_TERM_CHARS, MAX_TERMS, Busy, RateLimited
 from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.status import empty_status, load_status
@@ -80,11 +85,34 @@ APPS = ("planning", "applied", "interview", "decision")
 KINDS = ("person", "position", "funding", "event", "other")
 BAD_KEYS = frozenset({"__proto__", "constructor", "prototype"})
 RECORD_KEYS = frozenset(
-    {"level", "app", "nfm", "nfm_at", "note", "dates", "follow", "star", "star_at"}
+    {
+        "level",
+        "app",
+        "nfm",
+        "nfm_at",
+        "note",
+        "dates",
+        "follow",
+        "star",
+        "star_at",
+        "done",
+        "done_at",
+        "due",
+    }
 )
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 MANUAL_KEYS = frozenset({"id", "title", "kind", "url", "added"})
-STATE_KEYS = frozenset({"version", "items", "manual", "lenses"})
+STATE_KEYS = frozenset({"version", "items", "manual", "lenses", "fit", "stories"})
+FIT_KEYS = frozenset({"interests", "exclude"})
+STORY_KEYS = frozenset({"id", "title", "text", "added"})
+YOU_LIMITS = {
+    "stories": 200,
+    "title": 120,
+    "text": 20000,
+    "exclude": 40,
+    "term": 60,
+    "total": 1500000,
+}
 LENS_KEYS = frozenset({"id", "name", "topics", "interest"})
 LENS_LIMITS = {"lenses": 30, "name": 40, "topics": 40, "topic": 60}
 _ISO = re.compile(
@@ -94,6 +122,8 @@ _ISO = re.compile(
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
+    "/smart.js": ("smart.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/data.js": ("data.js", "text/javascript; charset=utf-8"),
@@ -102,8 +132,10 @@ STATIC = {
 API_STATE = "/api/state"
 API_STATUS = "/api/status"
 API_INBOX = "/api/inbox"
+API_KIT = "/api/kit"
 API_EXPAND = "/api/expand"
 API_SMART = "/api/smart_filters"
+CALENDAR = CALENDAR_PATH
 MAX_EXPAND_BODY = 1024
 EXPAND_BODY_DEADLINE = 10.0  # seconds for the small JSON body
 BUSY_RETRY = 5  # seconds the page waits after a 429 for an expansion already running
@@ -205,6 +237,12 @@ def _record(raw: object, item_id: str) -> dict[str, Any]:
         _text(raw["note"], LIMITS["note"], "note")
     if "follow" in raw and raw["follow"] not in ("", "off"):
         _day(raw["follow"], "follow-up")
+    if "done" in raw and not isinstance(raw["done"], bool):
+        raise ValueError("done is not true/false")
+    if raw.get("done_at") is not None:
+        _iso(raw["done_at"], "date")
+    if "due" in raw and raw["due"] != "":
+        _day(raw["due"], "target date")
     if "dates" in raw:
         dates = raw["dates"]
         if not isinstance(dates, dict):
@@ -272,6 +310,44 @@ def _lenses(raw: object) -> None:
             _text(lens["interest"], LENS_LIMITS["topic"], "lens interest")
 
 
+def _fit(raw: object) -> None:
+    """The You page's edits (validateFit in site/app.js): interests (lens-shaped) and a short
+    list of excluded terms."""
+    if not isinstance(raw, dict):
+        raise ValueError("fit must be an object")  # noqa: TRY004
+    _only(raw, FIT_KEYS, "fit")
+    _lenses(raw.get("interests"))
+    if any("interest" in lens for lens in raw["interests"]):
+        raise ValueError("fit interests carry only id, name and topics")
+    exclude = raw.get("exclude")
+    if not isinstance(exclude, list) or len(exclude) > YOU_LIMITS["exclude"]:
+        raise ValueError("exclusions must be a short list")
+    for term in exclude:
+        _text(term, YOU_LIMITS["term"], "exclusion")
+
+
+def _stories(raw: object) -> None:
+    """The story bank (validateStories in site/app.js): the user's own text, never generated."""
+    if not isinstance(raw, list) or len(raw) > YOU_LIMITS["stories"]:
+        raise ValueError("stories must be a list")
+    ids: set[str] = set()
+    total = 0
+    for story in raw:
+        if not isinstance(story, dict):
+            raise ValueError("story is not an object")  # noqa: TRY004
+        _only(story, STORY_KEYS, "story")
+        story_id = _key(story.get("id"), "story id")
+        if not story_id.startswith("story:") or story_id in ids:
+            raise ValueError("bad story id")
+        ids.add(story_id)
+        if not _text(story.get("title"), YOU_LIMITS["title"], "story title").strip():
+            raise ValueError("story has no title")
+        total += _js_len(_text(story.get("text"), YOU_LIMITS["text"], "story text"))
+        if total > YOU_LIMITS["total"]:
+            raise ValueError("the stories are too long together")
+        _iso(story.get("added"), "story date")
+
+
 def validate_state(raw: object) -> dict[str, Any]:
     """Return a copy of ``raw`` if it is a valid v2 tracking state, with unknown record fields
     dropped; raise ValueError saying what is wrong otherwise (unknown top-level or entry keys,
@@ -296,6 +372,10 @@ def validate_state(raw: object) -> dict[str, Any]:
     }
     if "lenses" in raw:
         _lenses(raw["lenses"])
+    if "fit" in raw:
+        _fit(raw["fit"])
+    if "stories" in raw:
+        _stories(raw["stories"])
     seen: set[str] = set()
     for entry in manual:
         entry_id = _manual(entry)
@@ -472,6 +552,20 @@ class TrackingStore:
                 p.unlink()
 
 
+def feed_text(data_json: Path, store: TrackingStore, *, now: datetime | None = None) -> str:
+    """The calendar feed for the site data at ``data_json`` (none yet: no events) and the
+    stored tracking state; OSError or ValueError when either file cannot be read."""
+    items: list[dict[str, Any]] = []
+    if data_json.is_file():
+        payload = json.loads(data_json.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("data.json is not an object")
+        raw = payload.get("items", [])
+        items = [i for i in raw if isinstance(i, dict)] if isinstance(raw, list) else []
+    text, _ = build_calendar(items, store.read(), now=now or datetime.now(UTC))
+    return text
+
+
 # ---- HTTP ---------------------------------------------------------------------------------------
 
 
@@ -486,12 +580,14 @@ class AtelierServer(ThreadingHTTPServer):
         *,
         status_path: Path | None = None,
         inbox: Inbox | None = None,
+        kits_dir: Path | None = None,
         smart: "SmartFilters | None" = None,
     ) -> None:
         self.site_dir = site_dir
         self.store = store
         self.status_path = status_path
         self.inbox = inbox
+        self.kits_dir = kits_dir
         self.smart = smart
         self.smart_token = secrets.token_urlsafe(32)
         self.upload_deadline = UPLOAD_DEADLINE
@@ -581,6 +677,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == API_STATUS:
             self._get_status()
             return
+        if path == API_KIT:
+            self._get_kit()
+            return
         if path == API_INBOX:
             if self.server.inbox is None:
                 self._send(HTTPStatus.NOT_FOUND, b"not found\n")
@@ -590,6 +689,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == API_SMART:
             self._get_smart()
             return
+        if path == CALENDAR:
+            self._get_calendar()
+            return
         entry = STATIC.get(path)
         file = self.server.site_dir / entry[0] if entry else None
         if entry is None or file is None or not file.is_file():
@@ -598,6 +700,17 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(HTTPStatus.OK, file.read_bytes(), entry[1])
 
     do_HEAD = do_GET
+
+    def _get_calendar(self) -> None:
+        """``GET /calendar.ics``: the deadline feed (``atelier.calendar_feed``), built fresh from
+        ``data.json`` and the tracking file; the same host check as every route."""
+        try:
+            text = feed_text(self.server.site_dir / "data.json", self.server.store)
+        except (OSError, ValueError) as exc:
+            print(f"atelier serve: calendar unavailable: {exc}", file=sys.stderr)
+            self._send(HTTPStatus.INTERNAL_SERVER_ERROR, b"calendar unavailable\n")
+            return
+        self._send(HTTPStatus.OK, text.encode("utf-8"), "text/calendar; charset=utf-8")
 
     def _get_state(self) -> None:
         try:
@@ -787,6 +900,28 @@ class _Handler(BaseHTTPRequestHandler):
         out = load_status(path) if path is not None else empty_status("missing")
         self._json(HTTPStatus.OK, out)
 
+    def _get_kit(self) -> None:
+        """``local/applications/<name>`` as the To do panel shows it (atelier.kits): the name is
+        one plain ``.md`` file name, given exactly once; a symlink or anything else is a 400."""
+        if self.server.kits_dir is None:
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+        if not self._same_origin(required=False):
+            self._send(HTTPStatus.FORBIDDEN, b"forbidden origin\n")
+            return
+        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        names = query.get("name", [])
+        if len(names) != 1:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "give one kit name"})
+            return
+        try:
+            kit = load_kit(self.server.kits_dir, names[0])
+        except KitError as exc:
+            status = HTTPStatus.NOT_FOUND if exc.missing else HTTPStatus.BAD_REQUEST
+            self._json(status, {"error": str(exc)})
+            return
+        self._json(HTTPStatus.OK, kit)
+
     def do_PUT(self) -> None:
         if not self._guard():
             return
@@ -843,9 +978,19 @@ def make_server(
     port: int = DEFAULT_PORT,
     status_path: Path | None = None,
     inbox: Inbox | None = None,
+    kits_dir: Path | None = None,
     smart: "SmartFilters | None" = None,
 ) -> AtelierServer:
     """A server bound to 127.0.0.1:``port`` (0 picks a free port); ``status_path`` is the
-    ``local/status.json`` that ``GET /api/status`` reads; ``smart`` serves the smart-filter
-    routes (``/api/expand``, ``/api/smart_filters``; 404 without it)."""
-    return AtelierServer(port, site_dir, store, status_path=status_path, inbox=inbox, smart=smart)
+    ``local/status.json`` that ``GET /api/status`` reads; ``kits_dir`` the
+    ``local/applications`` folder that ``GET /api/kit`` reads; ``smart`` serves the
+    smart-filter routes (``/api/expand``, ``/api/smart_filters``; 404 without it)."""
+    return AtelierServer(
+        port,
+        site_dir,
+        store,
+        status_path=status_path,
+        inbox=inbox,
+        kits_dir=kits_dir,
+        smart=smart,
+    )

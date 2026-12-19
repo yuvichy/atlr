@@ -108,6 +108,58 @@ class FacultyStatus:
     other_institutions: tuple[str, ...] = DEFAULT_OTHER_INSTITUTIONS
 
 
+@dataclass(frozen=True)
+class Researchers:
+    """Knobs of the researchers-only view (``[researchers]``, see ``atelier.researchers`` and
+    ``atelier.enrich.contacts``):
+
+    * ``only_active``: show only people with a research signal; people whose every check
+      answered with no signal move to ``data/non_research_faculty.json`` (anyone you track or
+      starred always stays; unknown never moves). False shows everyone;
+    * ``min_recent_works`` / ``recent_years``: OpenAlex works needed in the last N years;
+    * ``lab_page_counts``, ``grant_counts``, ``profile_text_counts``: whether a lab link, an
+      active NSF/NIH grant or research wording on the profile page each count as a signal;
+    * ``search``: look up a lab link with a web search when the profile page has none (marked
+      "unverified (found by search)");
+    * ``budget``: profile pages (and searches) read per run; ``max_age_days``: re-read a page
+      after this many days.
+    """
+
+    only_active: bool = True
+    min_recent_works: int = 2
+    recent_years: int = 3
+    lab_page_counts: bool = True
+    grant_counts: bool = True
+    profile_text_counts: bool = True
+    search: bool = True
+    budget: int = 400
+    max_age_days: int = 60
+
+
+_RESEARCHER_MINIMUMS = {"min_recent_works": 1, "recent_years": 1, "budget": 0, "max_age_days": 1}
+
+
+def _researchers(value: object) -> Researchers:
+    if not isinstance(value, dict):
+        raise ValueError("[researchers] must be a table")  # noqa: TRY004
+    unknown = sorted(set(value) - {f.name for f in fields(Researchers)})
+    if unknown:
+        raise ValueError(f"[researchers] has unknown settings: {', '.join(unknown)}")
+    values: dict[str, Any] = {}
+    for f in fields(Researchers):
+        if f.name not in value:
+            continue
+        raw = value[f.name]
+        if f.name in _RESEARCHER_MINIMUMS:
+            low = _RESEARCHER_MINIMUMS[f.name]
+            if isinstance(raw, bool) or not isinstance(raw, int) or raw < low:
+                raise ValueError(f"[researchers] {f.name} must be a whole number of at least {low}")
+        elif not isinstance(raw, bool):
+            raise ValueError(f"[researchers] {f.name} must be true or false")
+        values[f.name] = raw
+    return Researchers(**values)
+
+
 @dataclass
 class Profile:
     class_year: int
@@ -119,6 +171,7 @@ class Profile:
     fit: FitConfig = field(default_factory=FitConfig)
     faculty_check: FacultyCheck = field(default_factory=FacultyCheck)
     faculty_status: FacultyStatus = field(default_factory=FacultyStatus)
+    researchers: Researchers = field(default_factory=Researchers)
 
 
 # OpenAlex search phrases must be specific: short acronyms ("ai", "cs", "ml") match noise.
@@ -271,4 +324,5 @@ def load_profile(path: Path) -> Profile:
         fit=_fit(data.get("fit", {}), include),
         faculty_check=_faculty_check(data.get("faculty_check", {})),
         faculty_status=_faculty_status(data.get("faculty_status", {})),
+        researchers=_researchers(data.get("researchers", {})),
     )

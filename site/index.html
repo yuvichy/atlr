@@ -6,43 +6,47 @@
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>atlr</title>
+<script src="theme.js"></script>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
+<nav id="pages" class="pages" aria-label="Pages">
+  <div class="side-head"><h1 class="brand">atlr</h1><span id="updated" class="dim side-updated"></span></div>
+  <button id="jump-open" class="jump-open" type="button" aria-keyshortcuts="Meta+K"><span>jump to…</span><kbd>⌘K</kbd></button>
+  <div class="tabs" role="tablist" aria-orientation="vertical" aria-label="Pages (number keys 1 to 7)">
+    <button id="tab-people" class="tab" role="tab" type="button" tabindex="-1" aria-selected="true" aria-controls="panel-people" aria-keyshortcuts="1"><span class="tab-k" aria-hidden="true">1</span><span class="tab-name">People</span><span class="tab-n" id="count-people"></span></button>
+    <button id="tab-deadlines" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-deadlines" aria-keyshortcuts="2"><span class="tab-k" aria-hidden="true">2</span><span class="tab-name">To do</span><span class="tab-n" id="count-deadlines"></span></button>
+    <button id="tab-starred" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-starred" aria-keyshortcuts="3"><span class="tab-k" aria-hidden="true">3</span><span class="tab-name">Starred</span><span class="tab-n" id="count-starred"></span></button>
+    <button id="tab-status" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-status" aria-keyshortcuts="4"><span class="tab-k" aria-hidden="true">4</span><span class="tab-name">Status</span><span class="tab-n" id="count-status"></span></button>
+    <span class="side-sep" aria-hidden="true"></span>
+    <button id="tab-new" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-new" aria-keyshortcuts="5"><span class="tab-k" aria-hidden="true">5</span><span class="tab-name">New</span><span class="tab-n" id="count-new"></span></button>
+    <button id="tab-coverage" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-coverage" aria-keyshortcuts="6"><span class="tab-k" aria-hidden="true">6</span><span class="tab-name">Coverage</span><span class="tab-n" id="issues" hidden></span></button>
+    <span class="side-sep" aria-hidden="true"></span>
+    <button id="tab-you" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-you" aria-keyshortcuts="7"><span class="tab-k" aria-hidden="true">7</span><span class="tab-name">You</span><span class="tab-n" id="count-you"></span></button>
+  </div>
+  <div class="side-foot"><button id="help-open" class="plain" type="button">? keys</button></div>
+</nav>
+<div class="app">
 <header class="top">
-  <div class="headline" data-tb-row="0">
-    <span class="brand">atlr</span>
-    <span id="updated" class="dim"></span>
-    <span id="disk-note" class="disk-note" role="status" hidden></span>
-    <span id="msg" class="msg" role="status" aria-live="polite"></span>
-    <span class="head-tools">
+  <div class="toolbar" id="toolbar" data-tb-row="1" role="toolbar" aria-label="Search, sort and toggles">
+    <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search: name, topic, paper, note" aria-label="Search" aria-describedby="search-example"><span id="search-example" class="search-example">e.g. <span class="ex-q">neuro imaging</span><span class="ex-more"> · both words</span></span></label>
+    <button id="sort" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort">sort</button>
+    <button id="tier" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Fit tier filter" hidden>fit</button>
+    <button id="pin" class="toggle tb" type="button" aria-pressed="true"></button>
+    <button id="talks" class="toggle tb" type="button" aria-pressed="false" hidden></button>
+    <span class="bar-right">
+      <span id="disk-note" class="disk-note" role="status" hidden></span>
       <button id="unreadable-export" class="plain tb warn" type="button" hidden>export unreadable</button>
       <button id="retry-sync" class="plain tb warn" type="button" hidden>retry server</button>
       <button id="start-fresh" class="plain tb warn" type="button" hidden>start fresh</button>
-      <button id="issues" class="plain tb" type="button" hidden></button>
-      <button id="export" class="plain tb" type="button">export</button>
-      <button id="import" class="plain tb" type="button">import</button>
+      <button id="more" class="menu-btn tb more" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="More: export, import, add entry, appearance">⋯</button>
+      <button id="export" type="button" hidden>export</button>
+      <button id="import" type="button" hidden>import</button>
       <input id="import-file" type="file" accept=".json,application/json" hidden>
-      <button id="add-entry" class="plain tb" type="button">+ add entry</button>
-      <button id="help-open" class="plain tb" type="button">? keys</button>
+      <button id="add-entry" type="button" hidden>+ add entry</button>
     </span>
   </div>
-  <div class="toolbar" id="toolbar" data-tb-row="1" role="toolbar" aria-label="Views and tools">
-    <div class="tabs" role="tablist" aria-label="Pages (number keys 1 to 6)">
-      <button id="tab-people" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="true" aria-controls="panel-people" aria-keyshortcuts="1"><span class="tab-k" aria-hidden="true">1</span> People <span class="tab-n" id="count-people"></span></button>
-      <button id="tab-deadlines" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-deadlines" aria-keyshortcuts="2"><span class="tab-k" aria-hidden="true">2</span> Deadlines <span class="tab-n" id="count-deadlines"></span></button>
-      <button id="tab-starred" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-starred" aria-keyshortcuts="3"><span class="tab-k" aria-hidden="true">3</span> Starred <span class="tab-n" id="count-starred"></span></button>
-      <button id="tab-status" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-status" aria-keyshortcuts="4"><span class="tab-k" aria-hidden="true">4</span> Status <span class="tab-n" id="count-status"></span></button>
-      <span class="vsep" aria-hidden="true"></span>
-      <button id="tab-new" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-new" aria-keyshortcuts="5"><span class="tab-k" aria-hidden="true">5</span> New <span class="tab-n" id="count-new"></span></button>
-      <button id="tab-coverage" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-coverage" aria-keyshortcuts="6"><span class="tab-k" aria-hidden="true">6</span> Coverage</button>
-    </div>
-    <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search names, topics, notes" aria-label="Search"></label>
-    <button id="sort" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort">sort</button>
-    <button id="pin" class="toggle tb" type="button" aria-pressed="true"></button>
-    <button id="talks" class="toggle tb" type="button" aria-pressed="false" hidden></button>
-  </div>
-  <div class="strip" id="lens-strip" data-tb-row="2" role="toolbar" aria-label="Topic filters"></div>
+  <div class="strip" id="lens-strip" data-tb-row="2" role="toolbar" aria-label="Smart filters"></div>
 </header>
 <main id="main">
   <div id="views" class="views">
@@ -52,10 +56,20 @@
     <section id="panel-status" class="panel" role="tabpanel" aria-labelledby="tab-status" hidden></section>
     <section id="panel-new" class="panel" role="tabpanel" aria-labelledby="tab-new" hidden></section>
     <section id="panel-coverage" class="panel" role="tabpanel" aria-labelledby="tab-coverage" hidden></section>
+    <section id="panel-you" class="panel" role="tabpanel" aria-labelledby="tab-you" hidden></section>
   </div>
   <aside id="detail" class="detail" aria-label="Details of the current row" hidden></aside>
 </main>
 <footer class="keys" id="keys" aria-hidden="true"></footer>
+</div>
+<div id="msg" class="msg" role="status" aria-live="polite"></div>
+<div id="jump" class="overlay jump-overlay" role="dialog" aria-modal="true" aria-label="Jump to a page, person or program" hidden>
+  <div class="dialog-box jump-box">
+    <input id="jump-input" type="text" role="combobox" aria-expanded="true" aria-controls="jump-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="jump to a page, person or program" aria-label="Jump to">
+    <div id="jump-list" class="jump-list" role="listbox" aria-label="Matches"></div>
+    <p class="jump-foot dim">↑↓ choose · Enter go · Esc close</p>
+  </div>
+</div>
 <div id="sr-say" class="sr-only" aria-live="polite"></div>
 <div id="menu" class="menu" role="listbox" hidden></div>
 <div id="entry" class="overlay" role="dialog" aria-modal="true" aria-labelledby="entry-heading" hidden>
@@ -76,50 +90,68 @@
   </form>
 </div>
 <div id="lens-dialog" class="overlay" role="dialog" aria-modal="true" aria-labelledby="lens-heading" hidden>
-  <form id="lens-form" class="dialog-box entry-box" novalidate>
-    <h2 id="lens-heading">New topic filter</h2>
-    <p class="dim lens-rule">A topic filter is a named list of topics; it narrows People to the people who work on them. Someone shows up when one of their own topic tags equals a topic or contains it as whole words (“qubits” hits “superconducting qubits”). Nothing else is counted.</p>
-    <label class="field"><span>name</span><input id="lens-name" type="text" autocomplete="off" maxlength="40"></label>
-    <label class="field"><span>topics</span><textarea id="lens-topics" rows="8" maxlength="2400" placeholder="one per line"></textarea></label>
+  <form id="lens-form" class="dialog-box entry-box lens-box" novalidate>
+    <h2 id="lens-heading">New smart filter</h2>
+    <p class="dim lens-rule">Type an interest; Claude suggests related terms. Someone shows up when any term appears, as whole words, in their topics, one-liner, paper titles, summary, lab page, title or department.</p>
+    <label class="field"><span>interest</span><input id="lens-interest" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="e.g. protein folding" aria-describedby="lens-source"></label>
+    <label class="field"><span>name</span><input id="lens-name" type="text" autocomplete="off" maxlength="40" placeholder="same as the interest"></label>
+    <div class="field" role="group" aria-labelledby="lens-terms-label"><span id="lens-terms-label">terms</span><div class="terms-box"><ul id="lens-terms" class="terms" aria-label="Terms"></ul><input id="lens-add" type="text" autocomplete="off" spellcheck="false" maxlength="400" placeholder="add a term" aria-label="Add a term (Enter adds; commas split)"></div></div>
+    <p id="lens-source" class="dim lens-source" aria-live="polite"></p>
     <p id="lens-error" class="msg error" role="alert"></p>
-    <p class="entry-actions"><button type="submit" class="plain">save</button> <button id="lens-delete" type="button" class="plain">delete filter</button> <button id="lens-cancel" type="button" class="plain">cancel</button> <span class="dim">Enter in the name or ⌘Enter saves · Esc cancels</span></p>
+    <p class="entry-actions"><button type="submit" class="plain">save</button> <button id="lens-delete" type="button" class="plain">delete filter</button> <button id="lens-cancel" type="button" class="plain">cancel</button> <span class="dim lens-keys">Enter: suggest terms · ⌫ removes one · ⌘Enter saves · Esc cancels</span></p>
+  </form>
+</div>
+<div id="you-dialog" class="overlay" role="dialog" aria-modal="true" aria-labelledby="you-heading" hidden>
+  <form id="you-form" class="dialog-box entry-box" novalidate>
+    <h2 id="you-heading">Edit</h2>
+    <p id="you-rule" class="dim lens-rule"></p>
+    <label class="field" id="you-name-field"><span id="you-name-label">name</span><input id="you-name" type="text" autocomplete="off" maxlength="120"></label>
+    <label class="field"><span id="you-text-label">text</span><textarea id="you-text" rows="10" maxlength="20000"></textarea></label>
+    <p id="you-error" class="msg error" role="alert"></p>
+    <p class="entry-actions"><button type="submit" class="plain">save</button> <button id="you-delete" type="button" class="plain">delete</button> <button id="you-cancel" type="button" class="plain">cancel</button> <span class="dim" id="you-keys">⌘Enter saves · Esc cancels</span></p>
   </form>
 </div>
 <div id="help" class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
   <div class="dialog-box help-box" tabindex="-1" id="help-box">
     <h2 id="help-title">Keys</h2>
     <dl>
-      <dt>↑ ↓</dt><dd>move between rows · ↑ on the first row stays there (/ or Esc reach the toolbar)</dd>
-      <dt>← →</dt><dd>move between cells, skipping empty ones; in links, each of lab, page, email is its own stop</dd>
-      <dt>x</dt><dd>star or unstar the current row; a starred row shows a plain x. The cursor stays put even if the row moves to the top.</dd>
-      <dt>⇧↑ ⇧↓</dt><dd>choose several rows: ⇧↑↓ or ⇧-click takes a range, ⌘-click adds or drops one row; a plain arrow or Esc clears the choice</dd>
-      <dt>Space · i</dt><dd>show or hide the details panel on the right; it follows the cursor</dd>
-      <dt>Enter</dt><dd>do what the cell says: the x column stars · a link opens · status advances · notes edits · “your x” shows those people · anything else opens the details</dd>
-      <dt>⌘⏎</dt><dd><b>open the link under the cursor in a background tab</b> (Ctrl+Enter elsewhere). The browser does this itself, so it always works; ⌘-click and middle-click do the same.</dd>
-      <dt>l</dt><dd>best effort: open the row's link (the cell's, else lab, else faculty page) from any cell. Usually a background tab, but the browser decides.</dd>
-      <dt>o</dt><dd>sort by the column the cursor is in; again reverses. Clicking a header does the same.</dd>
-      <dt>p</dt><dd>starred rows first (on) or sorted with the rest (off)</dd>
-      <dt>[ ] · 0 · e</dt><dd>previous / next topic filter · all (no filter) · edit the current filter (or make one)</dd>
-      <dt>1 – 6 · Tab</dt><dd>the pages, numbered on their tabs: 1 People · 2 Deadlines · 3 Starred · 4 Status · 5 New · 6 Coverage (⌘1–⌘6 in the Mac app) · Tab steps through them</dd>
-      <dt>j k</dt><dd>on Status: j ↓ next section, k ↑ previous; the rail on the left marks where you are · c copies the path on the row</dd>
-      <dt>s</dt><dd>advance the status (people: interested → emailed → replied; deadlines: planning → applied → interview → decision); the panel sets any stage directly</dd>
-      <dt>t</dt><dd>in Deadlines: also list talks on your topic filters (off by default)</dd>
-      <dt>n · d</dt><dd>write a note · not for me (greys the row and moves it to the bottom; nothing is hidden)</dd>
-      <dt>↩</dt><dd>a follow-up is due: you emailed and have no reply yet. The strip's “↩ N follow-ups due” lists them; the panel moves the date or turns it off</dd>
-      <dt>Status</dt><dd>People: blank → interested → emailed → replied. Deadlines: blank → planning → applied → interview → decision. Each change is dated.</dd>
-      <dt>/</dt><dd>search everything in the view (Enter or Esc returns to the table)</dd>
-      <dt>Esc</dt><dd>close a menu, then clear the chosen rows, then a “your x” filter, then the details panel, then go up to the toolbar</dd>
-      <dt>⌘Z ⇧⌘Z</dt><dd>undo / redo anything: stars, status, notes, sort, topic filter, search, imports</dd>
-      <dt>⌘C</dt><dd>with no text selected: chosen rows copy as a list (name — department — email — faculty page, one line each) · on a link or email, that address · anywhere else, the name. Edit › Copy in the Mac app does the same.</dd>
-      <dt>Home End</dt><dd>first / last row · PgUp PgDn jump 10 rows</dd>
-      <dt>Toolbar</dt><dd>← → between controls · ↑ ↓ between the toolbar rows · Enter activates · Esc back to the table</dd>
-      <dt>?</dt><dd>show or hide this sheet</dd>
+      <div><dt>↑ ↓</dt><dd>move between rows · ↑ on the first row stays there (/ reaches search, Esc the sidebar)</dd></div>
+      <div><dt>← →</dt><dd>move between cells, skipping empty ones; in links, each of lab, page, email is its own stop</dd></div>
+      <div><dt>x</dt><dd>star or unstar the current row; a starred row shows a plain x. The cursor stays put even if the row moves to the top.</dd></div>
+      <div><dt>⇧↑ ⇧↓</dt><dd>choose several rows: ⇧↑↓ or ⇧-click takes a range, ⌘-click adds or drops one row; a plain arrow or Esc clears the choice</dd></div>
+      <div><dt>Space · i</dt><dd>show or hide the details panel on the right; it follows the cursor</dd></div>
+      <div><dt>Enter</dt><dd>do what the cell says: the x column stars · a link opens · status advances · notes edits · “your x” shows those people · anything else opens the details</dd></div>
+      <div><dt>⌘⏎</dt><dd><b>open the link under the cursor in a background tab</b> (Ctrl+Enter elsewhere). The browser does this itself, so it always works; ⌘-click and middle-click do the same.</dd></div>
+      <div><dt>l</dt><dd>best effort: open the row's link (the cell's, else lab, else faculty page) from any cell. Usually a background tab, but the browser decides.</dd></div>
+      <div><dt>o</dt><dd>sort by the column the cursor is in; again reverses. Clicking a header does the same.</dd></div>
+      <div><dt>p</dt><dd>starred rows first (on) or sorted with the rest (off)</dd></div>
+      <div><dt>[ ] · 0 · e</dt><dd>previous / next smart filter · all (no filter) · edit the current filter (or make one)</dd></div>
+      <div><dt>1 – 7</dt><dd>the pages, numbered in the sidebar: 1 People · 2 To do · 3 Starred · 4 Status · 5 New · 6 Coverage · 7 You (⌘1–⌘7 in the Mac app)</dd></div>
+      <div><dt>You (7)</dt><dd>j k sections · ↑↓ rows · Enter edits the row, or shows that fit tier in People · n adds an interest or a story (in that section) · ⌘Enter saves in the editor. The toolbar's “fit” menu narrows People, Starred and To do to core, maybe or off-topic; off-topic rows only sink, and nothing is hidden unless you pick a tier.</dd></div>
+      <div><dt>⌘↑ ⌘↓</dt><dd>previous / next page in the sidebar, from anywhere but a text box</dd></div>
+      <div><dt>⌘K</dt><dd>jump to a page, a person or a program by typing part of its name (letters in order are enough: “vnktr” finds Venkataraman) · ↑↓ choose · Enter goes there</dd></div>
+      <div><dt>j k</dt><dd>on Status: j ↓ next section, k ↑ previous; the rail on the left marks where you are · c copies the path on the row</dd></div>
+      <div><dt>s</dt><dd>advance the status (people: interested → emailed → replied; programs: planning → applied → interview → decision); in To do, applications move not started → working → submitted → result and professors drafted → sent → replied; the panel sets any stage directly</dd></div>
+      <div><dt>t</dt><dd>in To do: also list talks on your smart filters (off by default)</dd></div>
+      <div><dt>c · f</dt><dd>in To do: c marks a To do row done (again brings it back) · f opens the application's real form in a background tab</dd></div>
+      <div><dt>n · d</dt><dd>write a note · not for me (greys the row and moves it to the bottom; nothing is hidden)</dd></div>
+      <div><dt>↩</dt><dd>a follow-up is due: you emailed and have no reply yet. The strip's “↩ N follow-ups due” lists them; the panel moves the date or turns it off</dd></div>
+      <div><dt>Status</dt><dd>People: blank → interested → emailed → replied. Programs: blank → planning → applied → interview → decision. Each change is dated.</dd></div>
+      <div><dt>/</dt><dd>search everything in the view (Enter or Esc returns to the table)</dd></div>
+      <div><dt>Esc</dt><dd>close a menu, then clear the chosen rows, then a “your x” filter, then the details panel, then go up to the current page in the sidebar</dd></div>
+      <div><dt>⌘Z ⇧⌘Z</dt><dd>undo / redo anything: stars, status, notes, sort, smart filter, search, imports</dd></div>
+      <div><dt>⌘C</dt><dd>with no text selected: chosen rows copy as a list (name — department — email — faculty page, one line each) · on a link or email, that address · anywhere else, the name. Edit › Copy in the Mac app does the same.</dd></div>
+      <div><dt>Home End</dt><dd>first / last row · PgUp PgDn jump 10 rows</dd></div>
+      <div><dt>Toolbar</dt><dd>← → between controls (← from search reaches the sidebar) · ↑ ↓ between the toolbar rows · Enter activates · ⋯ holds export, import, + add entry and appearance (follow macOS, light or dark) · Esc back to the table</dd></div>
+      <div><dt>Sidebar</dt><dd>j k or ↑ ↓ change the page and stay in the sidebar · → the toolbar · Enter or Esc the table</dd></div>
+      <div><dt>?</dt><dd>show or hide this sheet</dd></div>
     </dl>
-    <p class="dim">Colour means one thing each: red with ! is a confirmed deadline within 7 days you have not applied to; green with ✓ is good news (welcomes undergrads, replied, 1st-years eligible). Stars, statuses, notes and topic filters are saved only in this browser (or the local server's file when served by <code>atelier</code>). Export / import backs them up.</p>
+    <p class="dim">Colour means one thing each, always with words: red “closing soon” is one of your To do or Applications items due within 14 days, or a strong pick closing that soon; red “follow-up due” is an email to follow up; yellow “worth a look” is one of Claude's picks; green with ✓ is good news (welcomes undergrads, replied, 1st-years eligible). Stars, statuses, notes and smart filters are saved only in this browser (or the local server's file when served by <code>atelier</code>). Export / import backs them up.</p>
     <p class="dim">Esc or ? closes.</p>
   </div>
 </div>
 <script src="data.js"></script>
+<script src="smart.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

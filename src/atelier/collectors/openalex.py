@@ -31,6 +31,7 @@ from typing import Any
 
 import httpx
 
+from atelier.collectors.faculty import normalized_name
 from atelier.models import Enrichment, Opportunity, OppType, SourceFailure, make_opportunity
 
 BASE_URL = "https://api.openalex.org"
@@ -547,4 +548,126 @@ def apply_author_stats(items: list[Opportunity], stats: AuthorStats) -> list[Opp
             citations=sum(cites) if cites else None,
         )
         out.append(replace(item, extras=extras))
+    return out
+
+
+# ---- recent works per person (researchers-only view) ----------------------------------------
+
+
+def _name_tokens(name: str) -> tuple[str, str] | None:
+    """(first, last) of a name: degrees after a comma, parentheses, punctuation and middle
+    initials dropped, case and accents folded (``faculty.normalized_name``)."""
+    tokens = normalized_name(name.split(",")[0]).split()
+    return (tokens[0], tokens[-1]) if len(tokens) >= 2 else None
+
+
+def _same_person(want: tuple[str, str], name: object) -> bool:
+    """Same last name and the same first name, or a first initial that agrees."""
+    got = _name_tokens(name) if isinstance(name, str) else None
+    if got is None or got[1] != want[1]:
+        return False
+    a, b = sorted((got[0], want[0]), key=len)
+    return a == b or (len(a) == 1 and b.startswith(a))
+
+
+def _recent(record: dict[str, Any], since_year: int) -> int:
+    rows = record.get("counts_by_year")
+    if not isinstance(rows, list):
+        return 0
+    return sum(
+        n
+        for r in rows
+        if isinstance(r, dict)
+        and isinstance(y := r.get("year"), int)
+        and y >= since_year
+        and (n := _count(r.get("works_count"))) is not None
+    )
+
+
+def _author_search(client: httpx.Client, name: str) -> list[Any]:
+    """The /authors records named like ``name`` with a UChicago affiliation."""
+    params = {
+        "search": name,
+        "filter": f"affiliations.institution.id:{'|'.join(UCHICAGO_INSTITUTION_IDS)}",
+        "select": "id,display_name,counts_by_year",
+        "per-page": "10",
+    }
+    failure: SourceFailure | None = None  # raised unchained, as in _fetch_page
+    try:
+        resp = client.get(f"{BASE_URL}/authors", params=params)
+        resp.raise_for_status()
+        body = _as_dict(resp.json(), "body")
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        failure = (_RateLimited if status == 429 else SourceFailure)(
+            f"openalex: HTTP {status} for an author search"
+        )
+    except httpx.HTTPError as exc:
+        failure = _fail(f"author search failed: {redact(str(exc))}")
+    except ValueError:
+        failure = _fail("invalid JSON for an author search")
+    if failure is not None:
+        raise failure
+    return _as_list(body.get("results"), "results")
+
+
+def recent_work_counts(
+    client: httpx.Client,
+    people: Mapping[str, tuple[str, Sequence[str]]],
+    *,
+    since_year: int,
+    warnings: list[str],
+) -> dict[str, int | None]:
+    """OpenAlex works from ``since_year`` on, per person key. ``people`` maps a key to the
+    person's name and their OpenAlex author URLs. With author URLs the records are fetched in
+    batches; otherwise one UChicago-filtered author search per person, summing the records
+    with the same name (OpenAlex splits people). None means unknown: the lookup failed, or
+    the search found UChicago authors but none with this name (a name variant). A search
+    with no UChicago author at all gives 0. After HTTP 429 nothing more is requested; all
+    failures give one warning."""
+    out: dict[str, int | None] = {key: None for key in people}
+    linked = {k: urls for k, (_, urls) in people.items() if urls}
+    if linked:
+        notes: list[str] = []
+        records = {
+            r["id"]: r
+            for r in _author_records(
+                client,
+                [u for urls in linked.values() for u in urls],
+                "id,counts_by_year",
+                notes,
+                "recent works",
+            )
+        }
+        warnings += notes
+        for key, urls in linked.items():
+            found = [records[u] for u in urls if u in records]
+            if found:
+                out[key] = sum(_recent(r, since_year) for r in found)
+    errors: list[str] = []
+    wanted = {k: (n, t) for k, (n, urls) in people.items() if not urls and (t := _name_tokens(n))}
+    limited = False
+    for key, (name, want) in wanted.items():
+        if limited:
+            break
+        try:
+            found = _author_search(client, " ".join(name.split(",")[0].split()))
+        except _RateLimited as exc:
+            errors.append(str(exc))
+            limited = True
+            continue
+        except SourceFailure as exc:
+            errors.append(str(exc))
+            continue
+        mine = [
+            r for r in found if isinstance(r, dict) and _same_person(want, r.get("display_name"))
+        ]
+        if mine:
+            out[key] = sum(_recent(r, since_year) for r in mine)
+    if errors:
+        stop = "; stopped after the rate limit" if limited else ""
+        warnings.append(
+            f"OpenAlex recent works: {len(errors)} of {len(wanted)} author searches failed "
+            f"(first: {errors[0]}){stop}"
+        )
     return out

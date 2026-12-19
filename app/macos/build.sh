@@ -39,7 +39,8 @@ fi
 
 echo "compiling atlr ($TARGET)"
 swiftc -O -swift-version 6 -target "$TARGET" ${OVERLAY[@]+"${OVERLAY[@]}"} -framework AppKit -framework WebKit \
-  "$HERE/main.swift" -o "$APP/Contents/MacOS/atlr"
+  -framework UserNotifications -framework Carbon \
+  "$HERE/main.swift" "$HERE/Logic.swift" "$HERE/Site.swift" "$HERE/Notifier.swift" "$HERE/QuickAdd.swift" -o "$APP/Contents/MacOS/atlr"
 
 echo "drawing the icon"
 swiftc -O -target "$TARGET" ${OVERLAY[@]+"${OVERLAY[@]}"} -framework AppKit "$HERE/icon.swift" -o "$BUILD/makeicon"

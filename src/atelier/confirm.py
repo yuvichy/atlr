@@ -140,6 +140,14 @@ def _window(text: str, span: tuple[int, int], a: int, b: int, limit: int = 300) 
     return text[start:end].strip()
 
 
+def _trim(quote: str, end: int, tail: int = 40) -> str:
+    """``quote`` cut a little after its date (``end`` characters in), at a word boundary."""
+    if len(quote) <= end + tail:
+        return quote
+    cut = quote.find(" ", end + tail)
+    return quote[:cut] if cut > 0 else quote
+
+
 def _sentence_at(
     text: str, a: int, b: int, spans: list[tuple[int, int]], *, start: int | None = None
 ) -> str:
@@ -183,6 +191,7 @@ _DATE_FORMS = re.compile(
     r"|\b(?P<m4>\d{1,2})/(?P<d4>\d{1,2})/(?P<y4>20\d\d)\b",
     re.IGNORECASE,
 )
+MAX_PAST_DAYS = 120  # a page whose only date is older than this does not close the item
 MAX_INFERRED_DAYS = 300  # a date without a year more than this far ahead is not trusted
 
 
@@ -269,9 +278,8 @@ def scan_deadlines(text: str, today: date) -> Scan:
                 scan.maybe = True
             else:
                 # from the cue on: a heading before it has no sentence end of its own
-                scan.strong.setdefault(
-                    day, _sentence_at(text, cue.start(), end, spans, start=cue.start())
-                )
+                quote = _sentence_at(text, cue.start(), end, spans, start=cue.start())
+                scan.strong.setdefault(day, _trim(quote, end - cue.start()))
             break
     for start, end, _ in dates:
         sentence = _sentence_at(text, start, end, spans)
@@ -306,6 +314,11 @@ _ALL_YEARS = re.compile(
     r"\b(?:open\s+to\s+(?:all\s+)?(?:current\s+)?(?:uchicago\s+)?undergraduates?"
     r"|all\s+(?:uchicago\s+)?undergraduates?\s+(?:are\s+)?(?:eligible|welcome|encouraged)"
     r"|undergraduates?\s+of\s+all\s+(?:class\s+)?years|(?:any|all)\s+class\s+years?)\b",
+    re.IGNORECASE,
+)
+# "both US citizens and non-US citizens are eligible": open to everyone, not a US-only limit
+_BOTH = re.compile(
+    r"non-?\s*U\.?S\.?[^.]{0,40}\b(?:are\s+)?(?:eligible|welcome)\b(?![^.]{0,20}\bnot\b)",
     re.IGNORECASE,
 )
 _NEGATED = re.compile(r"\b(?:not|n't|no|never|except|other\s+than)\b", re.IGNORECASE)
@@ -359,7 +372,12 @@ def code_facts(text: str) -> list[Fact]:
     for tag in whole:
         for span, tags in owned:
             if tag in tags:
-                facts.append(Fact(_kind(tag), tag, _window(text, span, span[0], span[1]), "code"))
+                quote = _window(text, span, span[0], span[1])
+                if _kind(tag) == "major":
+                    break  # the major reading is too loose to show as a limit
+                if _kind(tag) == "citizenship" and _BOTH.search(quote):
+                    tag = "open to international students"
+                facts.append(Fact(_kind(tag), tag, quote, "code"))
                 break
     return facts
 
@@ -607,8 +625,9 @@ def read_text(
             closed = closed or ai.closed
             facts += [f for f in ai.facts if f.kind not in kinds]
     if deadline is None and scan.strong and not upcoming:  # only past dates
-        deadline = max(scan.strong)
-        quote, by = scan.strong[deadline], "code"
+        latest = max(scan.strong)
+        if (today - latest).days <= MAX_PAST_DAYS:  # an old date is a past cycle, not news
+            deadline, quote, by = latest, scan.strong[latest], "code"
     if deadline is not None and deadline >= today:
         closed = None  # the page shows an open cycle
     first, first_quote = first_year_of(facts)

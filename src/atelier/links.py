@@ -79,6 +79,7 @@ import httpx
 from atelier.challenge import challenge_page
 from atelier.collectors.fetch import USER_AGENT
 from atelier.models import Enrichment, LabProfile, Opportunity, OppType, Quote
+from atelier.netguard import Addresses, safe_url
 from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.tls import ssl_context
 
@@ -304,6 +305,7 @@ class LinkChecker:
         clock: Callable[[], float] = time.monotonic,
         resolve: Callable[[str], bool] = _resolves,
         deadline: float = CHECK_SECONDS,
+        addresses: Addresses | None = None,
     ) -> None:
         self._client = client
         self._delay = host_delay
@@ -311,6 +313,7 @@ class LinkChecker:
         self._clock = clock
         self._resolve = resolve
         self._deadline = deadline
+        self._addresses = addresses
         self._last: dict[str, float] = {}
         self._unresolved: set[str] = set()
         self._paused: dict[str, date] = {}  # rate-limited hosts: skipped for the rest of the run
@@ -355,6 +358,8 @@ class LinkChecker:
         Raises LinkCheckAborted when DNS fails for the probe hosts too (offline)."""
         current, same_site, started = url, True, self._clock()
         for _ in range(MAX_HOPS + 1):
+            if not safe_url(current, any_port=True, addresses=self._addresses):
+                return LinkResult("unknown", today, note="non-public address")
             host = urlsplit(current).hostname or ""
             if host in self._unresolved:
                 return LinkResult("broken", today, note=f"DNS: {host} not resolved")
@@ -487,6 +492,7 @@ def check_links(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     resolve: Callable[[str], bool] = _resolves,
+    addresses: Addresses | None = None,
 ) -> LinkCache:
     """Check the due links (see the module docstring) and return the cache for the links the
     items show now (links no longer shown are dropped). Offline (no server answered, or DNS
@@ -501,7 +507,14 @@ def check_links(
         return (1, r.checked, position[url])
 
     due = _interleave(sorted((u for u in urls if _due(cache.get(u), today)), key=priority))
-    checker = LinkChecker(client, host_delay=host_delay, sleep=sleep, clock=clock, resolve=resolve)
+    checker = LinkChecker(
+        client,
+        host_delay=host_delay,
+        sleep=sleep,
+        clock=clock,
+        resolve=resolve,
+        addresses=addresses,
+    )
     start = clock()
     found: LinkCache = {}
     try:

@@ -13,8 +13,14 @@ write the site):
    to the steps below through ``BrowserPages``), faculty directories (``collect_faculty``), OpenAlex labs (``collect_labs``), link
    publications, contacts for OpenAlex-only people (``enrich_contacts``), public pages
    (``collect_public``), the listserv inbox (``read_inbox`` + ``extract_from_page``), AI
-   extraction of hint-less pages and AI discovery (with the CCRF pages as places);
-2. ``merge_duplicates`` (by id, URL and same-site title), the faculty check for people found
+   extraction of hint-less pages and AI discovery (with the CCRF pages as places), then the
+   curated opportunity catalogue (``opportunities.toml``, ``atelier.catalogue``) with its page
+   check (a few official pages re-read politely per run; changed pages are flagged) and the
+   AISafety.com feeds (``collectors.aisafety``; switched on in the catalogue);
+2. ``merge_duplicates`` (by id, URL and same-site title), then ``fold_into_catalogue`` (copies of
+   catalogued programs, by site or organisation plus a fuzzy name) and ``fold_cycles`` (an
+   undated listing folded into its next cycle, cohorts of one application into one; both
+   counted on the coverage panel as "Opportunity dedupe"), the faculty check for people found
    only through OpenAlex (``check_people``: merged into a people-page record, kept as listed
    or unverified, or hidden into ``data/openalex_unmatched.json``), own program pages read for a
    missing deadline and eligibility tags (``follow_program_pages``; AI items from a listing
@@ -37,7 +43,7 @@ write the site):
    faculty directory read), so an offline run leaves the next full run due.
 
 The light refresh re-reads only the public program pages (``collect_public``: no OpenAlex, no
-directories, no AI), updates the deadlines of items it finds again, adds new ones, recomputes
+directories, no AI) and the local catalogue (edits show at once; no page check), updates the deadlines of items it finds again, adds new ones, recomputes
 placeholders and status, runs the link check (so links are re-checked about weekly between
 full runs) and regenerates the site. A profile backfill applies cached link results only.
 
@@ -61,14 +67,26 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from atelier.catalogue import (
+    DEFAULT_OPP_TYPES,
+    Catalogue,
+    catalogue_items,
+    load_catalogue,
+    refresh_entry,
+    typed,
+)
+from atelier.catalogue import SOURCE_NAME as CATALOGUE_SOURCE
+from atelier.collectors.aisafety import FEEDS, collect_aisafety
 from atelier.collectors.browser import (
     PAGES_FILE,
     QUEUE_FILE,
     BrowserPages,
     BrowserStep,
     health_line,
+    queue_contact_pages,
     registry_urls,
     saved_pages,
+    stored_contact_pages,
 )
 from atelier.collectors.discovery import (
     CCRF_HOST,
@@ -94,6 +112,8 @@ from atelier.collectors.openalex import (
     collect_labs,
     source_name,
 )
+from atelier.collectors.page_check import LABEL as PAGE_CHECK_LABEL
+from atelier.collectors.page_check import changed_pages, check_pages, load_checks, save_checks
 from atelier.collectors.profiles import (
     BACKFILL_WARNING,
     ProfileCache,
@@ -113,7 +133,9 @@ from atelier.collectors.public import (
     enrich_contacts,
     load_sources,
 )
+from atelier.dedupe import fold_cycles, fold_into_catalogue
 from atelier.enrich.connections import apply_connections
+from atelier.enrich.contacts import CONTACTS_FILE, load_contacts, read_contacts, save_contacts
 from atelier.enrich.digest import LABEL as DIGEST_LABEL
 from atelier.enrich.digest import digest_people
 from atelier.enrich.grants import collect_grants
@@ -140,8 +162,17 @@ from atelier.models import (
     from_snapshot,
 )
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
-from atelier.profile import Profile, load_profile
+from atelier.profile import Profile, Researchers, load_profile
 from atelier.rank import rank, unverified
+from atelier.recommend import LABEL as RECOMMEND_LABEL
+from atelier.recommend import annotate, load_recommend
+from atelier.researchers import (
+    NON_RESEARCH_FILE,
+    lookup_works,
+    mark_research,
+    researchers_only,
+    save_non_research,
+)
 from atelier.server import corrupt_tracking_files
 from atelier.site import write_site
 from atelier.state import (
@@ -157,6 +188,7 @@ from atelier.state import (
 ROOT = Path(__file__).resolve().parents[2]
 FULL_INTERVAL_DAYS = 14
 AI_SOURCE = "AI discovery"
+DEDUPE_UNIT = "Opportunity dedupe"
 INBOX_SOURCE = "Listserv inbox"
 DSI_HOST = "datascience.uchicago.edu"
 MAX_CONSECUTIVE_AI_FAILURES = 2
@@ -198,6 +230,9 @@ FULL_STEPS = (
     "collect: listserv inbox",
     "collect: AI extraction of hint-less pages",
     "collect: AI discovery",
+    "collect: opportunity catalogue",
+    "check: catalogue pages",
+    "collect: AISafety.com feeds",
     "merge duplicates",
     "check: OpenAlex-only people are UChicago faculty",
     "program pages (deadlines, eligibility)",
@@ -209,6 +244,7 @@ FULL_STEPS = (
     "enrich: connections",
     "enrich: digest",
     "enrich: prestige",
+    "enrich: contacts and research activity",
     "rank (with profiles and enrichment)",
     "carry over",
     "placeholders",
@@ -220,6 +256,7 @@ FULL_STEPS = (
 )
 LIGHT_STEPS = (
     "light: re-check program pages",
+    "light: opportunity catalogue",
     "light: update deadlines",
     "placeholders",
     "rank",
@@ -254,6 +291,11 @@ class Paths:
     links: Path
     browser_pages: Path
     openalex_unmatched: Path
+    contacts: Path
+    non_research: Path
+    opportunities: Path
+    recommend: Path
+    page_checks: Path
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -275,6 +317,11 @@ class Paths:
             links=root / "data" / "links.json",
             browser_pages=root / PAGES_FILE,
             openalex_unmatched=root / "data" / "openalex_unmatched.json",
+            contacts=root / CONTACTS_FILE,
+            non_research=root / NON_RESEARCH_FILE,
+            opportunities=root / "opportunities.toml",
+            recommend=root / "recommend.toml",
+            page_checks=root / "data" / "page_checks.json",
         )
 
 
@@ -588,7 +635,12 @@ def _site_items(
 ) -> list[Opportunity]:
     """The items as the site shows them: cached link results applied (``apply_links``). A
     corrupt cache is moved aside with a warning; an unreadable one (OSError) becomes the
-    failed step "Link results" and the site is written without link results."""
+    failed step "Link results" and the site is written without link results. Then the
+    recommendations and chosen applications of ``recommend.toml`` (``atelier.recommend``;
+    site-only fields, never saved in the state); a broken file is the failed step
+    "Recommendations" and the site is written without them. Every opportunity without a type
+    gets one inferred from the catalogue's ``[opp_types]`` (``catalogue.typed``); a broken
+    catalogue (already reported by the run) falls back to the default types."""
     no_cache: LinkCache = {}
     cache, _ = _guard(
         "Link results",
@@ -597,7 +649,44 @@ def _site_items(
         failed,
         warnings,
     )
-    return apply_links(items, cache)
+    catalogue = load_opportunities(paths, [], []) if paths.opportunities.exists() else None
+    types = catalogue.opp_types if catalogue is not None else DEFAULT_OPP_TYPES
+    linked = _researchers_only(
+        paths, typed(apply_links(items, cache), types), today, failed, warnings
+    )
+    if not paths.recommend.exists():
+        return linked
+    rec, _ = _guard(
+        RECOMMEND_LABEL, lambda: load_recommend(paths.recommend), None, failed, warnings
+    )
+    if rec is None:
+        return linked
+    return annotate(linked, rec, today, warnings=warnings)
+
+
+def _researchers_only(
+    paths: Paths, items: list[Opportunity], today: date, failed: list[str], warnings: list[str]
+) -> list[Opportunity]:
+    """The site's people minus those marked not research-active (``[researchers]
+    only_active``), who are written to ``data/non_research_faculty.json``; tracked people
+    always stay. Any failure (an unreadable profile, a write error) shows everyone."""
+
+    def split() -> list[Opportunity]:
+        config = load_profile(paths.profile).researchers
+        tracked = tracked_ids(paths.tracking, [])
+        kept, moved = researchers_only(items, tracked, config, warnings)
+        if config.only_active:
+            save_non_research(paths.non_research, moved, today, config)
+        if moved:
+            warnings.append(
+                f"Researchers only: {len(moved)} people with no research signal are not shown "
+                f"(listed in {NON_RESEARCH_FILE}; set [researchers] only_active = false to "
+                "show them)"
+            )
+        return kept
+
+    kept, _ = _guard("Researchers only", split, items, failed, warnings)
+    return kept
 
 
 @dataclass
@@ -915,6 +1004,64 @@ def _collect_ai(run: _Run, hintless: list[Source]) -> None:
         _add(run.failed, AI_SOURCE)
 
 
+def load_opportunities(paths: Paths, failed: list[str], warnings: list[str]) -> Catalogue | None:
+    """The opportunity catalogue, or None: no ``opportunities.toml`` (not an error) or an
+    unreadable or invalid one (the failed source ``Opportunity catalogue`` plus a warning)."""
+    if not paths.opportunities.exists():
+        return None
+    catalogue, _ = _guard(
+        CATALOGUE_SOURCE, lambda: load_catalogue(paths.opportunities), None, failed, warnings
+    )
+    return catalogue
+
+
+def _collect_catalogue(run: _Run) -> Catalogue | None:
+    """The curated catalogue's items, marked where the page check saw the official page
+    change (a few due pages re-read per run through the polite fetcher; ``page_check``)."""
+    run.step(FULL_STEPS[9])
+    catalogue = load_opportunities(run.paths, run.failed, run.warnings)
+    run.step(FULL_STEPS[10])
+    if catalogue is None:
+        if CATALOGUE_SOURCE in run.failed:
+            run.unavailable.add(CATALOGUE_SOURCE)  # last run's items are carried over
+        return None
+    known = load_checks(run.paths.page_checks, warnings=run.warnings)
+    loaded = catalogue
+
+    def check() -> dict[str, date]:
+        found = check_pages(
+            lambda url: run.page(PAGE_CHECK_LABEL, url), loaded, known, run.env.today
+        )
+        save_checks(run.paths.page_checks, found)
+        return changed_pages(found)
+
+    changed, _ = _guard(PAGE_CHECK_LABEL, check, changed_pages(known), run.failed, run.warnings)
+    run.items += catalogue_items(catalogue, run.env.today, changed=changed)
+    return catalogue
+
+
+def _collect_feeds(run: _Run, catalogue: Catalogue | None) -> None:
+    """The AISafety.com feeds (``[feeds] aisafety = true`` in the catalogue): each feed is its
+    own source, so a failed one has its items carried over."""
+    run.step(FULL_STEPS[11])
+    if catalogue is None or not catalogue.aisafety_feed:
+        return
+    nothing: tuple[list[Opportunity], list[str], list[Coverage]] = ([], [], [])
+    (found, failed, coverage), ok = _guard(
+        "AISafety.com feeds",
+        lambda: collect_aisafety(run.page, run.env.today),
+        nothing,
+        run.failed,
+        run.warnings,
+    )
+    if not ok:
+        failed = [f.source for f in FEEDS]
+    run.items += found
+    _add(run.failed, *failed)
+    run.unavailable.update(failed)
+    run.coverage += coverage
+
+
 def _count_people(run: _Run, source: Source, found: list[Opportunity]) -> None:
     """A browser-read directory's coverage row gets the number of people the AI extracted."""
     people = sum(i.type is OppType.LAB for i in found)
@@ -947,7 +1094,7 @@ def _check_faculty(run: _Run, previous: list[Opportunity]) -> None:
     last-known-institution lookup is skipped after an OpenAlex rate limit (last run's verdicts
     stand in). If the check itself crashes, the items pass unchanged and ``hide_unchecked``
     hides every unchecked OpenAlex-only person after carry-over."""
-    run.step(FULL_STEPS[10])
+    run.step(FULL_STEPS[13])
     config = run.profile.faculty_check
     run.tracked = tracked_ids(run.paths.tracking, run.warnings)
     urls = needs_institutions(run.items, run.author_works, config)
@@ -1034,7 +1181,8 @@ def _sweep_succeeded(run: _Run) -> bool:
         return s.automation == "auto" and not s.gated
 
     if any(s.kind is OppType.LAB and fetchable(s) for s in run.sources):
-        return any(row.status == "ok" for row in run.coverage)
+        others = {DEDUPE_UNIT, *(f.source for f in FEEDS)}
+        return any(row.status == "ok" and row.unit not in others for row in run.coverage)
     parsed = [
         s.name
         for s in run.sources
@@ -1045,7 +1193,7 @@ def _sweep_succeeded(run: _Run) -> bool:
 
 def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
     env, today = run.env, run.env.today
-    run.step(FULL_STEPS[15])
+    run.step(FULL_STEPS[18])
     if run.rate_limited:
         run.warnings.append(
             "OpenAlex: rate limit or daily budget hit earlier this run; author stats skipped "
@@ -1063,7 +1211,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         )
         run.items = apply_author_stats(run.items, stats)
 
-    run.step(FULL_STEPS[16])
+    run.step(FULL_STEPS[19])
     items = run.items
     run.items, _ = _guard(
         "NSF/NIH grants",
@@ -1073,7 +1221,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[17])
+    run.step(FULL_STEPS[20])
     # Connections read item status (upcoming talks, open programs): compute it first; the
     # final status is recomputed after carry-over.
     items = run.items
@@ -1085,7 +1233,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[18])
+    run.step(FULL_STEPS[21])
     items, before = run.items, cache
     (run.items, cache), _ = _guard(
         "Digest",
@@ -1103,12 +1251,63 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[19])
+    run.step(FULL_STEPS[22])
     items = run.items
     run.items, _ = _guard(
         "Prestige", lambda: apply_prestige(items), items, run.failed, run.warnings
     )
     return cache
+
+
+def _contacts_step(
+    paths: Paths,
+    env: Env,
+    fetcher: Fetcher,
+    config: Researchers,
+    items: list[Opportunity],
+    warnings: list[str],
+    *,
+    openalex_ok: bool,
+) -> list[Opportunity]:
+    """Contacts from profile pages, OpenAlex recent works, then the research signal; cached
+    in ``data/contacts.json``. Bot-walled profile pages join the unblock queue."""
+    cache = load_contacts(paths.contacts, today=env.today, warnings=warnings)
+    found, cache, blocked = read_contacts(
+        fetcher,
+        items,
+        cache,
+        env.today,
+        config=config,
+        warnings=warnings,
+        stored=stored_contact_pages(paths.browser_pages, env.today),
+    )
+    if openalex_ok:
+        cache = lookup_works(env.openalex, found, cache, config, env.today, warnings=warnings)
+    else:
+        warnings.append("OpenAlex: rate limit hit earlier this run; recent works skipped")
+    save_contacts(paths.contacts, cache)
+    queue_contact_pages(paths.needs_human, blocked, env.today)
+    return mark_research(found, cache, config, env.today)
+
+
+def _contacts(run: _Run) -> None:
+    run.step(FULL_STEPS[23])
+    items = run.items
+    run.items, _ = _guard(
+        "Contacts",
+        lambda: _contacts_step(
+            run.paths,
+            run.env,
+            run.fetcher,
+            run.profile.researchers,
+            items,
+            run.warnings,
+            openalex_ok=not run.rate_limited,
+        ),
+        items,
+        run.failed,
+        run.warnings,
+    )
 
 
 def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
@@ -1139,15 +1338,31 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     hintless = _collect_public(run)
     _collect_inbox(run, previous)
     _collect_ai(run, hintless)
+    _collect_feeds(run, _collect_catalogue(run))
 
-    run.step(FULL_STEPS[9])
+    run.step(FULL_STEPS[12])
     listing = _listing_urls(sources)
     listed = {s.name for s in sources if s.adapter in LISTING_ADAPTERS}
     run.items = merge_duplicates(
         attach_listed_people(run.items, listed), listing_urls=listing, today=today
     )
+    run.items, folded = fold_into_catalogue(run.items, today=today, listing_urls=listing)
+    run.items, repeats = fold_cycles(run.items, today=today)
+    if any(CATALOGUE_SOURCE in i.sources for i in run.items):
+        run.coverage.append(
+            Coverage(
+                DEDUPE_UNIT,
+                "",
+                "ok",
+                folded + repeats,
+                f"{folded} cop{'y' if folded == 1 else 'ies'} of catalogued programs (feeds, listings, "
+                f"AI finds) merged into their catalogue entries; {repeats} repeat "
+                f"listing{'' if repeats == 1 else 's'} of one program (an undated listing and its "
+                "cycles, or cohorts of one application) folded into one",
+            )
+        )
     _check_faculty(run, previous)
-    run.step(FULL_STEPS[11])
+    run.step(FULL_STEPS[14])
     merged = run.items
     source_hosts = frozenset((urlsplit(s.url).hostname or "").lower() for s in sources)
     run.items, _ = _guard(
@@ -1168,10 +1383,10 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.failed,
         run.warnings,
     )
-    run.step(FULL_STEPS[12])
+    run.step(FULL_STEPS[15])
     run.items = rank(run.items, profile)
 
-    run.step(FULL_STEPS[13])
+    run.step(FULL_STEPS[16])
     cache = load_profiles(paths.profiles, warnings=run.warnings, today=today)
     ranked, loaded = run.items, cache
     (run.items, cache), _ = _guard(
@@ -1191,7 +1406,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.failed,
         run.warnings,
     )
-    run.step(FULL_STEPS[14])
+    run.step(FULL_STEPS[17])
     profiled, before = run.items, cache
     (run.items, cache), _ = _guard(
         "One-liners",
@@ -1207,7 +1422,8 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.warnings,
     )
     cache = _enrich(run, cache, profile_budget)
-    run.step(FULL_STEPS[20])
+    _contacts(run)
+    run.step(FULL_STEPS[24])
     run.items = rank(run.items, profile)
     _ai_unavailable(run)
 
@@ -1219,7 +1435,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             "be read, so the next scheduled run will try a full sweep again"
         )
 
-    run.step(FULL_STEPS[21])
+    run.step(FULL_STEPS[25])
     unavailable = run.unavailable | run.unread | set(run.failed)
     items = carry_over(
         previous,
@@ -1237,20 +1453,20 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     summary = _hidden_summary(hidden, items)
     if summary:
         run.warnings.append(summary)
-    run.step(FULL_STEPS[22])
+    run.step(FULL_STEPS[26])
     items = apply_placeholders(items, today)
-    run.step(FULL_STEPS[23])
+    run.step(FULL_STEPS[27])
     items = rank(items, profile)
-    run.step(FULL_STEPS[24])
+    run.step(FULL_STEPS[28])
     items = apply_status(items, today)
-    run.step(FULL_STEPS[25])
+    run.step(FULL_STEPS[29])
     _check_links(paths, env, items, run.failed, run.warnings)
 
-    run.step(FULL_STEPS[26])
+    run.step(FULL_STEPS[30])
     save_state(paths.state, items)
     save_profiles(paths.profiles, cache)
     _save_hidden(paths, hidden, items, today, run.warnings, run.failed)
-    run.step(FULL_STEPS[27])
+    run.step(FULL_STEPS[31])
     needs_check = [
         (s.name, s.url) for s in sources if s.kind is not OppType.LAB and s.name in run.unread
     ]
@@ -1285,7 +1501,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
 
 def feed_health(paths: Paths) -> list[str]:
     """Feed-health items for the site (not errors): pages waiting for `atelier unblock`."""
-    line = health_line(paths.needs_human, registry_urls(paths.sources))
+    line = health_line(paths.needs_human, registry_urls(paths.sources, contacts=paths.contacts))
     return [line] if line else []
 
 
@@ -1343,13 +1559,22 @@ def run_light(paths: Paths, env: Env) -> Path:
     _add(failed, *pub_failed)
 
     env.log(LIGHT_STEPS[1])
+    catalogue = load_opportunities(paths, failed, warnings)
+    if catalogue is not None:
+        changed = changed_pages(load_checks(paths.page_checks, warnings=warnings))
+        fresh = catalogue_items(catalogue, today, changed=changed) + fresh
+
+    env.log(LIGHT_STEPS[2])
     merged = merge_duplicates(fresh, listing_urls=_listing_urls(sources), today=today)
+    merged, _ = fold_into_catalogue(merged, today=today, listing_urls=_listing_urls(sources))
+    merged, _ = fold_cycles(merged, today=today)
     found = {f.id: f for f in merged}
     items: list[Opportunity] = []
     for item in previous:
         again = found.pop(item.id, None)
         if again is not None:
-            item = replace(refresh_deadline(item, again, today), last_checked=today, stale=False)
+            item = refresh_entry(refresh_deadline(item, again, today), again)
+            item = replace(item, last_checked=today, stale=False)
         if item.id in dismissed:
             item = replace(item, status=Status.DISMISSED)
         items.append(item)
@@ -1362,19 +1587,19 @@ def run_light(paths: Paths, env: Env) -> Path:
         today=today,
     )
 
-    env.log(LIGHT_STEPS[2])
-    items = apply_placeholders(items, today)
     env.log(LIGHT_STEPS[3])
-    items = rank(items, profile)
+    items = apply_placeholders(items, today)
     env.log(LIGHT_STEPS[4])
-    items = apply_status(items, today)
+    items = rank(items, profile)
     env.log(LIGHT_STEPS[5])
-    _check_links(paths, env, items, failed, warnings)
+    items = apply_status(items, today)
     env.log(LIGHT_STEPS[6])
+    _check_links(paths, env, items, failed, warnings)
+    env.log(LIGHT_STEPS[7])
     save_state(paths.state, items)
     if hidden:
         _save_hidden(paths, hidden, items, today, warnings, failed)
-    env.log(LIGHT_STEPS[7])
+    env.log(LIGHT_STEPS[8])
     saved: list[str] = []
     last = load_last_run(paths.last_run, today=today, warnings=saved)
     when = f"last full sweep {last.full.isoformat()}" if last and last.full else "no full run yet"
@@ -1460,5 +1685,30 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
         now=env.now,
         failed=failed,
         drop=_stale_after_ai_backfill if ai.successes else _stale_after_backfill,
+    )
+    return index
+
+
+def _stale_contacts(warning: str) -> bool:
+    return warning.startswith(("Contacts:", "Research activity:", "Researchers only:"))
+
+
+def run_contacts(paths: Paths, env: Env, *, budget: int | None = None) -> Path:
+    """``atelier contacts``: read profile pages for emails and lab links, look up recent works,
+    mark research activity on the saved items (no other collection), then regenerate the
+    site. ``budget`` overrides ``[researchers] budget`` for this run."""
+    warnings: list[str] = []
+    config = load_profile(paths.profile).researchers
+    if budget is not None:
+        config = replace(config, budget=budget)
+    items = load_state(paths.state, today=env.today, warnings=warnings)
+    fetcher = Fetcher(env.client, env.delay, sleep=env.sleep)
+    env.log(FULL_STEPS[23])
+    items = _contacts_step(paths, env, fetcher, config, items, warnings, openalex_ok=True)
+    env.log("save state")
+    save_state(paths.state, items)
+    env.log("write site")
+    index, _ = regenerate_site(
+        paths, items, warnings, today=env.today, now=env.now, drop=_stale_contacts
     )
     return index

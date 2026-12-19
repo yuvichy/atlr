@@ -32,7 +32,7 @@ class SourceFailure(Exception):
     """Raised when a data source cannot be fetched or parsed."""
 
 
-ORIGINS = ("parser", "openalex", "ai", "directory")
+ORIGINS = ("parser", "openalex", "ai", "directory", "catalogue")
 
 
 UndergradPolicy = Literal["welcomes", "no", "not_mentioned"]
@@ -131,6 +131,34 @@ class Enrichment:
     grants_checked: bool = False
 
 
+# Where a lab link came from (``Contacts.lab_status``): printed on the person's own profile
+# page (or their lab page), or only found by a web search (the user should check it).
+LAB_FROM_PAGE = "on profile page"
+LAB_FROM_SEARCH = "unverified (found by search)"
+
+
+@dataclass(frozen=True)
+class Contacts:
+    """Contact details read from a person's public pages (``atelier.enrich.contacts``).
+
+    ``email`` is printed on ``email_url`` (their profile or lab page) and its local part matches
+    their name; it is never guessed. ``lab_url`` is their lab or personal site, with
+    ``lab_status`` ``LAB_FROM_PAGE`` or ``LAB_FROM_SEARCH``. ``page_url`` is the profile page
+    read, ``page_read`` whether it was read successfully (so "nothing found" is real), ``title``
+    their academic title as printed there, ``research_text`` whether the page describes
+    their research ("research interests", "her lab studies"), ``checked`` the day it was read."""
+
+    email: str | None = None
+    email_url: str | None = None
+    lab_url: str | None = None
+    lab_status: str | None = None
+    page_url: str | None = None
+    title: str | None = None
+    page_read: bool = False
+    research_text: bool = False
+    checked: date | None = None
+
+
 @dataclass(frozen=True)
 class DeadlineClaim:
     """One source's statement of an item's deadline: the date, how sure we are of it, the
@@ -189,6 +217,28 @@ class Opportunity:
     ``faculty_note`` ("primary appointment elsewhere: Westbrook University"), as do core
     joint appointees ("Argonne joint appointment"). The site pins non-core people in a
     separate group at the bottom.
+    ``contacts`` (people only; ``atelier.enrich.contacts``): email and lab link read from the
+    person's own pages. ``research_active`` (``atelier.researchers``): True with
+    ``research_evidence`` (short reasons) when a research signal fired, False only when every
+    check answered and none fired, None when unknown (never hidden).
+
+    Opportunity-catalogue fields (``atelier.catalogue``, the AISafety.com feed; None/False on
+    everything else, so the site degrades gracefully): ``category`` (one of
+    ``catalogue.CATEGORIES``), ``organisation``, ``description`` (one line), ``eligibility``
+    (free text), ``first_year`` ("yes", "no" or "unclear": can a first-year apply this
+    cycle?), ``verified`` (ISO date the official page was read, or "unverified"),
+    ``open_status`` (one of ``catalogue.OPEN_STATUSES``; "next_year" is the watchlist),
+    ``cadence`` (when an undated program recurs), ``page_changed`` (the date the page check saw
+    the official page change since it was last read: re-verify the date), ``opp_type`` (one of
+    the configured opportunity types, e.g. "hackathon"; ``catalogue.infer_opp_type`` fills it
+    for other items when the site data is written) and ``apply_url`` (the direct application
+    page, when known) with ``apply_source`` ("page": read on the official page; "search":
+    found by a web search, e.g. for a page that blocks automated reading).
+    Site-only fields, set when the site data is written (``atelier.recommend``) and never
+    saved in the state: ``rec_level`` ("red": act this week, "yellow": worth a look, or None),
+    ``rec_why`` (one-line reason), ``application`` (one of the user's chosen applications),
+    ``stage`` (its stage, e.g. "not started") and ``kit`` (the file name of its kit in
+    ``local/applications/``; never its contents).
     """
 
     id: str
@@ -231,6 +281,26 @@ class Opportunity:
     faculty_check: str | None = None
     faculty_status: str | None = None
     faculty_note: str | None = None
+    contacts: Contacts | None = None
+    research_active: bool | None = None
+    research_evidence: tuple[str, ...] = ()
+    category: str | None = None
+    organisation: str | None = None
+    description: str | None = None
+    eligibility: str | None = None
+    first_year: str | None = None
+    verified: str | None = None
+    open_status: str | None = None
+    cadence: str | None = None
+    page_changed: date | None = None
+    rec_level: str | None = None
+    rec_why: str | None = None
+    application: bool = False
+    stage: str | None = None
+    kit: str | None = None
+    opp_type: str | None = None
+    apply_url: str | None = None
+    apply_source: str | None = None
 
 
 def from_snapshot(

@@ -7,6 +7,7 @@ check coverage, and install the background jobs.
     atelier unblock [--list] [--json]
     atelier ingest [DIR] [--json]
     atelier serve [--port N] [--no-ai] [--claude PATH]
+    atelier calendar --write PATH [--port N]
     atelier profile [--budget N]
     atelier dismiss [--undo] ID
     atelier check [--known PATH]
@@ -38,6 +39,7 @@ from typing import Any
 
 import httpx
 
+from atelier.calendar_feed import CALENDAR_PATH
 from atelier.check import check_items, load_known
 from atelier.collectors.browser import (
     CONFIG_FILE,
@@ -71,12 +73,13 @@ from atelier.pipeline import (
     is_due,
     load_last_run,
     regenerate_site,
+    run_contacts,
     run_full,
     run_light,
     run_lock,
     run_profiles,
 )
-from atelier.server import DEFAULT_PORT, AtelierServer, TrackingStore, make_server
+from atelier.server import DEFAULT_PORT, AtelierServer, TrackingStore, feed_text, make_server
 from atelier.smart_filters import EXPAND_TIMEOUT, SmartFilters
 from atelier.state import load_dismissed, load_state, save_dismissed, save_state
 from atelier.tls import ssl_context
@@ -286,7 +289,7 @@ def cmd_run(args: argparse.Namespace, hooks: Hooks) -> int:
         return _err(str(exc))
     print(f"site written: {index}")
     paths = _paths(args)
-    health = health_line(paths.needs_human, registry_urls(paths.sources))
+    health = health_line(paths.needs_human, registry_urls(paths.sources, contacts=paths.contacts))
     if health:
         print(f"feed health: {health}")
     if not args.no_open:
@@ -308,6 +311,28 @@ def cmd_profile(args: argparse.Namespace, hooks: Hooks) -> int:
                 env.openalex.close()
     except LockBusy as exc:
         return _err(f"skipped: {exc}")
+    print(f"site written: {index}")
+    return 0
+
+
+def cmd_contacts(args: argparse.Namespace, hooks: Hooks) -> int:
+    """Read profile pages for emails and lab links and mark research activity, then rewrite
+    the site (no other collection)."""
+    paths = _paths(args)
+    try:
+        with run_lock(paths.lock):
+            if not paths.state.exists():
+                return _err("no results yet; run `atelier run` first")
+            env = _env(args, hooks)
+            try:
+                index = run_contacts(paths, env, budget=args.budget)
+            finally:
+                env.client.close()
+                env.openalex.close()
+    except LockBusy as exc:
+        return _err(f"skipped: {exc}")
+    except ValueError as exc:
+        return _err(str(exc))
     print(f"site written: {index}")
     return 0
 
@@ -437,6 +462,25 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
     return 0
 
 
+def cmd_calendar(args: argparse.Namespace, hooks: Hooks) -> int:
+    paths = _paths(args)
+    store = TrackingStore(paths.tracking, backups=paths.tracking.parent / "backups")
+    try:
+        text = feed_text(paths.site / "data.json", store)
+    except (OSError, ValueError) as exc:
+        return _err(f"could not build the calendar: {exc}")
+    target = Path(args.write)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(text.encode("utf-8"))  # bytes: keep the CRLF line ends
+    except OSError as exc:
+        return _err(f"could not write {target}: {exc}")
+    count = text.count("BEGIN:VEVENT")
+    print(f"wrote {count} deadline event(s) to {target}")
+    print(f"subscribe instead: webcal://127.0.0.1:{args.port}{CALENDAR_PATH}")
+    return 0
+
+
 def cmd_install(args: argparse.Namespace, hooks: Hooks) -> int:
     tools: dict[str, str] = {}
     for name in ("uv", "claude"):
@@ -478,7 +522,9 @@ def cmd_unblock(args: argparse.Namespace, hooks: Hooks) -> int:
     saved pages a run reads) and the summary is printed as JSON."""
     paths = _paths(args)
     if args.list:
-        items = queue_listing(paths.needs_human, registry_urls(paths.sources))
+        items = queue_listing(
+            paths.needs_human, registry_urls(paths.sources, contacts=paths.contacts)
+        )
         if args.json:
             print(json.dumps(items, indent=2))
         elif not items:
@@ -604,6 +650,12 @@ def build_parser() -> argparse.ArgumentParser:
     profile.add_argument("--claude", help="absolute path of the claude CLI")
     profile.set_defaults(func=cmd_profile)
 
+    contacts = sub.add_parser(
+        "contacts", help="read profile pages for emails and lab links, then rewrite the site"
+    )
+    contacts.add_argument("--budget", type=int, help="people read this time")
+    contacts.set_defaults(func=cmd_contacts)
+
     dismiss = sub.add_parser("dismiss", help="hide an item from now on (local/dismissed.json)")
     dismiss.add_argument("id", help="the item id shown in the site's details")
     dismiss.add_argument("--undo", action="store_true", help="bring a dismissed item back")
@@ -620,6 +672,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("--claude", help="path to the claude CLI for smart-filter expansion")
     serve.set_defaults(func=cmd_serve)
+
+    cal = sub.add_parser("calendar", help="write the deadline calendar (.ics) to a file")
+    cal.add_argument("--write", required=True, metavar="PATH", help="where to write the .ics file")
+    cal.add_argument("--port", type=int, default=DEFAULT_PORT, help="port shown in the URL")
+    cal.set_defaults(func=cmd_calendar)
 
     inst = sub.add_parser("install", help="launchd jobs (server, daily refresh) and a shortcut")
     inst.add_argument("--port", type=int, default=DEFAULT_PORT)

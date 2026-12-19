@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from atelier.appointments import group
-from atelier.models import Coverage, Enrichment, Opportunity
+from atelier.models import LAB_FROM_SEARCH, Coverage, Enrichment, Opportunity
 from atelier.search_index import build_blob
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
@@ -80,8 +80,23 @@ def _item_json(item: Opportunity) -> dict[str, Any]:
     out: dict[str, Any] = _plain(item)
     out["extras"] = extras_json(item.extras)
     out["link_status"] = dict(item.link_status)
+    out["lab_url"] = lab_url(item)
+    found = item.contacts
+    if found is not None and found.lab_url and found.lab_status == LAB_FROM_SEARCH:
+        out["link_status"].setdefault(found.lab_url, LAB_FROM_SEARCH)
     out["search_blob"] = build_blob(item)
     return out
+
+
+def lab_url(item: Opportunity) -> str | None:
+    """The person's lab link for the page: one printed on their own pages, else the AI
+    profile's, else one found only by web search (its ``link_status`` then says
+    "unverified (found by search)")."""
+    found = item.contacts
+    searched = found is not None and found.lab_status == LAB_FROM_SEARCH
+    own = found.lab_url if found is not None and not searched else None
+    profile = item.profile.lab_url if item.profile is not None else None
+    return own or profile or (found.lab_url if found is not None else None)
 
 
 def _coverage_json(row: Coverage) -> dict[str, Any]:
@@ -164,7 +179,9 @@ def write_site(
     the UI decides where each one appears. Each item carries its ``departments`` and deep
     ``profile`` (or null) and its ``extras`` (prestige, grants, connections, digest; or null,
     see ``extras_json``) and its ``link_status`` (``{url: status}`` for links the link check
-    found broken, wrong-landing or bot-blocked; ``{}`` otherwise) and its ``search_blob`` (the
+    found broken, wrong-landing or bot-blocked, or "unverified (found by search)" for a lab
+    link found only by web search; ``{}`` otherwise), its derived ``lab_url`` (``lab_url``),
+    its ``contacts``, ``research_active`` and ``research_evidence``, and its ``search_blob`` (the
     smart-filter index, ``atelier.search_index.build_blob``); ``coverage`` lists every
     unit swept; ``health`` holds feed-health items such as "N pages need a human click".
     Output is deterministic apart

@@ -16,6 +16,7 @@ from urllib.parse import urlsplit
 
 from atelier.models import (
     UNDERGRAD_POLICIES,
+    Contacts,
     DeadlineClaim,
     DeadlineKind,
     DigestItem,
@@ -36,7 +37,7 @@ MAX_FORMER_IDS = 16  # aliases kept per item (newest first)
 DEFAULT_STATE_PATH = Path("data/state.json")
 DEFAULT_DISMISSED_PATH = Path("local/dismissed.json")
 
-_DATE_FIELDS = {"deadline", "first_seen", "last_checked", "source_snapshot"}
+_DATE_FIELDS = {"deadline", "first_seen", "last_checked", "source_snapshot", "page_changed"}
 _TUPLE_FIELDS = {
     "source_urls",
     "fields",
@@ -45,6 +46,28 @@ _TUPLE_FIELDS = {
     "sources",
     "departments",
 }
+_OPT_TEXT_FIELDS = frozenset(
+    {
+        "faculty_check",
+        "faculty_status",
+        "faculty_note",
+        "category",
+        "organisation",
+        "description",
+        "eligibility",
+        "first_year",
+        "verified",
+        "open_status",
+        "cadence",
+        "rec_level",
+        "rec_why",
+        "stage",
+        "kit",
+        "opp_type",
+        "apply_url",
+        "apply_source",
+    }
+)
 _ENUM_FIELDS: dict[str, type[Enum]] = {
     "type": OppType,
     "deadline_kind": DeadlineKind,
@@ -80,6 +103,12 @@ def _to_json(item: Opportunity) -> dict[str, Any]:
 def _opt_text(value: object, what: str) -> str | None:
     if value is not None and not isinstance(value, str):
         raise TypeError(f"{what} is not a string")
+    return value
+
+
+def _flag(value: object, what: str) -> bool:
+    if not isinstance(value, bool):
+        raise TypeError(f"{what} must be true or false")
     return value
 
 
@@ -271,6 +300,37 @@ def extras_from_json(raw: object) -> Enrichment | None:
     )
 
 
+_CONTACT_TEXT_FIELDS = ("email", "email_url", "lab_url", "lab_status", "page_url", "title")
+
+
+def contacts_from_json(raw: object) -> Contacts | None:
+    """The contacts stored in ``raw`` (None for null). Missing keys take their defaults; a
+    value of the wrong type raises TypeError/ValueError."""
+    if raw is None:
+        return None
+    obj = _obj(raw, "contacts")
+    page_read, research = obj.get("page_read", False), obj.get("research_text", False)
+    if not isinstance(page_read, bool) or not isinstance(research, bool):
+        raise TypeError("contacts page_read/research_text is not a boolean")
+    checked = _opt_text(obj.get("checked"), "contacts checked")
+    texts = {k: _opt_text(obj.get(k), f"contacts {k}") for k in _CONTACT_TEXT_FIELDS}
+    for k in ("email_url", "lab_url", "page_url"):  # only web links ever reach the page
+        if texts[k] is not None and urlsplit(texts[k] or "").scheme not in ("http", "https"):
+            texts[k] = None
+    return Contacts(
+        **texts,
+        page_read=page_read,
+        research_text=research,
+        checked=None if checked is None else date.fromisoformat(checked),
+    )
+
+
+def _opt_bool(value: object, what: str) -> bool | None:
+    if value is not None and not isinstance(value, bool):
+        raise TypeError(f"{what} is not a boolean")
+    return value
+
+
 def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
     """Build an item; missing keys take ``make_opportunity`` defaults, unknown keys are ignored.
     Raises KeyError/ValueError/TypeError on malformed data (the caller treats it as corrupt)."""
@@ -301,8 +361,16 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
             value = _pairs(value, "link_status")
         elif f.name == "deadline_claims":
             value = tuple(_claim(c) for c in _list(value, "deadline_claims"))
-        elif f.name in ("faculty_check", "faculty_status", "faculty_note"):
+        elif f.name in _OPT_TEXT_FIELDS:
             value = _opt_text(value, f.name)
+        elif f.name == "contacts":
+            value = contacts_from_json(value)
+        elif f.name == "research_active":
+            value = _opt_bool(value, f.name)
+        elif f.name == "research_evidence":
+            value = _str_tuple(value, f.name)
+        elif f.name == "application":
+            value = _flag(value, f.name)
         changes[f.name] = value
     return replace(base, **changes)
 

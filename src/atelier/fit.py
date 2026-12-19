@@ -4,13 +4,14 @@ The user's interests and exclusions live in ``fit.toml`` (and, on the You page, 
 state, which overrides the file in the browser with the same rules); nothing is hardcoded.
 Tiers are rule-based (``RULE``) until a later AI pass, and they never hide anything:
 
-* ``core``: at least one interest matches and no exclusion does;
-* ``off-topic``: an exclusion matches and no interest does;
-* ``maybe``: both match (the reason names both), or nothing does.
+* ``core``: an interest matches what the item says it is about (topic tags, one-liner, title,
+  department, description) and no exclusion matches anywhere;
+* ``off-topic``: an exclusion matches and no interest does, anywhere;
+* ``maybe``: both match (the reason names both), an interest appears only in the summary or
+  paper titles (a passing mention), or nothing matches.
 
 Matching uses the search index's normalisation and plural forms, over the item's search blob
-(tags, one-liner, paper titles, summary, lab page, title, department; never the person's name)
-plus its description. ``site/app.js`` ports ``tier_of`` and must agree with it.
+(never the person's name) plus its description. ``site/app.js`` ports ``tier_of`` and must agree with it.
 """
 
 import re
@@ -72,10 +73,18 @@ def load_fit(path: Path) -> FitConfig:
     return FitConfig(enabled, tuple(interests), exclusions)
 
 
-def _text(item: Opportunity) -> str:
-    """The normalised text rules match: every blob source and the description, padded."""
-    parts = [*build_blob(item).values(), normalize(item.description or "")]
-    return f" {SEP.join(p for p in parts if p)} "
+STRONG = ("tag", "one_liner", "title", "department")
+
+
+def _texts(item: Opportunity) -> tuple[str, str]:
+    """The normalised text rules match, padded: ``(strong, all)``. Strong is what the item says
+    it is about (topic tags, one-liner, title, department, description); the rest adds the
+    summary, lab page and paper titles, which mention many topics in passing."""
+    blob = build_blob(item)
+    strong = [blob[k] for k in STRONG if k in blob] + [normalize(item.description or "")]
+    rest = [v for k, v in blob.items() if k not in STRONG]
+    pad = SEP.join
+    return f" {pad(p for p in strong if p)} ", f" {pad(p for p in [*strong, *rest] if p)} "
 
 
 def _has(term: str, text: str) -> bool:
@@ -86,22 +95,31 @@ def _hit_terms(terms: Iterable[str], text: str) -> list[str]:
     return [t for t in unique_terms(terms) if _has(t, text)]
 
 
+def _first_interest(config: FitConfig, text: str) -> tuple[str, str] | None:
+    for interest in config.interests:
+        hits = _hit_terms(interest.terms, text)
+        if hits:
+            return interest.label, hits[0]
+    return None
+
+
 def tier_of(item: Opportunity, config: FitConfig) -> tuple[str, str] | None:
     """``(tier, one-sentence reason)``; None when the rules are switched off."""
     if not config.enabled:
         return None
-    text = _text(item)
-    hit_interests = [
-        (i.label, _hit_terms(i.terms, text)) for i in config.interests if _hit_terms(i.terms, text)
-    ]
-    hit_exclusions = _hit_terms(config.exclusions, text)
-    interest = hit_interests[0] if hit_interests else None
-    if interest and not hit_exclusions:
-        return "core", f"{interest[0]}: {interest[1][0]}"
-    if hit_exclusions and not interest:
-        return "off-topic", f"{hit_exclusions[0]}, with no interest matched"
+    strong, everything = _texts(item)
+    main = _first_interest(config, strong)
+    passing = None if main else _first_interest(config, everything)
+    interest = main or passing
+    excluded = _hit_terms(config.exclusions, everything)
+    if main and not excluded:
+        return "core", f"{main[0]}: {main[1]}"
+    if excluded and not interest:
+        return "off-topic", f"{excluded[0]}, with no interest matched"
+    if interest and excluded:
+        return "maybe", f"{interest[0]}, but also {excluded[0]}"
     if interest:
-        return "maybe", f"{interest[0]}, but also {hit_exclusions[0]}"
+        return "maybe", f"{interest[0]}: {interest[1]}, only in the summary or papers"
     return "maybe", "no interest or exclusion matched"
 
 

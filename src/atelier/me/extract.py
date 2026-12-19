@@ -4,13 +4,20 @@ directly, ``.docx`` goes through macOS ``textutil``, and ``.pdf`` through PDFKit
 and compiler disagree, and ``textutil`` cannot read PDFs). Both tools take the file path as an
 argument, never as shell text."""
 
+import contextlib
+import io
+import os
 import re
+import signal
 import subprocess
+import threading
+import zipfile
 from collections.abc import Callable
 from pathlib import Path
 
 MAX_TEXT = 200_000  # characters kept per material
 TOOL_TIMEOUT = 30.0
+MAX_UNZIPPED = 50_000_000  # a .docx that unpacks to more is refused
 
 _PDF_SCRIPT = (
     'ObjC.import("PDFKit");'
@@ -26,15 +33,57 @@ class ExtractError(ValueError):
 
 
 def _run(argv: list[str]) -> str:
+    """Stdout of ``argv``, read in chunks and cut off (the tool killed) after ``MAX_TEXT * 4``
+    bytes, so a bomb cannot fill memory; the tool is also killed after ``TOOL_TIMEOUT``
+    seconds."""
+    limit = MAX_TEXT * 4
     try:
-        done = subprocess.run(
-            argv, capture_output=True, text=True, timeout=TOOL_TIMEOUT, check=False
+        proc = subprocess.Popen(
+            argv, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, start_new_session=True
         )
-    except (OSError, subprocess.SubprocessError) as exc:
+    except OSError as exc:
         raise ExtractError(f"could not run {argv[0]} ({type(exc).__name__})") from None
-    if done.returncode != 0:
+    timed_out = threading.Event()
+
+    def kill() -> None:
+        timed_out.set()
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(proc.pid, signal.SIGKILL)
+
+    timer = threading.Timer(TOOL_TIMEOUT, kill)
+    timer.start()
+    chunks: list[bytes] = []
+    size = 0
+    capped = False
+    try:
+        assert proc.stdout is not None
+        while chunk := proc.stdout.read(65536):
+            chunks.append(chunk)
+            size += len(chunk)
+            if size > limit:
+                capped = True
+                kill()
+                break
+    finally:
+        timer.cancel()
+        proc.stdout.close() if proc.stdout else None
+        proc.wait()
+    if timed_out.is_set() and not capped:
+        raise ExtractError(f"{argv[0]} took too long")
+    if proc.returncode != 0 and not capped:
         raise ExtractError(f"{argv[0]} could not read the file")
-    return done.stdout
+    return b"".join(chunks).decode("utf-8", errors="replace")
+
+
+def check_docx(data: bytes) -> None:
+    """Refuse a .docx that is not a zip or unpacks to more than ``MAX_UNZIPPED`` bytes."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(data)) as zf:
+            total = sum(i.file_size for i in zf.infolist())
+    except zipfile.BadZipFile:
+        raise ExtractError("this is not a valid docx file") from None
+    if total > MAX_UNZIPPED:
+        raise ExtractError(f"this docx unpacks to more than {MAX_UNZIPPED // 10**6} MB")
 
 
 def clean(text: str) -> str:

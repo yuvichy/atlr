@@ -983,7 +983,7 @@ class _Handler(BaseHTTPRequestHandler):
     def _me_service(self, *, write: bool) -> MeService | None:
         """The service when the request passes the inbox's checks (None after sending the
         refusal): ``me`` configured, Origin ours (present when writing), and, when writing, the
-        per-process token (the one ``GET /api/me`` or ``GET /api/inbox`` hands out)."""
+        per-process token ``GET /api/me`` hands out (the inbox's token does not open it)."""
         me = self.server.me
         if me is None:
             self._send(HTTPStatus.NOT_FOUND, b"not found\n")
@@ -993,8 +993,7 @@ class _Handler(BaseHTTPRequestHandler):
             return None
         if write:
             sent = (self.headers.get("X-Atelier-Token") or "").encode()
-            tokens = [me.token] + ([self.server.inbox.token] if self.server.inbox else [])
-            if not any(hmac.compare_digest(sent, t.encode()) for t in tokens):
+            if not hmac.compare_digest(sent, me.token.encode()):
                 self._json(HTTPStatus.FORBIDDEN, {"error": "missing or stale token; reload"})
                 return None
         return me

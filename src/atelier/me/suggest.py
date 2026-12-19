@@ -139,6 +139,18 @@ def parse_suggestions(
     return profile, list(items.values())
 
 
+def carry_dismissed(items: list[dict[str, Any]], previous: Suggestions | None) -> None:
+    """Mark each of ``items`` dismissed that ``previous`` has dismissed."""
+    dismissed = {
+        i["id"]
+        for i in (previous or {}).get("items", [])
+        if isinstance(i, dict) and i.get("status") == "dismissed"
+    }
+    for item in items:
+        if item["id"] in dismissed:
+            item["status"] = "dismissed"
+
+
 def suggest(
     materials: list[tuple[dict[str, Any], str]],
     fit: FitConfig,
@@ -157,14 +169,7 @@ def suggest(
     except RunnerError as exc:
         raise SuggestError(f"the AI step failed: {exc}") from None
     profile, items = parse_suggestions(output, materials, fit)
-    dismissed = {
-        i["id"]
-        for i in (previous or {}).get("items", [])
-        if isinstance(i, dict) and i.get("status") == "dismissed"
-    }
-    for item in items:
-        if item["id"] in dismissed:
-            item["status"] = "dismissed"
+    carry_dismissed(items, previous)
     return {
         "version": VERSION,
         "created": now.isoformat(),

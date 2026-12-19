@@ -147,6 +147,13 @@ def _add_interest(text: str, term: str, group: str | None) -> str:
 
 
 def _remove_interest(text: str, term: str) -> str:
+    try:
+        return _remove(text, term)
+    except IndexError:
+        raise FitEditError("fit.toml has a list that cannot be edited") from None
+
+
+def _remove(text: str, term: str) -> str:
     _, _, int_lo, int_hi = _sections(text)
     if int_lo is None:
         raise FitEditError("fit.toml has no [fit.interests] table")

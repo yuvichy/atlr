@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from atelier.inbox import safe_name
-from atelier.me.extract import ExtractError, extract_text
+from atelier.me.extract import ExtractError, check_docx, extract_text
 from atelier.me.files import VERSION, UnsafePath, private_dir, read_json, write_json
 
 MAX_BYTES = 10_000_000
@@ -44,6 +44,11 @@ def _check(ext: str, data: bytes, name: str) -> None:
         ok = data.startswith(b"%PDF-")
     elif ext == ".docx":
         ok = data.startswith(b"PK\x03\x04")
+        if ok:
+            try:
+                check_docx(data)
+            except ExtractError as exc:
+                raise MaterialError(f"{name}: {exc}") from None
     else:
         try:
             data.decode("utf-8")
@@ -53,6 +58,13 @@ def _check(ext: str, data: bytes, name: str) -> None:
             ok = b"\0" not in data
     if not ok:
         raise MaterialError(f"{name} does not look like a {ext[1:]} file")
+
+
+def _trusted(name: object) -> bool:
+    if not isinstance(name, str) or "/" in name or "\\" in name:
+        return False
+    ext = os.path.splitext(name)[1].lower()
+    return ext in TYPES and safe_name(name, ext) == name
 
 
 class Materials:
@@ -92,7 +104,9 @@ class Materials:
         keys = {"name", "kind", "bytes", "uploaded", "text_chars"}
         if not all(isinstance(f, dict) and keys <= set(f) for f in files):
             return []
-        return [{k: f[k] for k in sorted(keys)} for f in files]
+        # A name from the file is never trusted as a path: it must be exactly what an upload
+        # would have been stored as.
+        return [{k: f[k] for k in sorted(keys)} for f in files if _trusted(f["name"])]
 
     def _save(self, files: list[dict[str, Any]]) -> None:
         write_json(self._index, {"version": VERSION, "files": files})

@@ -22,6 +22,7 @@ from atelier.me.ratings import RatingStore
 from atelier.me.suggest import (
     SuggestError,
     Suggestions,
+    carry_dismissed,
     load_suggestions,
     save_suggestions,
     suggest,
@@ -148,9 +149,10 @@ class MeService:
             self._runner(model) if self.materials.listing() else (lambda p: ""),
             model=model,
             now=self.clock(),
-            previous=load_suggestions(self._suggestions_path),
         )
-        save_suggestions(self._suggestions_path, out)
+        with self._fit_lock:  # the user may have acted while the model was thinking
+            carry_dismissed(out["items"], load_suggestions(self._suggestions_path))
+            save_suggestions(self._suggestions_path, out)
         return out
 
     def _suggest(self) -> None:

@@ -1,0 +1,300 @@
+"""Recommendations for the To do page, plus the user's chosen applications.
+
+Rules live in ``recommend.toml`` (``[recommend]``), so the user can change them; they are
+deliberately coarse and transparent, and they never hide anything (they only annotate):
+
+* ``rec_level = "red"`` ("act this week"): one of the user's chosen applications that closes
+  within ``red_days`` (default 14), or a *strong match* that closes within ``red_days``.
+* ``rec_level = "yellow"`` ("worth a look"): a strong match closing later (or undated), any
+  topic match, or an item in one of ``yellow_categories`` that a first-year can apply to.
+* None otherwise, and always for people (labs), items that are past or dismissed, programs
+  closed this cycle (``open_status`` "next_year" or "closed"), items a first-year cannot
+  apply to (``first_year = "no"``), chosen applications that are not due soon (they are
+  already in To do), and items that only match an ``avoid`` term.
+
+A *strong match* hits one of ``strong_topics`` (every topic when empty) and has a
+``first_year`` in ``strong_first_year`` (default "yes"; items from outside the catalogue have
+none, so they are at most yellow). Topics are whole-word, case-insensitive terms matched in the
+title, description, topic fields and category label. Only real or unconfirmed deadlines count
+as "closing"; a rolling placeholder never does.
+
+``rec_why`` is one line: the first topic hit (else the category), first-year eligibility,
+"funded" when paid, and the date ("closes Jan 10", "closes Jan 10?" when unconfirmed, "on Mar 11"
+for events, or "rolling"); e.g. "AI safety · first-year eligible · closes Jan 10".
+
+``[applications]`` lists the user's chosen applications by catalogue id, each with the file
+name of its kit in ``local/applications/`` (never the kit's contents) and a stage. The site
+shows them in To do; the user's own tracking on the page overrides the seeded stage.
+"""
+
+import re
+import tomllib
+from collections.abc import Iterable
+from dataclasses import dataclass, replace
+from datetime import date
+from pathlib import Path
+from typing import Any
+
+from atelier.catalogue import CATEGORIES, FIRST_YEAR, entry_id
+from atelier.models import DeadlineKind, Opportunity, OppType, Status
+from atelier.normalize import WATCH_STATUSES
+
+LABEL = "Recommendations"
+STAGES = ("not started", "working", "submitted", "result")
+RED = "red"
+YELLOW = "yellow"
+CATEGORY_LABELS = {
+    "ai_safety": "AI safety",
+    "industry": "industry program",
+    "fellowship": "fellowship",
+    "competition": "competition",
+    "travel": "funded travel",
+    "ai_tools": "AI credits",
+    "other": "opportunity",
+}
+_SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_KIT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\.md")
+_SEP = " · "
+
+
+@dataclass(frozen=True)
+class Topic:
+    label: str
+    terms: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class RecommendConfig:
+    enabled: bool = True
+    red_days: int = 14
+    topics: tuple[Topic, ...] = ()
+    strong_topics: tuple[str, ...] = ()
+    strong_first_year: tuple[str, ...] = ("yes",)
+    yellow_categories: tuple[str, ...] = ()
+    avoid: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Application:
+    """A chosen application: catalogue ``entry`` id, ``kit`` file name, seeded ``stage``."""
+
+    entry: str
+    kit: str | None
+    stage: str
+
+
+@dataclass(frozen=True)
+class Recommend:
+    config: RecommendConfig
+    applications: tuple[Application, ...]
+
+
+# ---- loading ------------------------------------------------------------------------------
+
+
+def _table(value: object, what: str) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(f"{what} must be a table")  # noqa: TRY004
+    return value
+
+
+def _strings(raw: dict[str, Any], key: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    value = raw.get(key, list(default))
+    if not isinstance(value, list) or not all(isinstance(v, str) and v.strip() for v in value):
+        raise ValueError(f"recommend: {key} must be a list of non-empty strings")
+    return tuple(v.strip() for v in value)
+
+
+def _subset(values: tuple[str, ...], allowed: Iterable[str], key: str) -> tuple[str, ...]:
+    allowed = tuple(allowed)
+    wrong = [v for v in values if v not in allowed]
+    if wrong:
+        raise ValueError(f"recommend: {key} has unknown values {wrong}; allowed: {allowed}")
+    return values
+
+
+def _config(raw: dict[str, Any]) -> RecommendConfig:
+    default = RecommendConfig()
+    enabled = raw.get("enabled", default.enabled)
+    if not isinstance(enabled, bool):
+        raise ValueError("recommend: enabled must be true or false")  # noqa: TRY004
+    red_days = raw.get("red_days", default.red_days)
+    if isinstance(red_days, bool) or not isinstance(red_days, int) or red_days < 0:
+        raise ValueError("recommend: red_days must be a whole number of days (0 or more)")
+    topics: list[Topic] = []
+    for label, terms in _table(raw.get("topics"), "recommend: topics").items():
+        if not isinstance(terms, list) or not terms or not all(isinstance(t, str) for t in terms):
+            raise ValueError(f"recommend: topics.{label} must be a non-empty list of terms")
+        topics.append(Topic(label, tuple(t.strip().lower() for t in terms if t.strip())))
+    return RecommendConfig(
+        enabled=enabled,
+        red_days=red_days,
+        topics=tuple(topics),
+        strong_topics=_subset(
+            _strings(raw, "strong_topics", ()), (t.label for t in topics), "strong_topics"
+        ),
+        strong_first_year=_subset(
+            _strings(raw, "strong_first_year", default.strong_first_year),
+            FIRST_YEAR,
+            "strong_first_year",
+        ),
+        yellow_categories=_subset(
+            _strings(raw, "yellow_categories", ()), CATEGORIES, "yellow_categories"
+        ),
+        avoid=tuple(t.lower() for t in _strings(raw, "avoid", ())),
+    )
+
+
+def _stage(value: object, key: str) -> str:
+    if value not in STAGES:
+        raise ValueError(f"applications: {key} must be one of {', '.join(STAGES)}")
+    return str(value)
+
+
+def _applications(raw: dict[str, Any]) -> tuple[Application, ...]:
+    default_stage = _stage(raw.get("default_stage", STAGES[0]), "default_stage")
+    chosen = raw.get("chosen", [])
+    if not isinstance(chosen, list):
+        raise ValueError("applications: chosen must be an array of tables")  # noqa: TRY004
+    out: list[Application] = []
+    for n, entry in enumerate(chosen, 1):
+        if not isinstance(entry, dict):
+            raise ValueError(f"applications: chosen {n} must be a table")  # noqa: TRY004
+        slug = entry.get("entry")
+        if not isinstance(slug, str) or not _SLUG.fullmatch(slug):
+            raise ValueError(f"applications: chosen {n}: entry must be a catalogue id")
+        kit = entry.get("kit")
+        if kit is not None and (not isinstance(kit, str) or not _KIT.fullmatch(kit)):
+            raise ValueError(
+                f"applications: chosen {n}: kit must be a file name in local/applications/ "
+                "ending in .md (no folders)"
+            )
+        stage = _stage(entry.get("stage", default_stage), f"chosen {n} stage")
+        if any(a.entry == slug for a in out):
+            raise ValueError(f"applications: {slug} is chosen twice")
+        out.append(Application(slug, kit, stage))
+    return tuple(out)
+
+
+def load_recommend(path: Path) -> Recommend:
+    """Read and validate ``path``. Raises OSError (unreadable) or ValueError (invalid)."""
+    with path.open("rb") as fh:
+        try:
+            raw = tomllib.load(fh)
+        except tomllib.TOMLDecodeError as exc:
+            raise ValueError(f"{path.name}: {exc}") from exc
+    return Recommend(
+        _config(_table(raw.get("recommend"), "recommend")),
+        _applications(_table(raw.get("applications"), "applications")),
+    )
+
+
+# ---- annotating ---------------------------------------------------------------------------
+
+
+def _has(term: str, text: str) -> bool:
+    return re.search(rf"\b{re.escape(term)}(?:s|es)?\b", text) is not None
+
+
+def _text(item: Opportunity) -> str:
+    label = CATEGORY_LABELS.get(item.category or "", "")
+    return " ".join((item.title, item.description or "", *item.fields, label)).lower()
+
+
+def _hits(item: Opportunity, config: RecommendConfig) -> list[str]:
+    text = _text(item)
+    return [t.label for t in config.topics if any(_has(term, text) for term in t.terms)]
+
+
+def _days_left(item: Opportunity, today: date) -> int | None:
+    dated = item.deadline_kind in (DeadlineKind.REAL, DeadlineKind.UNCONFIRMED)
+    return (item.deadline - today).days if dated and item.deadline is not None else None
+
+
+def _when(item: Opportunity, today: date) -> str | None:
+    if _days_left(item, today) is not None and item.deadline is not None:
+        day = f"{item.deadline:%b} {item.deadline.day}"
+        mark = "?" if item.deadline_kind is DeadlineKind.UNCONFIRMED else ""
+        return f"on {day}{mark}" if item.type is OppType.EVENT else f"closes {day}{mark}"
+    return "rolling" if item.open_status == "rolling" else None
+
+
+def _why(head: str, item: Opportunity, today: date) -> str:
+    parts = [head]
+    if item.first_year == "yes":
+        parts.append("first-year eligible")
+    elif item.first_year == "unclear":
+        parts.append("first-year: unclear")
+    if item.paid:
+        parts.append("funded")
+    when = _when(item, today)
+    if when:
+        parts.append(when)
+    return _SEP.join(parts)
+
+
+def _level(item: Opportunity, config: RecommendConfig, today: date) -> tuple[str | None, str]:
+    """(level, head of the why line) for an item that may be recommended."""
+    hits = _hits(item, config)
+    if not hits and any(_has(term, _text(item)) for term in config.avoid):
+        return None, ""
+    days = _days_left(item, today)
+    soon = days is not None and 0 <= days <= config.red_days
+    strong_set = set(config.strong_topics) or {t.label for t in config.topics}
+    strong = bool(strong_set & set(hits)) and item.first_year in config.strong_first_year
+    if strong:
+        return (RED if soon else YELLOW), hits[0]
+    if hits:
+        return YELLOW, hits[0]
+    if item.category in config.yellow_categories and item.first_year == "yes":
+        return YELLOW, CATEGORY_LABELS[item.category]
+    return None, ""
+
+
+def _recommended(item: Opportunity, config: RecommendConfig, today: date) -> Opportunity:
+    blocked = (
+        not config.enabled
+        or item.type is OppType.LAB
+        or item.status is not Status.ACTIVE
+        or item.open_status in WATCH_STATUSES
+    )
+    if blocked:
+        return item
+    if item.application:
+        days = _days_left(item, today)
+        if days is not None and 0 <= days <= config.red_days:
+            why = _SEP.join(w for w in ("your application", _when(item, today)) if w)
+            return replace(item, rec_level=RED, rec_why=why)
+        return item
+    if item.first_year == "no":
+        return item
+    level, head = _level(item, config, today)
+    if level is None:
+        return item
+    return replace(item, rec_level=level, rec_why=_why(head, item, today))
+
+
+def annotate(
+    items: list[Opportunity], rec: Recommend, today: date, *, warnings: list[str]
+) -> list[Opportunity]:
+    """``items`` with the chosen applications marked (``application``, ``stage``, ``kit``)
+    and ``rec_level``/``rec_why`` set by the rules above (order kept, nothing removed). A
+    chosen entry that matches no item (by id, a former id or a merged id) is a warning."""
+    by_id = {entry_id(a.entry): a for a in rec.applications}
+    found: set[str] = set()
+    out: list[Opportunity] = []
+    for item in items:
+        keys = (item.id, *item.former_ids, *item.merged_ids)
+        app = next((by_id[k] for k in keys if k in by_id), None)
+        if app is not None:
+            found.add(app.entry)
+            item = replace(item, application=True, stage=app.stage, kit=app.kit)
+        out.append(_recommended(item, rec.config, today))
+    warnings.extend(
+        f"Chosen application {a.entry!r} is not in the opportunity catalogue"
+        for a in rec.applications
+        if a.entry not in found
+    )
+    return out

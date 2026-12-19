@@ -148,6 +148,8 @@ from atelier.models import (
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
 from atelier.profile import Profile, load_profile
 from atelier.rank import rank, unverified
+from atelier.recommend import LABEL as RECOMMEND_LABEL
+from atelier.recommend import annotate, load_recommend
 from atelier.server import corrupt_tracking_files
 from atelier.site import write_site
 from atelier.state import (
@@ -603,7 +605,10 @@ def _site_items(
 ) -> list[Opportunity]:
     """The items as the site shows them: cached link results applied (``apply_links``). A
     corrupt cache is moved aside with a warning; an unreadable one (OSError) becomes the
-    failed step "Link results" and the site is written without link results."""
+    failed step "Link results" and the site is written without link results. Then the
+    recommendations and chosen applications of ``recommend.toml`` (``atelier.recommend``;
+    site-only fields, never saved in the state); a broken file is the failed step
+    "Recommendations" and the site is written without them."""
     no_cache: LinkCache = {}
     cache, _ = _guard(
         "Link results",
@@ -612,7 +617,15 @@ def _site_items(
         failed,
         warnings,
     )
-    return apply_links(items, cache)
+    linked = apply_links(items, cache)
+    if not paths.recommend.exists():
+        return linked
+    rec, _ = _guard(
+        RECOMMEND_LABEL, lambda: load_recommend(paths.recommend), None, failed, warnings
+    )
+    if rec is None:
+        return linked
+    return annotate(linked, rec, today, warnings=warnings)
 
 
 @dataclass

@@ -1514,6 +1514,9 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         listing_urls=listing,
     )
     items, cache = follow_former_ids(items, cache)
+    items = labcrawl.attach(
+        items, labcrawl.load_cache(paths.labcrawl, warnings=run.warnings, today=today)
+    )
     items, carried_hidden = hide_unchecked(
         items, config=profile.faculty_check, tracked=run.tracked, today=today
     )

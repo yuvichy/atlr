@@ -125,6 +125,47 @@
     return matchCompiled(compile(terms), blob);
   }
 
+  // ---- search by meaning (atelier.meaning_search): weighted terms, scored --------------------
+  //
+  // Not part of the shared vectors: ranking, not matching. Each term has a weight from the
+  // server (0.1-1); a hit in a source counts the source's own weight (a topic tag says more about
+  // what someone works on than a department does); a term counts once, at its best source.
+  const SOURCE_WEIGHT = Object.freeze({
+    tag: 1,
+    one_liner: 0.9,
+    paper: 0.8,
+    summary: 0.6,
+    lab_page: 0.5,
+    title: 0.5,
+    department: 0.4,
+  });
+
+  // [{term, weight}] -> compiled terms, each with its weight (the first of a repeat is kept).
+  function compileWeighted(entries) {
+    const weights = new Map();
+    for (const e of entries) {
+      const n = normalize(e.term);
+      if (n && !weights.has(n)) weights.set(n, Number(e.weight) > 0 ? Number(e.weight) : 0.1);
+    }
+    return compile(Array.from(weights.keys())).map((c) => ({ ...c, weight: weights.get(c.term) }));
+  }
+
+  // {score, hits: [{term, weight, where, value}]} with the best hits first; score 0, no hits
+  // when nothing matches.
+  function score(compiledWeighted, blob) {
+    const hits = matchCompiled(compiledWeighted, blob);
+    const weightOf = new Map(compiledWeighted.map((c) => [c.term, c.weight]));
+    let total = 0;
+    const out = hits.map((h) => {
+      const weight = weightOf.get(h.term);
+      const value = weight * Math.max(...h.where.map((w) => SOURCE_WEIGHT[w] || 0.3));
+      total += value;
+      return { term: h.term, weight, where: h.where, value };
+    });
+    out.sort((a, b) => b.value - a.value);
+    return { score: total, hits: out };
+  }
+
   window.AtelierSmart = Object.freeze({
     SOURCES,
     LABELS,
@@ -134,5 +175,8 @@
     compile,
     matchCompiled,
     match,
+    SOURCE_WEIGHT,
+    compileWeighted,
+    score,
   });
 })();

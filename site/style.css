@@ -646,3 +646,13 @@ td.matches .hit-src { flex: 0 0 auto; color: var(--ink-2); white-space: nowrap; 
 }
 /* v12: under 820px tall the sheet scrolls as a whole (the overlay does) instead of growing a hidden column */
 @media (max-height: 819px) { #help { overflow: auto; align-items: flex-start; } .help-box { max-height: none; } }
+
+/* search by meaning (v13): a third header row of removable term chips, marks in the detail */
+.meaning-strip[hidden] { display: none; }
+.meaning-strip { overflow: hidden; }
+.meaning-strip .chip.term { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; }
+.meaning-strip .chip.term.off { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--faint); background: none; }
+.meaning-strip .chip-n { margin-left: 2px; }
+mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2px solid var(--ink-3); padding: 0 1px; }
+#search-meaning-hint { margin-left: 1ch; }
+.why { color: var(--ink); font-weight: 600; }

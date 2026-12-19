@@ -103,12 +103,17 @@ def runner_env() -> dict[str, str]:
 
 
 def runner_command(
-    executable: str = "claude", *, tools: tuple[str, ...] = ALLOWED_TOOLS
+    executable: str = "claude",
+    *,
+    tools: tuple[str, ...] = ALLOWED_TOOLS,
+    model: str | None = None,
 ) -> list[str]:
     """argv for one sandboxed print-mode call; the prompt is sent on stdin (it never shows in
     the process list). ``tools`` are the built-in tools offered at all; ``()`` gives
     ``--tools ""`` (none, per ``claude --help``), no ``--allowedTools``, and the web tools
     joined to ``--disallowedTools`` as a second layer."""
+    if model is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]*", model):
+        raise ValueError(f"odd model name: {model!r}")
     allow = ["--allowedTools", ",".join(tools)] if tools else []
     deny = [*DISALLOWED_TOOLS, *(t for t in ALLOWED_TOOLS if t not in tools)]
     return [
@@ -129,6 +134,7 @@ def runner_command(
         "--strict-mcp-config",
         "--disable-slash-commands",
         "--no-session-persistence",
+        *(["--model", model] if model else []),
     ]
 
 
@@ -178,6 +184,7 @@ def default_runner(
     timeout: float = DEFAULT_TIMEOUT,
     executable: str = "claude",
     tools: tuple[str, ...] = ALLOWED_TOOLS,
+    model: str | None = None,
 ) -> str:
     """Run the local ``claude`` CLI (the user's subscription; no API key) on ``prompt`` with
     only WebSearch and WebFetch, in a fresh empty temporary directory, with a hard timeout.
@@ -186,7 +193,7 @@ def default_runner(
     with tempfile.TemporaryDirectory(prefix="atelier-ai-", ignore_cleanup_errors=True) as cwd:
         try:
             code, stdout = _run(
-                runner_command(executable, tools=tools),
+                runner_command(executable, tools=tools, model=model),
                 cwd=cwd,
                 input=prompt,
                 timeout=timeout,

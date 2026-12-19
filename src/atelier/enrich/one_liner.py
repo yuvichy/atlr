@@ -45,6 +45,7 @@ import json
 import re
 from collections.abc import Sequence
 from dataclasses import replace
+from datetime import date
 from typing import Any
 
 from atelier.collectors.discovery import (
@@ -65,6 +66,9 @@ MAX_ONE_LINER = 80
 DEFAULT_BUDGET = 600
 DEFAULT_BATCH = 20
 RULES_VERSION = 4  # bump when check_one_liner or the prompt changes: every line is re-asked
+# A stub profile (people with recent works but no summary yet) is dated long ago, so the real
+# profiler still treats the person as due.
+STUB_CHECKED = date(2000, 1, 1)
 _NAME_CONTEXT = frozenset(
     {"s", "lab", "labs", "laboratory", "group", "team", "center", "centre", "et"}
 )
@@ -442,6 +446,27 @@ def _batch(
     return {pid: line for pid, (line, _, _) in found.items()}
 
 
+def _thin_enough(item: Opportunity, minimum: int) -> bool:
+    works = {" ".join(w.casefold().split()) for w in item.recent_works} - {""}
+    return minimum > 0 and len(works) >= minimum
+
+
+def _stub(item: Opportunity) -> LabProfile:
+    return LabProfile(
+        lab_url=None,
+        summary=None,
+        own_words=None,
+        own_words_url=None,
+        tags=(),
+        undergrad_quote=None,
+        undergrad_quote_url=None,
+        undergrad_policy="not_mentioned",
+        strict_rule_quote=None,
+        strict_rule_url=None,
+        checked=STUB_CHECKED,
+    )
+
+
 def write_one_liners(
     runner: Runner,
     items: list[Opportunity],
@@ -449,6 +474,7 @@ def write_one_liners(
     *,
     budget: int = DEFAULT_BUDGET,
     batch_size: int = DEFAULT_BATCH,
+    thin_min_works: int = 0,
     warnings: list[str],
 ) -> tuple[list[Opportunity], ProfileCache]:
     """Write missing or outdated one-liners for profiled LAB items with a summary; return the
@@ -462,8 +488,12 @@ def write_one_liners(
     seen: set[str] = set()
     for item in labs:
         cached = cache.get(item.id)
-        if cached is None or not cached.summary or item.id in seen:
+        if item.id in seen:
             continue
+        if cached is None or not cached.summary:
+            if not _thin_enough(item, thin_min_works):
+                continue
+            cached = cached or _stub(item)
         seen.add(item.id)
         key = one_liner_key(item, cached)
         if cached.one_liner_key != key:
@@ -475,6 +505,8 @@ def write_one_liners(
             f"{LABEL}: {len(due) - len(chosen)} people not yet given a one-liner (budget)"
         )
     keys = {item.id: key for item, _, key in chosen}
+    for item, profile, _ in chosen:
+        cache.setdefault(item.id, profile)
     # An empty or refused answer keeps the old line when it still passes today's rules (a
     # shrunken input should not wipe a good line); otherwise the person gets no line.
     olds = {

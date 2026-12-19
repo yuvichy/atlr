@@ -738,6 +738,12 @@ td.lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .strip .chip.term { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; }
 .strip .chip.term.off { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--faint); background: none; }
 .strip .chip.term .chip-n { margin-left: 2px; }
+.strip .meaning-row { display: contents; }
+.strip.wrapped { flex-wrap: wrap; height: auto; min-height: 36px; row-gap: 0; }
+.strip.wrapped .meaning-row { display: flex; align-items: center; gap: 8px; flex: 0 0 100%; order: 5; min-height: 36px; }
+.strip.wrapped .meaning-group { flex: 1 1 0; flex-wrap: wrap; overflow: visible; }
+.strip.wrapped .meaning-row .strip-count { margin-left: 12px; }
+.strip.wrapped .chip.term { max-width: none; }
 .strip .meaning-group { display: flex; align-items: center; gap: 8px; flex: 0 100 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
 .strip .meaning-group::-webkit-scrollbar { display: none; }
 .strip .meaning-label { width: auto; margin-left: 12px; }

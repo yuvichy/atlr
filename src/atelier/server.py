@@ -46,6 +46,7 @@ import re
 import shutil
 import sys
 import threading
+import time
 from collections.abc import Callable
 from datetime import date, datetime
 from http import HTTPStatus
@@ -89,7 +90,17 @@ STATIC = {
 API_STATE = "/api/state"
 API_STATUS = "/api/status"
 API_INBOX = "/api/inbox"
-_URI_COMPONENT = re.compile(r"(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-Fa-f]{2}){1,1000}")
+_URI_COMPONENT = re.compile(r"(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-Fa-f]{2}){1,3000}")
+# A Content-Length the server will read: ASCII digits only (str.isdigit also takes "²", and
+# int() refuses more than 4300 digits), at most 9 of them; anything else is a 411.
+_LENGTH = re.compile(r"[0-9]{1,9}")
+UPLOAD_DEADLINE = 120.0  # seconds for a whole upload body, however slowly it trickles in
+
+
+def content_length(text: str | None) -> int | None:
+    return int(text) if text is not None and _LENGTH.fullmatch(text) else None
+
+
 CSP = (
     "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; "
     "connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
@@ -460,6 +471,7 @@ class AtelierServer(ThreadingHTTPServer):
         self.store = store
         self.status_path = status_path
         self.inbox = inbox
+        self.upload_deadline = UPLOAD_DEADLINE
         super().__init__(("127.0.0.1", port), _Handler)
 
 
@@ -470,6 +482,28 @@ class _Handler(BaseHTTPRequestHandler):
     sys_version = ""
 
     # -- helpers --
+
+    def _read_body(self, length: int, deadline: float) -> bytes | None:
+        """Up to ``length`` bytes (fewer if the client stops), or None when the whole body
+        does not arrive within ``deadline`` seconds: a slow trickle cannot hold a thread."""
+        end = time.monotonic() + deadline
+        chunks: list[bytes] = []
+        left = length
+        try:
+            while left:
+                # Past the deadline the next read times out at once (a timeout of 0 would mean
+                # non-blocking, so the floor is a millisecond).
+                self.connection.settimeout(max(end - time.monotonic(), 0.001))
+                chunk = self.rfile.read1(min(left, 1 << 16))
+                if not chunk:
+                    break
+                chunks.append(chunk)
+                left -= len(chunk)
+        except TimeoutError:
+            return None
+        finally:
+            self.connection.settimeout(self.timeout)
+        return b"".join(chunks)
 
     def _send(
         self,
@@ -604,17 +638,24 @@ class _Handler(BaseHTTPRequestHandler):
         except ValueError:
             self._json(HTTPStatus.BAD_REQUEST, {"error": "bad file name or date header"})
             return
-        length_text = self.headers.get("Content-Length") or ""
-        if not length_text.isdigit():
+        length = content_length(self.headers.get("Content-Length"))
+        if length is None:
             self._send(HTTPStatus.LENGTH_REQUIRED, b"content length required\n")
             return
-        if int(length_text) > MAX_UPLOAD:
+        if length > MAX_UPLOAD:
             limit = MAX_UPLOAD // 10**6
             self._json(
                 HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": f"{name} is larger than {limit} MB"}
             )
             return
-        data = self.rfile.read(int(length_text))
+        data = self._read_body(length, self.server.upload_deadline)
+        if data is None:
+            self.close_connection = True
+            self._json(HTTPStatus.REQUEST_TIMEOUT, {"error": f"{name} took too long to arrive"})
+            return
+        if len(data) < length:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": f"{name} arrived incomplete"})
+            return
         try:
             result = inbox.save(name, data, modified_ms)
         except UnsupportedType as exc:
@@ -647,11 +688,10 @@ class _Handler(BaseHTTPRequestHandler):
         if ctype != "application/json":
             self._send(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, b"expected application/json\n")
             return
-        length_text = self.headers.get("Content-Length") or ""
-        if not length_text.isdigit():
+        length = content_length(self.headers.get("Content-Length"))
+        if length is None:
             self._send(HTTPStatus.LENGTH_REQUIRED, b"content length required\n")
             return
-        length = int(length_text)
         if length > MAX_BODY:
             self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, b"body too large\n")
             return

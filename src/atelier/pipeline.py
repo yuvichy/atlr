@@ -16,7 +16,9 @@ write the site):
    extraction of hint-less pages and AI discovery (with the CCRF pages as places), then the
    curated opportunity catalogue (``opportunities.toml``, ``atelier.catalogue``) with its page
    check (a few official pages re-read politely per run; changed pages are flagged);
-2. ``merge_duplicates`` (by id, URL and same-site title), the faculty check for people found
+2. ``merge_duplicates`` (by id, URL and same-site title), then ``fold_into_catalogue`` (copies of
+   catalogued programs, by site or organisation plus a fuzzy name; counted on the coverage
+   panel as "Opportunity dedupe"), the faculty check for people found
    only through OpenAlex (``check_people``: merged into a people-page record, kept as listed
    or unverified, or hidden into ``data/openalex_unmatched.json``), own program pages read for a
    missing deadline and eligibility tags (``follow_program_pages``; AI items from a listing
@@ -126,6 +128,7 @@ from atelier.collectors.public import (
     enrich_contacts,
     load_sources,
 )
+from atelier.dedupe import fold_into_catalogue
 from atelier.enrich.connections import apply_connections
 from atelier.enrich.digest import LABEL as DIGEST_LABEL
 from atelier.enrich.digest import digest_people
@@ -172,6 +175,7 @@ from atelier.state import (
 ROOT = Path(__file__).resolve().parents[2]
 FULL_INTERVAL_DAYS = 14
 AI_SOURCE = "AI discovery"
+DEDUPE_UNIT = "Opportunity dedupe"
 INBOX_SOURCE = "Listserv inbox"
 DSI_HOST = "datascience.uchicago.edu"
 MAX_CONSECUTIVE_AI_FAILURES = 2
@@ -1108,7 +1112,7 @@ def _sweep_succeeded(run: _Run) -> bool:
         return s.automation == "auto" and not s.gated
 
     if any(s.kind is OppType.LAB and fetchable(s) for s in run.sources):
-        return any(row.status == "ok" for row in run.coverage)
+        return any(row.status == "ok" and row.unit != DEDUPE_UNIT for row in run.coverage)
     parsed = [
         s.name
         for s in run.sources
@@ -1221,6 +1225,18 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     run.items = merge_duplicates(
         attach_listed_people(run.items, listed), listing_urls=listing, today=today
     )
+    run.items, folded = fold_into_catalogue(run.items, today=today, listing_urls=listing)
+    if any(CATALOGUE_SOURCE in i.sources for i in run.items):
+        run.coverage.append(
+            Coverage(
+                DEDUPE_UNIT,
+                "",
+                "ok",
+                folded,
+                f"{folded} cop{'y' if folded == 1 else 'ies'} of catalogued programs (feeds, listings, "
+                "AI finds) merged into their catalogue entries",
+            )
+        )
     _check_faculty(run, previous)
     run.step(FULL_STEPS[13])
     merged = run.items
@@ -1425,6 +1441,7 @@ def run_light(paths: Paths, env: Env) -> Path:
 
     env.log(LIGHT_STEPS[2])
     merged = merge_duplicates(fresh, listing_urls=_listing_urls(sources), today=today)
+    merged, _ = fold_into_catalogue(merged, today=today, listing_urls=_listing_urls(sources))
     found = {f.id: f for f in merged}
     items: list[Opportunity] = []
     for item in previous:

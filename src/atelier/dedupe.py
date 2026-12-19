@@ -26,8 +26,9 @@ follows; its sources and URLs are merged in, never a second item.
 
 ``fold_cycles`` removes copies of one program among the other items (the feeds list a program
 once undated and again per cycle, and some cohorts of one application separately). On one site
-(``_hosts``), with the same ``base_tokens`` (``name_tokens`` without bracketed words, months or
-years): an undated item folds into the program's next cycle (the soonest deadline from today,
+(``_sites``: its own hosts, or on shared hosting only the same URL), with the same
+``base_tokens`` (``name_tokens`` without bracketed words, months, a season before a year,
+"cohort" or years): an undated item folds into the program's next cycle (the soonest deadline from today,
 else the latest), and items with the same deadline fold into the first. Catalogue entries and
 people are never folded here; tracks with different names ("Research Track", "Applied Track")
 stay apart.
@@ -102,16 +103,32 @@ def name_tokens(text: str) -> set[str]:
     return {w for w in re.findall(r"[a-z0-9]+", plain) if w not in STOP_WORDS}
 
 
+_SEASON_YEAR = re.compile(
+    r"\b(?:spring|summer|fall|autumn|winter)\s+(?=(?:19|20)\d\d\b)", re.IGNORECASE
+)
+CYCLE_WORDS = frozenset(["cohort"])
+
+
 def base_tokens(text: str) -> set[str]:
-    """``name_tokens`` without words in brackets, month names or years: the program's name
-    across its cycles and cohorts."""
-    plain = re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text)
-    return {w for w in name_tokens(plain) if w not in MONTHS and not _YEAR.fullmatch(w)}
+    """``name_tokens`` without words in brackets, month names, a season right before a year,
+    "cohort" or years: the program's name across its cycles and cohorts."""
+    plain = _SEASON_YEAR.sub(" ", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text))
+    return {
+        w
+        for w in name_tokens(plain)
+        if w not in MONTHS and w not in CYCLE_WORDS and not _YEAR.fullmatch(w)
+    }
 
 
 def _hosts(item: Opportunity) -> set[str]:
     hosts = {(urlsplit(u).hostname or "").lower().removeprefix("www.") for u in item.source_urls}
     return {h for h in hosts if h and h not in SHARED_HOSTS and not h.endswith(".substack.com")}
+
+
+def _sites(item: Opportunity) -> set[str]:
+    """``_hosts``, else (only shared hosting) the item's exact URLs: one Google Doc is one
+    site, a whole docs.google.com is not."""
+    return _hosts(item) or {u.split("#")[0] for u in item.source_urls}
 
 
 def _names_match(a: set[str], b: set[str]) -> bool:
@@ -160,7 +177,13 @@ def _pick(entries: list[Opportunity], copy: Opportunity) -> Opportunity | None:
     if len(entries) == 1:
         return entries[0]
     exact = [e for e in entries if e.deadline is not None and e.deadline == copy.deadline]
-    return exact[0] if len(exact) == 1 else None
+    if len(exact) == 1:
+        return exact[0]
+    words = name_tokens(copy.title)
+    if not any(_YEAR.fullmatch(w) for w in words):
+        return None  # "AI Safety Course" may be the unlabelled intensive too
+    named = [e for e in entries if name_tokens(e.title) == words]
+    return named[0] if len(named) == 1 else None
 
 
 def fold_into_catalogue(
@@ -223,8 +246,8 @@ def fold_cycles(items: list[Opportunity], *, today: date) -> tuple[list[Opportun
         key = _cycle_key(item)
         if key is None:
             continue
-        for host in sorted(_hosts(item)):
-            groups.setdefault((host, key), []).append(n)
+        for site in sorted(_sites(item)):
+            groups.setdefault((site, key), []).append(n)
     for members in groups.values():
         dated = [n for n in members if items[n].deadline is not None]
         first_by_date: dict[date, int] = {}

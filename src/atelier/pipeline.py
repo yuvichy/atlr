@@ -18,8 +18,9 @@ write the site):
    check (a few official pages re-read politely per run; changed pages are flagged) and the
    AISafety.com feeds (``collectors.aisafety``; switched on in the catalogue);
 2. ``merge_duplicates`` (by id, URL and same-site title), then ``fold_into_catalogue`` (copies of
-   catalogued programs, by site or organisation plus a fuzzy name; counted on the coverage
-   panel as "Opportunity dedupe"), the faculty check for people found
+   catalogued programs, by site or organisation plus a fuzzy name) and ``fold_cycles`` (an
+   undated listing folded into its next cycle, cohorts of one application into one; both
+   counted on the coverage panel as "Opportunity dedupe"), the faculty check for people found
    only through OpenAlex (``check_people``: merged into a people-page record, kept as listed
    or unverified, or hidden into ``data/openalex_unmatched.json``), own program pages read for a
    missing deadline and eligibility tags (``follow_program_pages``; AI items from a listing
@@ -130,7 +131,7 @@ from atelier.collectors.public import (
     enrich_contacts,
     load_sources,
 )
-from atelier.dedupe import fold_into_catalogue
+from atelier.dedupe import fold_cycles, fold_into_catalogue
 from atelier.enrich.connections import apply_connections
 from atelier.enrich.digest import LABEL as DIGEST_LABEL
 from atelier.enrich.digest import digest_people
@@ -1253,15 +1254,18 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         attach_listed_people(run.items, listed), listing_urls=listing, today=today
     )
     run.items, folded = fold_into_catalogue(run.items, today=today, listing_urls=listing)
+    run.items, repeats = fold_cycles(run.items, today=today)
     if any(CATALOGUE_SOURCE in i.sources for i in run.items):
         run.coverage.append(
             Coverage(
                 DEDUPE_UNIT,
                 "",
                 "ok",
-                folded,
+                folded + repeats,
                 f"{folded} cop{'y' if folded == 1 else 'ies'} of catalogued programs (feeds, listings, "
-                "AI finds) merged into their catalogue entries",
+                f"AI finds) merged into their catalogue entries; {repeats} repeat "
+                f"listing{'' if repeats == 1 else 's'} of one program (an undated listing and its "
+                "cycles, or cohorts of one application) folded into one",
             )
         )
     _check_faculty(run, previous)
@@ -1469,6 +1473,7 @@ def run_light(paths: Paths, env: Env) -> Path:
     env.log(LIGHT_STEPS[2])
     merged = merge_duplicates(fresh, listing_urls=_listing_urls(sources), today=today)
     merged, _ = fold_into_catalogue(merged, today=today, listing_urls=_listing_urls(sources))
+    merged, _ = fold_cycles(merged, today=today)
     found = {f.id: f for f in merged}
     items: list[Opportunity] = []
     for item in previous:

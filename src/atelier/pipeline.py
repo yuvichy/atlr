@@ -671,7 +671,7 @@ def _collect_browser(run: _Run) -> None:
     )
 
 
-def _collect_people(run: _Run) -> None:
+def _collect_people(run: _Run, previous: list[Opportunity]) -> None:
     env, today = run.env, run.env.today
     run.step(FULL_STEPS[1])
     no_people: tuple[list[Opportunity], list[Coverage]] = ([], [])
@@ -728,7 +728,12 @@ def _collect_people(run: _Run) -> None:
     run.step(FULL_STEPS[3])
     people, _ = _guard(
         "Link publications",
-        lambda: link_publications(directory, labs),
+        lambda: link_publications(
+            directory,
+            labs,
+            coauthors=run.coauthors,
+            previous_ids={i for p in previous for i in (p.id, *p.former_ids)},
+        ),
         directory + labs,
         run.failed,
         run.warnings,
@@ -1130,7 +1135,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         )
 
     _collect_browser(run)
-    _collect_people(run)
+    _collect_people(run, previous)
     hintless = _collect_public(run)
     _collect_inbox(run, previous)
     _collect_ai(run, hintless)

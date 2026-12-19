@@ -26,7 +26,7 @@ to be checked by hand. One directory failing never stops the others.
 import json
 import re
 import unicodedata
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
@@ -518,16 +518,39 @@ def _usable(key: str) -> bool:
     return bool(key) and key not in JUNK_NAME_KEYS
 
 
-def _fold(group: list[Opportunity]) -> Opportunity:
-    """One record for OpenAlex records of one person: named by the full-name record with the
-    smallest OpenAlex URL (a stable id from run to run); the others' ids become merged ids."""
+def _is_initials(key: str) -> bool:
+    return _initial_signature(key) is not None and len(key.split()[0]) == 1
+
+
+def _related(
+    one: Opportunity, others: list[Opportunity], coauthors: Mapping[str, Collection[str]]
+) -> bool:
+    """Evidence that an initials record ("M. Li") is the same person as ``others`` ("Melisende
+    Li"): a shared work title (OpenAlex often splits one work into versions) or a shared
+    coauthor. Two records listed together on one work are two people: never related."""
+    mine = set(one.source_urls)
+    theirs = {u for o in others for u in o.source_urls}
+    if any(t in coauthors.get(m, ()) for m in mine for t in theirs):
+        return False
+    titles = {" ".join(w.casefold().split()) for w in one.recent_works}
+    if titles & {" ".join(w.casefold().split()) for o in others for w in o.recent_works}:
+        return True
+    near = {c for m in mine for c in coauthors.get(m, ())} - mine - theirs
+    return bool(near & {c for t in theirs for c in coauthors.get(t, ())})
+
+
+def _fold(group: list[Opportunity], previous_ids: Collection[str] = ()) -> Opportunity:
+    """One record for OpenAlex records of one person, named by (first match): the record
+    whose id was last run's id (``previous_ids``, so a new variant never re-keys the person),
+    then a full-name record, then the smallest OpenAlex URL. The others' ids become merged
+    ids."""
 
     if len(group) == 1:
         return group[0]
 
-    def order(item: Opportunity) -> tuple[bool, str]:
+    def order(item: Opportunity) -> tuple[bool, bool, str]:
         first = normalized_name(item.title).split()[0]  # usable keys only: never empty
-        return (len(first) == 1, min(item.source_urls, default=""))
+        return (item.id not in previous_ids, len(first) == 1, min(item.source_urls, default=""))
 
     head, *rest = sorted(group, key=order)
     return replace(
@@ -540,58 +563,101 @@ def _fold(group: list[Opportunity]) -> Opportunity:
     )
 
 
-def dedupe_authors(authors: list[Opportunity], known_keys: Iterable[str] = ()) -> list[Opportunity]:
+def dedupe_authors(
+    authors: list[Opportunity],
+    known_keys: Iterable[str] = (),
+    *,
+    coauthors: Mapping[str, Collection[str]] | None = None,
+    previous_ids: Collection[str] = (),
+) -> list[Opportunity]:
     """Fold OpenAlex name variants of one person into one record.
 
-    OpenAlex often splits a person into several author ids ("Name Redacted", "Name Redacted", "E.E. Redacted"). Records whose names resolve to the same key (``name_resolver`` over
-    the authors' own names plus ``known_keys``, e.g. directory names) are one person
-    (``_fold``). Empty and placeholder names ("Anonymous") never merge. Output order: each
-    person at the position of their first record.
+    OpenAlex often splits a person into several author ids ("Name Redacted", "Name Redacted", "E.E. Redacted"). Records with the same ``normalized_name`` are one person; an
+    initials record joins the one full name it resolves to (``name_resolver`` over the
+    authors' own names plus ``known_keys``, e.g. directory names) only with evidence
+    (``_related``: a shared work title or coauthor; ``coauthors``: coauthor URLs per author
+    URL). Empty and placeholder names ("Anonymous") never merge. The folded record keeps last
+    run's id when one of its records had it (``_fold``). Output order: each person at the
+    position of their first record.
     """
+    links = coauthors or {}
     resolve = name_resolver([*known_keys, *(normalized_name(a.title) for a in authors)])
-    groups: dict[str, list[Opportunity]] = {}
+    groups: dict[str, list[tuple[int, Opportunity]]] = {}
+    initials: list[tuple[int, Opportunity]] = []
     for n, author in enumerate(authors):
-        key = resolve(author.title)
-        groups.setdefault(key if _usable(key) else f"\0{n}", []).append(author)
-    return [_fold(g) for g in groups.values()]
+        key = normalized_name(author.title)
+        if not _usable(key):
+            groups[f"\0{n}"] = [(n, author)]
+        elif _is_initials(key):
+            initials.append((n, author))
+        else:
+            groups.setdefault(key, []).append((n, author))
+    for n, author in initials:
+        key = full = resolve(author.title)
+        if full not in groups or not _related(author, [a for _, a in groups[full]], links):
+            key = normalized_name(author.title)
+        groups.setdefault(key, []).append((n, author))
+    ordered = sorted(groups.values(), key=lambda g: min(n for n, _ in g))
+    return [_fold([a for _, a in sorted(g, key=lambda x: x[0])], previous_ids) for g in ordered]
 
 
 def link_publications(
-    directory: list[Opportunity], openalex: list[Opportunity]
+    directory: list[Opportunity],
+    openalex: list[Opportunity],
+    *,
+    coauthors: Mapping[str, Collection[str]] | None = None,
+    previous_ids: Collection[str] = (),
 ) -> list[Opportunity]:
     """Attach OpenAlex authors to directory people by name.
 
-    Name variants are folded first (``dedupe_authors``). An author whose name resolves
-    (``name_resolver``: exact ``normalized_name``, or initials that fit exactly one full
-    name) to exactly one directory person is merged into that person (recent works, fields,
-    sources and the OpenAlex URLs are added; the directory id, name and contact stay). The
-    author's own id follows through ``carry_over``'s URL match (a former id); the ids of
-    variants folded into it stay ``merged_ids``, so their stars and notes follow but a
-    not-for-me on a variant never hides the person. A name shared by two or more directory people is ambiguous: nothing is
-    merged and both people and the author are kept. Unmatched and ambiguous authors are
-    returned after the directory, with ``in_directory=False`` ("found via publications").
+    Name variants are folded first (``dedupe_authors``). An author whose ``normalized_name``
+    is exactly one directory person's is merged into that person (recent works, fields,
+    sources and the OpenAlex URLs are added; the directory id, name and contact stay). An
+    initials author ("E. E. Redacted") whose initials fit exactly one directory person's full
+    name is merged only when it shares a work title or coauthor with what that person already
+    has (``_related``), so a student "M. Li" never joins professor "Melisende Li". The author's own
+    id follows through ``carry_over``'s URL match (a former id); the ids of variants folded
+    into it stay ``merged_ids``, so their stars and notes follow but a not-for-me on a variant
+    never hides the person. A name shared by two or more directory people is ambiguous:
+    nothing is merged and both people and the author are kept. Unmatched and ambiguous
+    authors are returned after the directory, in input order, with ``in_directory=False``
+    ("found via publications").
     """
+    links = coauthors or {}
     people = list(directory)
     index: dict[str, list[int]] = {}
     for i, person in enumerate(people):
         key = normalized_name(person.title)
         if _usable(key):  # an empty key never links
             index.setdefault(key, []).append(i)
-    authors = dedupe_authors(openalex, known_keys=index)
+    authors = dedupe_authors(openalex, known_keys=index, coauthors=links, previous_ids=previous_ids)
     resolve = name_resolver([*index, *(normalized_name(a.title) for a in authors)])
-    unlinked: list[Opportunity] = []
-    for author in authors:
-        matches = index.get(resolve(author.title), [])
-        if len(matches) != 1:
-            unlinked.append(replace(author, in_directory=False))
+    unlinked: list[tuple[int, Opportunity]] = []
+    deferred: list[tuple[int, Opportunity]] = []
+    for n, author in enumerate(authors):
+        if resolve(author.title) != normalized_name(author.title):
+            deferred.append((n, author))  # initials expanded to a full name: needs evidence
             continue
-        person = people[matches[0]]
-        people[matches[0]] = replace(
-            person,
-            recent_works=_union([*person.recent_works, *author.recent_works])[:RECENT_WORKS_CAP],
-            fields=_union([*person.fields, *author.fields]),
-            source_urls=_union([*person.source_urls, *author.source_urls]),
-            sources=_union([*person.sources, *author.sources]),
-            merged_ids=_union([*person.merged_ids, *author.merged_ids]),
-        )
-    return people + unlinked
+        matches = index.get(normalized_name(author.title), [])
+        if len(matches) != 1:
+            unlinked.append((n, replace(author, in_directory=False)))
+            continue
+        people[matches[0]] = _attach(people[matches[0]], author)
+    for n, author in deferred:
+        matches = index.get(resolve(author.title), [])
+        if len(matches) != 1 or not _related(author, [people[matches[0]]], links):
+            unlinked.append((n, replace(author, in_directory=False)))
+            continue
+        people[matches[0]] = _attach(people[matches[0]], author)
+    return people + [a for _, a in sorted(unlinked, key=lambda x: x[0])]
+
+
+def _attach(person: Opportunity, author: Opportunity) -> Opportunity:
+    return replace(
+        person,
+        recent_works=_union([*person.recent_works, *author.recent_works])[:RECENT_WORKS_CAP],
+        fields=_union([*person.fields, *author.fields]),
+        source_urls=_union([*person.source_urls, *author.source_urls]),
+        sources=_union([*person.sources, *author.sources]),
+        merged_ids=_union([*person.merged_ids, *author.merged_ids]),
+    )

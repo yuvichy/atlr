@@ -17,9 +17,13 @@
                                                 selected tab's bold text + 2px ink-2 line (v7c) */
   --focus: #e8e4da;    /*  the focused cell or link slot, filled edge to edge (v7c); ink-3 4.52:1,
                            ink-2 6.98, red 5.49, green 5.11, ink 11.15 */
-  --red: #a3302a;      /*  7.0:1  confirmed deadline within 7 days, always with ! */
+  --red: #a3302a;      /*  7.0:1  closing soon / follow-up due (v8), always with words */
+  --red-bg: #f9e4e0;   /*  the red highlight; red on it 5.71:1 */
+  --yellow: #7a5600;   /*  6.65:1  worth a look (v8): ochre text, always with words */
+  --yellow-bg: #faefc8;/*  the yellow highlight; yellow on it 5.78:1 */
   --green: #2c6a3d;    /*  6.6:1  good news, always with ✓ */
   --row-h: 32px;
+  --side-w: 184px;     /*  the page sidebar (v8c) */
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
 }
@@ -35,9 +39,11 @@ body {
   font: 13px/1.5 var(--mono);
   font-variant-ligatures: none;
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
   overflow: hidden;
 }
+/* v8c: the pages live in a sidebar; everything else is one column beside it */
+.app { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 button, input, select, textarea { font: inherit; color: inherit; }
 .dim { color: var(--ink-3); }
 .good { color: var(--green); }
@@ -53,45 +59,87 @@ a:hover { text-decoration-color: var(--ink); }
 :focus { outline: none; }
 :focus-visible { outline: none; box-shadow: var(--rule-under); }
 
-/* ---- header: line, toolbar, lens strip --------------------------------------------- */
-.top { padding: 8px 16px 0; border-bottom: 1px solid var(--rule); flex: 0 0 auto; }
-.headline { display: flex; align-items: baseline; gap: 2ch; height: 24px; white-space: nowrap; min-width: 0; }
+/* ---- v8c: the page sidebar ---------------------------------------------------------- */
+.pages {
+  flex: 0 0 var(--side-w); width: var(--side-w); display: flex; flex-direction: column;
+  border-right: 1px solid var(--rule); background: var(--bg); min-height: 0; overflow: auto;
+}
+.side-head { display: flex; flex-direction: column; gap: 0; padding: 10px 14px 8px; }
 .brand { font-weight: 600; }
-.msg { flex: 1 1 auto; min-width: 0; color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; }
-.msg.error { color: var(--red); }
-.disk-note { color: var(--red); }
-.head-tools { display: inline-flex; gap: 2ch; align-items: baseline; flex: 0 0 auto; }
-
-.toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 0 28px; min-height: 36px; }
-.tabs { display: flex; align-items: center; gap: 18px; }
+.side-updated { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.jump-open {
+  display: flex; align-items: center; justify-content: space-between; gap: 1ch;
+  margin: 2px 12px 10px; padding: 3px 6px 3px 8px; border: 1px solid var(--rule); border-radius: 3px;
+  background: var(--bg); color: var(--ink-3); font-size: 12px; cursor: pointer; text-align: left;
+}
+.jump-open:hover { border-color: var(--faint); color: var(--ink-2); }
+.jump-open:focus-visible { border-color: var(--ink-3); box-shadow: none; }
+.pages .tabs { display: flex; flex-direction: column; }
 .tab {
-  border: 0; background: none; cursor: pointer;
-  padding: 7px 0 5px; color: var(--ink-2);
-  border-bottom: 2px solid transparent;
+  display: flex; align-items: center; gap: 1ch; width: 100%; height: var(--row-h);
+  padding: 0 10px 0 14px; border: 0; background: none; cursor: pointer;
+  color: var(--ink-2); text-align: left; white-space: nowrap;
+  transition: background-color 160ms ease, box-shadow 160ms ease;
 }
 .tab:hover { color: var(--ink); }
-.tab.active { color: var(--ink); border-bottom-color: var(--ink-2); font-weight: 600; }
-.tab-n { color: var(--ink-3); font-weight: 400; }
-.vsep { width: 1px; height: 14px; background: var(--rule); }
-.search { display: inline-flex; align-items: baseline; gap: 1ch; }
-.search input { width: 30ch; background: transparent; border: 0; border-bottom: 1px solid var(--faint); padding: 2px 2px; }
+.tab.active { color: var(--ink); font-weight: 600; background: var(--here); box-shadow: var(--rule-left); }
+.tab:focus-visible { background: var(--here); box-shadow: var(--rule-left); }
+.tab-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
+.tab-n { margin-left: auto; color: var(--ink-3); font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
+.side-sep { display: block; height: 1px; margin: 6px 14px; background: var(--rule); }
+/* 29px is the key line's height, so the sidebar's foot rule meets the key line's rule */
+.side-foot { margin-top: auto; box-sizing: border-box; height: 29px; display: flex; align-items: center; padding: 0 14px; border-top: 1px solid var(--rule); font-size: 12px; }
+@media (prefers-reduced-motion: reduce) { .tab { transition: none; } }
+
+/* ---- header: one toolbar row (search, sort, toggles, ⋯) and the lens strip ----------- */
+.top { padding: 0 16px; border-bottom: 1px solid var(--rule); flex: 0 0 auto; }
+.disk-note { color: var(--red); }
+.toolbar { display: flex; align-items: center; gap: 0 24px; height: 40px; white-space: nowrap; min-width: 0; }
+.bar-right { margin-left: auto; display: inline-flex; align-items: center; gap: 2ch; flex: 0 0 auto; }
+.more { padding: 2px 6px; font-size: 15px; line-height: 1; color: var(--ink-2); }
+.search { display: inline-flex; align-items: baseline; gap: 1ch; flex: 0 0 auto; }
+.search input { width: 36ch; background: transparent; border: 0; border-bottom: 1px solid var(--faint); padding: 2px 2px; text-overflow: ellipsis; }
 .search input:focus { border-bottom-color: var(--ink-2); outline: none; }
 .search input::placeholder { color: var(--ink-3); }
-/* v7: the numbered tabs and the Status tab made the toolbar wrap below 1600px. Tighter gaps and
-   a shorter search box keep it on one row from 1280 (the placeholder ends in an ellipsis). */
-@media (max-width: 1599px) {
-  .toolbar { gap: 0 16px; }
-  .tabs { gap: 12px; }
-  .search input { width: 14ch; text-overflow: ellipsis; }
+
+/* ---- v8c: the message line, laid over the key line at the bottom, fading ------------- */
+#msg {
+  position: fixed; left: var(--side-w); right: 0; bottom: 0; z-index: 15;
+  padding: 5px 16px; border-top: 1px solid var(--rule); background: var(--bg);
+  font-size: 12px; line-height: 18px; color: var(--ink-2);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  opacity: 1; transition: opacity 400ms ease;
 }
-@media (max-width: 1365px) {
-  .toolbar { gap: 0 12px; }
-  .tabs { gap: 9px; }
-  .search input { width: 10ch; }
+#msg:empty { display: none; }
+#msg.fading { opacity: 0; }
+#msg.error { color: var(--red); }
+@media (prefers-reduced-motion: reduce) { #msg { transition: none; } }
+.msg.error { color: var(--red); }
+
+/* ---- v8c: the ⌘K jump box ----------------------------------------------------------- */
+/* two classes, so it wins over .overlay's centring further down */
+.overlay.jump-overlay { align-items: flex-start; padding-top: 14vh; }
+/* two classes: .dialog-box's padding comes later in the file and would win */
+.dialog-box.jump-box { width: 64ch; max-width: calc(100vw - 48px); padding: 0; overflow: hidden; }
+#jump-input {
+  display: block; width: 100%; border: 0; border-bottom: 1px solid var(--rule);
+  padding: 12px 16px; background: transparent; font-size: 14px;
 }
+#jump-input::placeholder { color: var(--ink-3); }
+#jump-input:focus { outline: none; box-shadow: none; }
+.jump-list { max-height: 50vh; overflow: auto; padding: 4px 0; }
+.jump-opt {
+  display: flex; align-items: baseline; gap: 2ch; height: var(--row-h); padding: 0 16px;
+  line-height: var(--row-h); cursor: pointer; white-space: nowrap;
+}
+.jump-opt[aria-selected="true"] { background: var(--here); box-shadow: var(--rule-left); }
+.jump-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.jump-kind { flex: 0 0 auto; color: var(--ink-3); font-size: 12px; }
+.jump-none { padding: 6px 16px; color: var(--ink-3); }
+.jump-foot { margin: 0; padding: 6px 16px 8px; border-top: 1px solid var(--rule-soft); font-size: 12px; }
+
 .plain, .toggle, .menu-btn { border: 0; background: none; padding: 2px 0; cursor: pointer; color: var(--ink); }
 .plain { color: var(--ink-2); }
-#issues { color: var(--ink-3); }
 .plain:hover, .toggle:hover, .menu-btn:hover { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
 /* v7b: toolbar focus is the tab underline: 2px ink-2 under the control, square; a chip also
    takes the tint. The search box already has its own bottom rule. */
@@ -112,12 +160,12 @@ a:hover { text-decoration-color: var(--ink); }
 .strip .plain { flex: 0 0 auto; margin-left: 4px; }
 .lens-topics { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); margin-left: 8px; }
 .strip-count { flex: 0 0 auto; color: var(--ink-2); margin-left: 12px; }
-.legend { flex: 0 0 auto; margin-right: 18px; }
 
 /* ---- main: table + detail panel side by side ---------------------------------------- */
 main { flex: 1 1 auto; min-height: 0; display: flex; }
 .views { flex: 1 1 auto; min-width: 0; overflow: auto; padding: 0 16px 24px; scrollbar-gutter: stable; }
 .panel { outline: none; }
+.panel:focus-visible, .detail:focus-visible { box-shadow: none; } /* the row cursor or the rail shows where focus is */
 .keys {
   flex: 0 0 auto; padding: 5px 16px; border-top: 1px solid var(--rule); font-size: 12px;
   white-space: nowrap; overflow: hidden; color: var(--ink-3);
@@ -202,7 +250,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 
 /* ---- detail panel ------------------------------------------------------------------- */
 .detail {
-  flex: 0 0 auto; width: clamp(300px, 30vw, 540px);
+  flex: 0 0 auto; width: clamp(300px, calc((100vw - var(--side-w)) * 0.3), 440px);
   border-left: 1px solid var(--rule); overflow: auto; background: var(--bg);
 }
 .d-bar {
@@ -265,8 +313,6 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 .msg.error:empty { display: none; }
 .d-list.hits { list-style: none; padding-left: 0; }
 .d-p.dim { color: var(--ink-3); }
-.legend .urgent, .legend .good { font-weight: 600; }
-.legend { flex: 0 0 auto; white-space: nowrap; margin-right: 14px; } /* a colour key is never cut */
 .strip > .lens-topics:last-of-type { flex: 1 1 0; }
 #help-box:focus, #help-box:focus-visible { outline: none; }
 @media (max-width: 1199px) { #lens-strip .lens-topics { visibility: hidden; } }
@@ -274,7 +320,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 
 /* REVISE (v6.1) */
 tr.pin-end > td { border-bottom: 1px solid var(--faint); }
-.status-ctl { display: flex; flex-wrap: wrap; gap: 6px; }
+.status-ctl { display: flex; flex-wrap: wrap; gap: 4px; }
 .act.stage.on { border-color: var(--ink-3); color: var(--ink); background: var(--here); font-weight: 600; }
 /* DESIGN.md entry 5: sans for the explanation only (76 vs 65 characters at 1440 under a lens) */
 td.research { font-family: var(--sans); font-size: 13.5px; }
@@ -286,7 +332,7 @@ td.research { font-family: var(--sans); font-size: 13.5px; }
 tr.fold-row td.fold { color: var(--ink-2); cursor: pointer; }
 .due-btn { flex: 0 0 auto; margin-left: 12px; color: var(--ink-2); }
 .due-btn.on { color: var(--ink); font-weight: 600; }
-.head-tools .warn { color: var(--red); }
+.bar-right .warn { color: var(--red); }
 a.lk-broken { text-decoration-line: line-through; text-decoration-color: var(--ink-3); color: var(--ink-3); }
 .lk-mark { color: var(--ink-3); }
 .lk-note { color: var(--ink-3); font-size: 12px; }
@@ -295,7 +341,7 @@ a.lk-broken { text-decoration-line: line-through; text-decoration-color: var(--i
 
 /* ---- v7: numbered tabs ---------------------------------------------------------------- */
 .tab-k {
-  display: inline-block; min-width: 1.6ch; margin-right: 0.5ch; padding: 0 3px;
+  display: inline-block; flex: 0 0 auto; min-width: 1.6ch; padding: 0 3px;
   border: 1px solid var(--rule); border-radius: 3px;
   font-size: 11px; line-height: 15px; text-align: center; color: var(--ink-3); font-weight: 400;
 }
@@ -307,7 +353,7 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .st-wrap { display: flex; align-items: flex-start; min-height: 100%; }
 .rail {
   position: sticky; top: 0; flex: 0 0 auto; width: 200px; align-self: flex-start;
-  height: calc(100vh - 140px); padding: 12px 0 16px; margin-left: -16px;
+  height: calc(100vh - 106px); /* the top bar, strip and key line are 106px */ padding: 12px 0 16px; margin-left: -16px;
   border-right: 1px solid var(--rule); display: flex; flex-direction: column;
 }
 .rail-h { margin: 0; padding: 4px 16px 6px; font-size: 12px; color: var(--ink-3); }
@@ -423,3 +469,53 @@ tr.t2 td.date, tr.t2 td.left { font-weight: 600; }
 
 /* v7b: words for screen readers only (aria-live), e.g. "Starred Ada Lindqvist." */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* v8: the To do page (DESIGN.md v8). Red and yellow are filled labels with words, never a
+   bare colour; captions split the one table into sections. */
+.flag-red, .flag-yellow { display: inline-block; padding: 0 6px; line-height: 20px; font-size: 12px; white-space: nowrap; }
+.flag-red { color: var(--red); background: var(--red-bg); }
+.flag-yellow { color: var(--yellow); background: var(--yellow-bg); }
+.grid td.flag { padding-left: 4px; padding-right: 4px; text-overflow: clip; }
+/* a caption is exactly one row tall, like every row (the geometry test holds all rows equal) */
+tr.sec-cap td { height: var(--row-h); padding-top: 8px; padding-bottom: 2px; border-bottom: 1px solid var(--rule); vertical-align: bottom; }
+.sec-name { color: var(--ink); font-weight: 600; }
+.sec-hint { color: var(--ink-3); font-size: 12px; margin-left: 2ch; }
+/* v8c: the colour key sits on the first section caption, right-aligned. The caption is one
+   flex line, so a long hint shortens with an ellipsis instead of running under the key. */
+.sec-line { display: flex; align-items: baseline; min-width: 0; white-space: nowrap; }
+.sec-name { flex: none; }
+.sec-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.sec-key {
+  flex: none; margin-left: auto; padding-left: 2ch;
+  font-size: 12px; color: var(--ink-3); font-weight: 400; white-space: nowrap;
+}
+.sec-key > span + span { margin-left: 1.5ch; }
+.sec-key .unconf { font-weight: 600; }
+td.program .t-why { color: var(--ink-2); font-family: var(--sans); font-size: 13.5px; }
+td.program .t-dept { color: var(--ink-3); }
+.status-ctl .act.stage { padding: 0 0.75ch; }
+td.date.target { color: var(--ink); }
+tr.todo-empty td { color: var(--ink-3); }
+tr.is-done > td, tr.is-done td .cycle-value { color: var(--ink-3); }
+tr.is-done td.program { text-decoration: line-through; text-decoration-color: var(--faint); }
+.kit-q p { margin: 0 0 6px; line-height: 1.55; }
+.kit-q .kit-head { color: var(--ink); font-weight: 600; margin-top: 10px; }
+.kit-q .kit-note { color: var(--ink-3); }
+.kit-q .kit-l1 { padding-left: 2ch; }
+.kit-q .kit-l2, .kit-q .kit-l3 { padding-left: 4ch; }
+.kit-limit { display: block; color: var(--ink-3); font-size: 12px; }
+.kit-need .kit-done { color: var(--ink-3); }
+.no-drafts { margin-top: 16px; }
+
+/* v8c: below 1180px the sidebar folds to its number keys (56px), so the table keeps its
+   columns; the names and counts come back from 1180px. */
+@media (max-width: 1179px) {
+  :root { --side-w: 56px; }
+  .side-head { padding: 10px 8px 8px; }
+  .side-updated, .tab-name, .tab-n, .jump-open > span:first-child, .side-sep { display: none; }
+  .jump-open { justify-content: center; margin: 2px 6px 10px; padding: 3px 0; }
+  .tab { justify-content: center; padding: 0; }
+  .side-foot { padding: 0 6px; justify-content: center; }
+  #help-open { font-size: 0; }
+  #help-open::after { content: "?"; font-size: 12px; }
+}

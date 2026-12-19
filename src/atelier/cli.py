@@ -447,6 +447,7 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
             port=args.port,
             status_path=paths.tracking.parent / "status.json",
             inbox=Inbox(paths.inbox, ingest=_inbox_ingest(paths)),
+            kits_dir=paths.tracking.parent / "applications",
             smart=smart,
         )
     except OSError as exc:

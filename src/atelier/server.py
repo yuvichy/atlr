@@ -21,6 +21,9 @@ Security:
   logged (``atelier run`` also lists such files as a site warning).
 * Request logs carry the request line only, never a body.
 
+``GET /api/kit?name=<file>`` (v8) returns one application kit from ``local/applications`` as
+the To do page's panel shows it (see ``atelier.kits``): one plain ``.md`` name, no path.
+
 Two more routes (v7): ``GET /api/status`` returns ``local/status.json`` as the Status tab shows
 it (see ``atelier.status``), read on every request. ``GET /api/inbox`` lists the screenshots
 waiting to be read and hands out the per-process upload token; ``POST /api/inbox`` stores one
@@ -61,9 +64,10 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from atelier.inbox import MAX_UPLOAD, Inbox, UnsupportedType, UploadError
+from atelier.kits import KitError, load_kit
 from atelier.smart_filters import MAX_INTEREST, MAX_TERM_CHARS, MAX_TERMS, Busy, RateLimited
 from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.status import empty_status, load_status
@@ -80,7 +84,20 @@ APPS = ("planning", "applied", "interview", "decision")
 KINDS = ("person", "position", "funding", "event", "other")
 BAD_KEYS = frozenset({"__proto__", "constructor", "prototype"})
 RECORD_KEYS = frozenset(
-    {"level", "app", "nfm", "nfm_at", "note", "dates", "follow", "star", "star_at"}
+    {
+        "level",
+        "app",
+        "nfm",
+        "nfm_at",
+        "note",
+        "dates",
+        "follow",
+        "star",
+        "star_at",
+        "done",
+        "done_at",
+        "due",
+    }
 )
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 MANUAL_KEYS = frozenset({"id", "title", "kind", "url", "added"})
@@ -102,6 +119,7 @@ STATIC = {
 API_STATE = "/api/state"
 API_STATUS = "/api/status"
 API_INBOX = "/api/inbox"
+API_KIT = "/api/kit"
 API_EXPAND = "/api/expand"
 API_SMART = "/api/smart_filters"
 MAX_EXPAND_BODY = 1024
@@ -205,6 +223,12 @@ def _record(raw: object, item_id: str) -> dict[str, Any]:
         _text(raw["note"], LIMITS["note"], "note")
     if "follow" in raw and raw["follow"] not in ("", "off"):
         _day(raw["follow"], "follow-up")
+    if "done" in raw and not isinstance(raw["done"], bool):
+        raise ValueError("done is not true/false")
+    if raw.get("done_at") is not None:
+        _iso(raw["done_at"], "date")
+    if "due" in raw and raw["due"] != "":
+        _day(raw["due"], "target date")
     if "dates" in raw:
         dates = raw["dates"]
         if not isinstance(dates, dict):
@@ -486,12 +510,14 @@ class AtelierServer(ThreadingHTTPServer):
         *,
         status_path: Path | None = None,
         inbox: Inbox | None = None,
+        kits_dir: Path | None = None,
         smart: "SmartFilters | None" = None,
     ) -> None:
         self.site_dir = site_dir
         self.store = store
         self.status_path = status_path
         self.inbox = inbox
+        self.kits_dir = kits_dir
         self.smart = smart
         self.smart_token = secrets.token_urlsafe(32)
         self.upload_deadline = UPLOAD_DEADLINE
@@ -580,6 +606,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == API_STATUS:
             self._get_status()
+            return
+        if path == API_KIT:
+            self._get_kit()
             return
         if path == API_INBOX:
             if self.server.inbox is None:
@@ -787,6 +816,28 @@ class _Handler(BaseHTTPRequestHandler):
         out = load_status(path) if path is not None else empty_status("missing")
         self._json(HTTPStatus.OK, out)
 
+    def _get_kit(self) -> None:
+        """``local/applications/<name>`` as the To do panel shows it (atelier.kits): the name is
+        one plain ``.md`` file name, given exactly once; a symlink or anything else is a 400."""
+        if self.server.kits_dir is None:
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+        if not self._same_origin(required=False):
+            self._send(HTTPStatus.FORBIDDEN, b"forbidden origin\n")
+            return
+        query = parse_qs(urlsplit(self.path).query, keep_blank_values=True)
+        names = query.get("name", [])
+        if len(names) != 1:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "give one kit name"})
+            return
+        try:
+            kit = load_kit(self.server.kits_dir, names[0])
+        except KitError as exc:
+            status = HTTPStatus.NOT_FOUND if exc.missing else HTTPStatus.BAD_REQUEST
+            self._json(status, {"error": str(exc)})
+            return
+        self._json(HTTPStatus.OK, kit)
+
     def do_PUT(self) -> None:
         if not self._guard():
             return
@@ -843,9 +894,19 @@ def make_server(
     port: int = DEFAULT_PORT,
     status_path: Path | None = None,
     inbox: Inbox | None = None,
+    kits_dir: Path | None = None,
     smart: "SmartFilters | None" = None,
 ) -> AtelierServer:
     """A server bound to 127.0.0.1:``port`` (0 picks a free port); ``status_path`` is the
-    ``local/status.json`` that ``GET /api/status`` reads; ``smart`` serves the smart-filter
-    routes (``/api/expand``, ``/api/smart_filters``; 404 without it)."""
-    return AtelierServer(port, site_dir, store, status_path=status_path, inbox=inbox, smart=smart)
+    ``local/status.json`` that ``GET /api/status`` reads; ``kits_dir`` the
+    ``local/applications`` folder that ``GET /api/kit`` reads; ``smart`` serves the
+    smart-filter routes (``/api/expand``, ``/api/smart_filters``; 404 without it)."""
+    return AtelierServer(
+        port,
+        site_dir,
+        store,
+        status_path=status_path,
+        inbox=inbox,
+        kits_dir=kits_dir,
+        smart=smart,
+    )

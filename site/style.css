@@ -519,3 +519,38 @@ tr.is-done td.program { text-decoration: line-through; text-decoration-color: va
   #help-open { font-size: 0; }
   #help-open::after { content: "?"; font-size: 12px; }
 }
+
+/* v9 smart filters (DESIGN.md v9) ------------------------------------------------------- */
+/* the search box's example: the typed form in ink-2, the explanation in ink-3, one line */
+.search-example { color: var(--ink-3); white-space: nowrap; font-size: 12px; }
+.search-example .ex-q { color: var(--ink-2); border-bottom: 1px dotted var(--faint); }
+@media (max-width: 1179px) { .search-example { display: none; } }
+/* the editor: terms as quiet labels that wrap; the add box sits at the end of the run */
+.lens-box { width: 76ch; }
+.terms-box {
+  display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 6px; min-height: 30px;
+  max-height: 17em; overflow: auto; scroll-padding: 4px; border: 1px solid var(--rule); border-radius: 3px; padding: 4px 6px;
+}
+.terms-box:focus-within { border-color: var(--ink-3); }
+.terms { display: contents; list-style: none; margin: 0; padding: 0; }
+.term { display: inline-flex; }
+.term-text { white-space: nowrap; }
+.term.is-interest .term-text { font-weight: 600; padding: 0 1px; }
+.term-btn {
+  display: inline-flex; gap: 4px; align-items: baseline; padding: 0 5px; cursor: pointer;
+  background: var(--here); border: 1px solid transparent; border-radius: 3px; color: var(--ink);
+}
+.term-btn .term-x { color: var(--ink-3); }
+.term-btn:hover { border-color: var(--faint); }
+.term-btn:hover .term-x, .term-btn:focus .term-x { color: var(--ink); }
+.term-btn:focus, .term-btn:focus-visible { outline: none; box-shadow: none; border-color: var(--ink-2); background: var(--focus); }
+#lens-add { flex: 1 0 14ch; min-width: 14ch; border: 0; padding: 1px 2px; background: transparent; }
+#lens-add:focus { outline: none; box-shadow: none; }
+.lens-source { margin: 0 0 6px; }
+.lens-source:empty { display: none; }
+.lens-keys { font-size: 12px; }
+/* the matches cell: the term shortens, the source ("paper title") is never cut (QA v9) */
+td.matches .hit-list { display: inline-flex; max-width: calc(100% - 6ch); vertical-align: bottom; }
+td.matches .hit-term { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+td.matches .hit-src { flex: 0 0 auto; color: var(--ink-2); white-space: nowrap; }
+.d-list.hits + .d-p.dim { margin-top: 0.6em; }

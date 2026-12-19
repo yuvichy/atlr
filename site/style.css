@@ -741,14 +741,14 @@ td.lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .strip .meaning-group { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 .strip .meaning-label { width: auto; margin-left: 0; }
 .strip.wrapped { flex-wrap: wrap; height: auto; min-height: 36px; row-gap: 6px; }
-.strip.wrapped .meaning-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: 0 0 100%; order: 5; padding-bottom: 8px; }
+.strip.wrapped .meaning-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 6px; flex: 0 0 100%; order: 5; padding-bottom: 8px; }
 .strip.wrapped .meaning-label { line-height: 26px; }
 .strip.wrapped .meaning-group { display: contents; }
-.strip.wrapped .meaning-row > .plain { line-height: 26px; padding: 0; }
+.strip.wrapped .meaning-row > .plain { line-height: 26px; padding: 0; margin-left: 0; }
 .strip.wrapped .chip.term { max-width: none; }
 .strip .meaning-row ~ .strip-count, .strip.wrapped .meaning-row .strip-count { margin-left: 12px; }
 .strip .strip-count.after-clear, .strip.wrapped .meaning-row .strip-count { border-left: 1px solid var(--rule); padding-left: 12px; }
-.strip.wrapped .meaning-row .strip-count { margin-left: auto; line-height: 26px; }
+.strip.wrapped .meaning-row .strip-count { margin-left: auto; line-height: 26px; padding-left: 4px; }
 .strip .chip.term { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; }
 .strip .chip.term.off { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--faint); background: none; }
 .strip .chip.term .chip-n { margin-left: 2px; }

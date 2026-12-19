@@ -405,7 +405,7 @@ body.dropping #views { box-shadow: inset 0 0 0 2px var(--ink-2); }
 /* ---- v7: Deadlines, upgraded (checked block, mentor, notes, recommendation) ------------ */
 .strip-gap { margin-left: 24px; }
 /* v7b: the small caption over the pinned, checked deadlines */
-tr.dl-cap td { height: 24px; padding-top: 6px; color: var(--ink-3); font-size: 12px; border-bottom: 0; }
+tr.dl-cap td, tr.out-cap td { height: 24px; padding-top: 6px; color: var(--ink-3); font-size: 12px; border-bottom: 0; }
 td.mentor { color: var(--ink); }
 td.mentor.dim { color: var(--ink-3); }
 td.vnote { color: var(--ink-2); }
@@ -416,3 +416,6 @@ tr.t2 td.date, tr.t2 td.left { font-weight: 600; }
 .dl-rec p { margin: 0 0 6px; line-height: 1.55; }
 .dl-rec .rec { color: var(--ink); }
 .dl-rec .aside { color: var(--ink-3); }
+
+/* v7b: words for screen readers only (aria-live), e.g. "Starred Ada Lindqvist." */
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }

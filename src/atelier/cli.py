@@ -82,7 +82,7 @@ from atelier.pipeline import (
 )
 from atelier.server import DEFAULT_PORT, AtelierServer, TrackingStore, feed_text, make_server
 from atelier.smart_filters import EXPAND_TIMEOUT, SmartFilters
-from atelier.state import load_dismissed, load_state, save_dismissed, save_state
+from atelier.state import atomic_write_bytes, load_dismissed, load_state, save_dismissed, save_state
 from atelier.tls import ssl_context
 
 _ID = re.compile(r"[0-9a-f]{16}")
@@ -498,8 +498,7 @@ def cmd_calendar(args: argparse.Namespace, hooks: Hooks) -> int:
         return _err(f"could not build the calendar: {exc}")
     target = Path(args.write)
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(text.encode("utf-8"))  # bytes: keep the CRLF line ends
+        atomic_write_bytes(target, text.encode("utf-8"))  # bytes: keep the CRLF line ends
     except OSError as exc:
         return _err(f"could not write {target}: {exc}")
     count = text.count("BEGIN:VEVENT")

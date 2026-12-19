@@ -61,8 +61,10 @@ from atelier.collectors.openalex import make_client as openalex_client
 from atelier.collectors.public import load_sources
 from atelier.collectors.reporter import make_client as reporter_client
 from atelier.collectors.saved import IngestSummary, ingest
+from atelier.confirm import CALL_TIMEOUT
 from atelier.confirm import DEFAULT_BUDGET as CONFIRM_BUDGET
 from atelier.confirm import DEFAULT_MAX_AGE as CONFIRM_MAX_AGE
+from atelier.confirm import DEFAULT_MINUTES as CONFIRM_MINUTES
 from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
@@ -122,6 +124,8 @@ def real_env(args: argparse.Namespace) -> Env:
             extra["model"] = args.model
         if getattr(args, "no_tools", False):
             extra["tools"] = ()
+        if getattr(args, "ai_timeout", None):
+            extra["timeout"] = args.ai_timeout
         runner = partial(default_runner, executable=executable, **extra)
     client = httpx.Client(
         headers={"User-Agent": USER_AGENT},
@@ -413,7 +417,12 @@ def cmd_confirm(args: argparse.Namespace, hooks: Hooks) -> int:
         env = _env(args, hooks)
         try:
             index = run_confirm(
-                paths, env, budget=args.budget, max_age=args.max_age, only=args.only
+                paths,
+                env,
+                budget=args.budget,
+                max_age=args.max_age,
+                only=args.only,
+                minutes=args.minutes,
             )
         finally:
             env.client.close()
@@ -743,6 +752,17 @@ def _ranged(low: int, high: int) -> Callable[[str], int]:
 _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]:-]*")
 
 
+def _non_negative(value: str) -> int:
+    """A whole number of at least 0."""
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {value!r}") from None
+    if number < 0:
+        raise argparse.ArgumentTypeError(f"cannot be negative: {number}")
+    return number
+
+
 def _model_name(value: str) -> str:
     """A claude model alias or id; anything else (a leading dash would read as a flag) is refused."""
     if not _MODEL.fullmatch(value):
@@ -842,12 +862,20 @@ def build_parser() -> argparse.ArgumentParser:
         help="claude model alias for the cases code cannot settle (default: %(default)s)",
     )
     confirm.add_argument("--claude", help="absolute path of the claude CLI")
-    confirm.add_argument("--budget", type=int, default=CONFIRM_BUDGET, help="pages read this time")
     confirm.add_argument(
-        "--max-age", type=int, default=CONFIRM_MAX_AGE, help="days before a page is read again"
+        "--budget", type=_non_negative, default=CONFIRM_BUDGET, help="pages read this time"
+    )
+    confirm.add_argument(
+        "--max-age",
+        type=_non_negative,
+        default=CONFIRM_MAX_AGE,
+        help="days before a page is read again",
+    )
+    confirm.add_argument(
+        "--minutes", type=float, default=CONFIRM_MINUTES, help="stop the run after this long"
     )
     confirm.add_argument("--only", help="read only the item with this id")
-    confirm.set_defaults(func=cmd_confirm, no_tools=True)
+    confirm.set_defaults(func=cmd_confirm, no_tools=True, ai_timeout=CALL_TIMEOUT)
 
     contacts = sub.add_parser(
         "contacts", help="read profile pages for emails and lab links, then rewrite the site"

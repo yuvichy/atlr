@@ -23,8 +23,11 @@ its "?", a different date on the page replaces the old one, a closed program is 
 the tags join the item's ``restrictions`` ("who can apply"). The saved state is never changed.
 """
 
+import contextlib
 import json
 import re
+import sys
+from bisect import bisect_left, bisect_right
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from datetime import date, timedelta
@@ -38,7 +41,7 @@ from atelier.collectors.discovery import (
     _untrusted_block,
 )
 from atelier.collectors.fetch import page_text
-from atelier.collectors.programs import _content_text, _names
+from atelier.collectors.programs import _content_text, _names, trusted
 from atelier.eligibility import _YEAR_TAG, _year_label, eligibility_tags
 from atelier.models import (
     DeadlineKind,
@@ -56,7 +59,13 @@ from atelier.verify import _quote_mentions_date
 READINGS_VERSION = 1
 DEFAULT_MAX_AGE = 7  # days a reading is kept before the page is read again
 DEFAULT_BUDGET = 150
+DEFAULT_MINUTES = 45.0  # the whole run stops after this long
+CALL_TIMEOUT = 60.0  # seconds for one AI call
 MAX_QUOTE = 400
+MAX_TEXT = 200_000  # characters of a page that are read; the rest is ignored
+MAX_TAG = 80
+LOOKBACK = 20  # characters before a sentence boundary that name the word it ends
+KINDS = frozenset({"years", "citizenship", "uchicago", "gpa", "major", "mentor"})
 MAX_PROMPT_TEXT = 12000
 # A catalogue status the curator chose by reading the page: a page's old dates never override it.
 CURATED_OPEN = frozenset({"rolling", "upcoming", "next_year"})
@@ -113,7 +122,7 @@ def _spans(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     start = 0
     for m in _BOUNDARY.finditer(text):
-        last = text[start : m.start()].split()[-1:] or [""]
+        last = text[max(start, m.start() - LOOKBACK) : m.start()].split()[-1:] or [""]
         word = last[0].rstrip(".").lower()
         if word in _ABBREV or (len(word) == 1 and word.isalpha()):
             continue
@@ -152,12 +161,10 @@ def _sentence_at(
     text: str, a: int, b: int, spans: list[tuple[int, int]], *, start: int | None = None
 ) -> str:
     """The sentence holding ``text[a:b]``, beginning at ``start`` when that is inside it."""
-    for span in spans:
-        if span[0] <= a < span[1]:
-            if start is not None and span[0] < start < span[1]:
-                span = (start, span[1])
-            return _window(text, span, a, min(b, span[1]))
-    return text[a:b]  # pragma: no cover - the spans tile the text
+    span = spans[bisect_right(spans, (a, sys.maxsize)) - 1]  # the spans tile the text
+    if start is not None and span[0] < start < span[1]:
+        span = (start, span[1])
+    return _window(text, span, a, min(b, span[1]))
 
 
 # ---- dates --------------------------------------------------------------------------------
@@ -269,9 +276,11 @@ def scan_deadlines(text: str, today: date) -> Scan:
     spans = _spans(text)
     dates = _find_dates(text, today)
     for cue in _CUE.finditer(text):
-        for start, end, day in dates:
-            gap = text[cue.end() : start]
-            if start < cue.end() or len(gap) > MAX_GAP or re.search(r"[;!?]", gap):
+        first = bisect_left(dates, (cue.end(),))
+        for start, end, day in dates[first:]:
+            if start - cue.end() > MAX_GAP:
+                break
+            if re.search(r"[;!?]", text[cue.end() : start]):
                 continue
             around = text[max(0, cue.start() - 40) : end]
             if _NOT_DEADLINE.search(around):
@@ -474,22 +483,25 @@ def excerpt(text: str, limit: int = MAX_PROMPT_TEXT) -> str:
 
 
 def ai_prompt(title: str, text: str, today: date) -> str:
+    """The title comes from the data, so it sits inside the untrusted block (as a JSON string)."""
+    data = f"Opportunity title (JSON string): {json.dumps(title)}\n\n{excerpt(text)}"
     return (
-        f"You read the web page of the opportunity '{title}' for University of Chicago "
-        f"undergraduates. Today is {today.isoformat()}. Use only the text below; do not browse.\n\n"
-        f"{_SCHEMA}\n\n{_untrusted_block(excerpt(text))}"
+        "You read the web page of an opportunity for University of Chicago undergraduates. "
+        f"Today is {today.isoformat()}. Use only the text below; do not browse.\n\n"
+        f"{_SCHEMA}\n\n{_untrusted_block(data)}"
     )
 
 
 def _object(text: str) -> dict[str, Any] | None:
-    decoder = json.JSONDecoder()
-    for start in (i for i, c in enumerate(text) if c == "{"):
-        try:
-            value, _ = decoder.raw_decode(text, start)
-        except (ValueError, RecursionError):
-            continue
-        return value if isinstance(value, dict) else None  # pragma: no cover - "{" is an object
-    return None
+    """The JSON object in the model's text: from the first "{" to the last "}" only."""
+    first, last = text.find("{"), text.rfind("}")
+    if first < 0 or last < first:
+        return None
+    try:
+        value = json.loads(text[first : last + 1])
+    except (ValueError, RecursionError):
+        return None
+    return value if isinstance(value, dict) else None
 
 
 def _quote(raw: object, page: str, needs: re.Pattern[str] | None = None) -> str | None:
@@ -505,12 +517,23 @@ def _quote(raw: object, page: str, needs: re.Pattern[str] | None = None) -> str 
     return quote
 
 
-_NEEDS_YEARS = re.compile(
-    r"year|freshm|sophom|junior|senior|undergrad|class|student", re.IGNORECASE
-)
-_NEEDS_CIT = re.compile(r"citizen|resident|international|visa|national|green card", re.IGNORECASE)
 _NEEDS_CHI = re.compile(r"chicago", re.IGNORECASE)
-_NEEDS_GPA = re.compile(r"gpa|grade point", re.IGNORECASE)
+_NEEDS_GPA = re.compile(r"\bGPA\b|grade\s+point", re.IGNORECASE)
+_US = re.compile(
+    r"\b(?:U\.?\s?S\.?|American)\s+(?:citizens?|nationals?)\b"
+    r"|\bcitizens?\s+of\s+the\s+United\s+States",
+    re.IGNORECASE,
+)
+_PR = re.compile(r"\bpermanent\s+residen|\bgreen\s+card", re.IGNORECASE)
+_INTL = re.compile(
+    r"\binternational\b|\bnon-?\s?U\.?S\b|\bvisas?\b|\bany\s+nationality", re.IGNORECASE
+)
+# the answer's value -> the label shown and the patterns its quote must all match
+_CITIZENSHIP: dict[str, tuple[str, tuple[re.Pattern[str], ...]]] = {
+    "us_citizens": ("US citizens", (_US,)),
+    "us_citizens_or_permanent_residents": ("US citizens or permanent residents", (_US, _PR)),
+    "international_ok": ("open to international students", (_INTL,)),
+}
 
 
 class AiReading:
@@ -541,14 +564,22 @@ def validate_ai(answer: dict[str, Any], page: str, today: date) -> AiReading:
         # a quote with no year leaves the year to the model: only a date in the coming months
         yearless = not re.search(r"\b20\d\d\b", quote or "")
         near = when is not None and 0 <= (when - today).days <= MAX_INFERRED_DAYS
-        if quote and when and _quote_mentions_date(_norm(quote), when) and (near or not yearless):
+        if (
+            quote
+            and when
+            and when >= today  # a past date never closes anything: only a CLOSED quote does
+            and _quote_mentions_date(_norm(quote), when)
+            and (near or not yearless)
+            and _CUE.search(quote)
+            and not _NOT_DEADLINE.search(quote)
+        ):
             out.deadline = (when, quote)
     closed = _obj(answer, "closed")
     if closed is not None:
         out.closed = _quote(closed.get("quote"), page, CLOSED)
     years = _obj(answer, "class_years")
     if years is not None:
-        quote = _quote(years.get("quote"), page, _NEEDS_YEARS)
+        quote = _quote(years.get("quote"), page)
         raw = years.get("years")
         if (
             quote
@@ -557,17 +588,15 @@ def validate_ai(answer: dict[str, Any], page: str, today: date) -> AiReading:
             and all(isinstance(y, int) and not isinstance(y, bool) and 1 <= y <= 4 for y in raw)
         ):
             tag = _YEARS_TAG_ALL if set(raw) == {1, 2, 3, 4} else _year_label(set(raw))
-            out.facts.append(Fact("years", tag, quote, "ai"))
+            # the quote itself must read as the same class years when code reads it
+            read = {*eligibility_tags(quote), *_extra_tags(quote)}
+            if tag in read:
+                out.facts.append(Fact("years", tag, quote, "ai"))
     cit = _obj(answer, "citizenship")
     if cit is not None:
-        tags = {
-            "us_citizens": "US citizens",
-            "us_citizens_or_permanent_residents": "US citizens or permanent residents",
-            "international_ok": "open to international students",
-        }
-        quote = _quote(cit.get("quote"), page, _NEEDS_CIT)
-        label = tags.get(str(cit.get("value")))
-        if quote and label:
+        quote = _quote(cit.get("quote"), page)
+        label, needs = _CITIZENSHIP.get(str(cit.get("value")), ("", ()))
+        if quote and label and all(n.search(quote) for n in needs):
             out.facts.append(Fact("citizenship", label, quote, "ai"))
     chi = _obj(answer, "uchicago_only")
     if chi is not None:
@@ -583,7 +612,7 @@ def validate_ai(answer: dict[str, Any], page: str, today: date) -> AiReading:
             and isinstance(minimum, (int, float))
             and not isinstance(minimum, bool)
             and 1 <= minimum <= 4.5
-            and f"{minimum:g}" in quote
+            and re.search(rf"(?<![\d.]){re.escape(f'{minimum:g}')}(?!\d)", quote)
         ):
             out.facts.append(Fact("gpa", f"min GPA {minimum:g}", quote, "ai"))
     return out
@@ -617,6 +646,7 @@ def read_text(
     (a deadline it could not settle, class years it did not find). A page that does not name the
     program (``named`` false: a hub, a listing) can only confirm the date the item already has;
     nothing else on it is taken to be about this program."""
+    text = text[:MAX_TEXT]
     if not named:
         scan = scan_deadlines(text, today)
         if current is not None and current in scan.strong:
@@ -667,7 +697,9 @@ def read_text(
 
 
 def _merge_restrictions(item: Opportunity, facts: tuple[Fact, ...]) -> tuple[str, ...]:
-    tags = tuple(f.tag for f in facts)
+    curated_years = any(_YEAR_TAG.match(r) for r in item.restrictions)
+    # a class-year tag the AI read never replaces (or sits beside) the item's own
+    tags = tuple(f.tag for f in facts if not (curated_years and f.kind == "years" and f.by == "ai"))
     kept = item.restrictions
     if any(_YEAR_TAG.match(t) for t in tags):
         kept = tuple(r for r in kept if not _YEAR_TAG.match(r))
@@ -696,9 +728,9 @@ def apply_reading(item: Opportunity, reading: PageReading, today: date) -> Oppor
     elif (
         not curated
         and out.status is not Status.DISMISSED
-        and (reading.closed_quote or (when is not None and quote))
+        and (reading.closed_quote or (when is not None and quote and reading.deadline_by == "code"))
     ):
-        past = when is not None and quote
+        past = when is not None and quote and reading.deadline_by == "code"
         out = replace(
             out,
             deadline=when if past else out.deadline,
@@ -711,23 +743,40 @@ def apply_reading(item: Opportunity, reading: PageReading, today: date) -> Oppor
 
 
 def apply_readings(
-    items: list[Opportunity], readings: dict[str, PageReading], today: date
+    items: list[Opportunity],
+    readings: dict[str, PageReading],
+    today: date,
+    *,
+    max_age: int = DEFAULT_MAX_AGE,
 ) -> list[Opportunity]:
-    """``items`` with the cached reading of each applied (``apply_reading``)."""
-    return [apply_reading(i, readings[i.id], today) if i.id in readings else i for i in items]
+    """``items`` with the cached reading of each applied (``apply_reading``), when the reading is
+    no older than ``max_age`` days and was read from a page the item still lists."""
+    oldest = today - timedelta(days=max_age)
+    out: list[Opportunity] = []
+    for item in items:
+        reading = readings.get(item.id)
+        pages = {*item.source_urls, item.apply_url}
+        if reading is not None and reading.checked >= oldest and reading.url in pages:
+            item = apply_reading(item, reading, today)
+        out.append(item)
+    return out
 
 
 # ---- the step -----------------------------------------------------------------------------
 
 
-def _page_urls(item: Opportunity, listing: set[str], blocked: frozenset[str]) -> list[str]:
+def _page_urls(
+    item: Opportunity, listing: set[str], blocked: frozenset[str], hosts: frozenset[str]
+) -> list[str]:
+    """Up to two pages of ``item`` that may be read: plain https pages on uchicago.edu or on a
+    trusted host (``trusted``), not a listing and not on a blocked host."""
     urls: list[str] = []
     for url in (*item.source_urls, item.apply_url):
         if not url or url in urls:
             continue
         try:
             host = (urlsplit(url).hostname or "").lower()
-            if canonical_url(url) in listing:
+            if not trusted(url, hosts) or canonical_url(url) in listing:
                 continue
         except ValueError:
             continue
@@ -735,6 +784,18 @@ def _page_urls(item: Opportunity, listing: set[str], blocked: frozenset[str]) ->
             continue
         urls.append(url)
     return urls[:2]
+
+
+def _hosts(items: Iterable[Opportunity], source_hosts: frozenset[str]) -> frozenset[str]:
+    """The hosts pages may be read from: the registry's, plus those of the catalogue's own
+    official pages (curated in ``opportunities.toml``). A host found only in a scraped item or in
+    an ``apply_url`` the curator did not list as a page is not trusted."""
+    found: set[str] = set(source_hosts)
+    for item in items:
+        for url in item.source_urls if item.origin == "catalogue" else ():
+            with contextlib.suppress(ValueError):  # a malformed URL is never read anyway
+                found.add((urlsplit(url).hostname or "").lower())
+    return frozenset(h for h in found if h)
 
 
 def due_for_reading(
@@ -776,6 +837,8 @@ def confirm_pages(
     *,
     listing_urls: Iterable[str] = (),
     blocked_hosts: frozenset[str] = frozenset(),
+    source_hosts: frozenset[str] = frozenset(),
+    stop: Callable[[], bool] = lambda: False,
     budget: int = DEFAULT_BUDGET,
     max_age: int = DEFAULT_MAX_AGE,
     only: str | None = None,
@@ -789,13 +852,22 @@ def confirm_pages(
     or cannot read). The first page that names the item and gives a deadline or an eligibility
     fact is the reading; items off-topic for their page are skipped. ``checkpoint`` gets the
     readings so far after every ``checkpoint_every`` new ones (an interruption loses little)."""
+    if budget < 0 or max_age < 0:
+        raise ValueError("budget and max_age cannot be negative")
     listing = {canonical_url(u) for u in listing_urls}
+    hosts = _hosts(items, source_hosts)
+    ids = {i.id for i in items}
+    readings = {k: v for k, v in readings.items() if k in ids}  # no reading of a gone item
     out = dict(readings)
     failed = 0
+    timed_out = False
     due = due_for_reading(items, readings, today, max_age=max_age, only=only)
     for item in due[:budget]:
+        if stop():
+            timed_out = True
+            break
         best: PageReading | None = None
-        for url in _page_urls(item, listing, blocked_hosts):
+        for url in _page_urls(item, listing, blocked_hosts, hosts):
             try:
                 html = fetch(url)
             except SourceFailure:
@@ -819,6 +891,8 @@ def confirm_pages(
                 checkpoint(out)
     if failed:
         warnings.append(f"Page re-read: {failed} page{'s' if failed > 1 else ''} could not be read")
+    if timed_out:
+        warnings.append("Page re-read: stopped at the time limit; run it again to continue")
     if len(due) > budget:
         warnings.append(f"Page re-read: {len(due) - budget} items not read (budget)")
     return out
@@ -853,7 +927,22 @@ def _opt(raw: dict[str, Any], key: str) -> str | None:
     value = raw[key]
     if value is not None and not isinstance(value, str):
         raise TypeError(f"{key} is not a string")
+    if value is not None and len(value) > MAX_QUOTE:
+        raise ValueError(f"{key} is too long")
     return value
+
+
+def _fact(raw: object) -> Fact:
+    if not isinstance(raw, dict):
+        raise TypeError("fact is not an object")
+    kind, tag, quote, by = (raw[k] for k in ("kind", "tag", "quote", "by"))
+    if kind not in KINDS or by not in ("code", "ai"):
+        raise ValueError("unknown fact kind or source")
+    if not all(isinstance(v, str) for v in (tag, quote)):
+        raise TypeError("fact text is not a string")
+    if not 0 < len(tag) <= MAX_TAG or not 0 < len(quote) <= MAX_QUOTE:
+        raise ValueError("fact tag or quote has a bad length")
+    return Fact(kind, tag, quote, by)
 
 
 def reading_from_json(raw: object) -> PageReading:
@@ -866,21 +955,25 @@ def reading_from_json(raw: object) -> PageReading:
         raise TypeError("reading facts or url malformed")
     if raw["first_year"] not in ("yes", "no", "unclear"):
         raise ValueError("first_year")
+    by = _opt(raw, "deadline_by")
+    if by not in (None, "code", "ai"):
+        raise ValueError("deadline_by")
     return PageReading(
         date.fromisoformat(str(raw["checked"])),
         raw["url"],
         date.fromisoformat(deadline) if deadline else None,
         _opt(raw, "deadline_quote"),
-        _opt(raw, "deadline_by"),
+        by,
         _opt(raw, "closed_quote"),
         raw["first_year"],
         _opt(raw, "first_year_quote"),
-        tuple(Fact(str(f["kind"]), str(f["tag"]), str(f["quote"]), str(f["by"])) for f in facts),
+        tuple(_fact(f) for f in facts),
     )
 
 
 def load_readings(path: Path, *, today: date, warnings: list[str]) -> dict[str, PageReading]:
-    """The cached readings; empty when missing, and a corrupt file is moved aside (warning)."""
+    """The cached readings; empty when missing, and a corrupt file is moved aside (warning). An
+    entry that fails validation (unknown kind, over-long quote) is dropped alone."""
     if not path.exists():
         return {}
     try:
@@ -890,10 +983,19 @@ def load_readings(path: Path, *, today: date, warnings: list[str]) -> dict[str, 
         entries = data["readings"]
         if not isinstance(entries, dict):
             raise TypeError("readings is not an object")
-        return {str(k): reading_from_json(v) for k, v in entries.items()}
     except (OSError, ValueError, KeyError, TypeError):
         back_up_corrupt(path, today, warnings)
         return {}
+    out: dict[str, PageReading] = {}
+    dropped = 0
+    for key, raw in entries.items():
+        try:
+            out[str(key)] = reading_from_json(raw)
+        except (ValueError, KeyError, TypeError):
+            dropped += 1
+    if dropped:
+        warnings.append(f"Page readings: {dropped} invalid entries dropped from {path.name}")
+    return out
 
 
 def save_readings(path: Path, readings: dict[str, PageReading]) -> None:

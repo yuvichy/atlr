@@ -154,6 +154,7 @@ from atelier.faculty_check import (
 from atelier.fit import FitConfig, config_json, load_fit
 from atelier.fit import annotate as annotate_fit
 from atelier.links import LinkCache, apply_links, check_links, load_links, save_links
+from atelier.me.ratings import export_ratings
 from atelier.models import (
     Coverage,
     LabProfile,
@@ -300,6 +301,7 @@ class Paths:
     recommend: Path
     fit: Path
     page_checks: Path
+    me: Path
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -327,6 +329,7 @@ class Paths:
             recommend=root / "recommend.toml",
             fit=root / "fit.toml",
             page_checks=root / "data" / "page_checks.json",
+            me=root / "local" / "me",
         )
 
 
@@ -1604,6 +1607,7 @@ def regenerate_site(
         out_dir=paths.site,
         now=now,
         health=feed_health(paths),
+        ratings=export_ratings(paths.me / "ratings.json"),
     )
     return index, last
 

@@ -62,7 +62,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
 from functools import partial
 from pathlib import Path
-from typing import TypeVar
+from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
 import httpx
@@ -148,6 +148,8 @@ from atelier.faculty_check import (
     save_unmatched,
     tracked_ids,
 )
+from atelier.fit import FitConfig, config_json, load_fit
+from atelier.fit import annotate as annotate_fit
 from atelier.links import LinkCache, apply_links, check_links, load_links, save_links
 from atelier.models import (
     Coverage,
@@ -282,6 +284,7 @@ class Paths:
     openalex_unmatched: Path
     opportunities: Path
     recommend: Path
+    fit: Path
     page_checks: Path
 
     @classmethod
@@ -306,6 +309,7 @@ class Paths:
             openalex_unmatched=root / "data" / "openalex_unmatched.json",
             opportunities=root / "opportunities.toml",
             recommend=root / "recommend.toml",
+            fit=root / "fit.toml",
             page_checks=root / "data" / "page_checks.json",
         )
 
@@ -645,6 +649,19 @@ def _site_items(
     if rec is None:
         return linked
     return annotate(linked, rec, today, warnings=warnings)
+
+
+def _fit(
+    paths: Paths, items: list[Opportunity], failed: list[str], warnings: list[str]
+) -> tuple[list[Opportunity], dict[str, Any] | None]:
+    """The items with their fit tiers (``atelier.fit``; site-only fields) and the config for the
+    You page. No ``fit.toml`` means no tiers; a broken one is the failed step "Fit tiers"."""
+    if not paths.fit.exists():
+        return items, None
+    config, ok = _guard("Fit tiers", lambda: load_fit(paths.fit), FitConfig(), failed, warnings)
+    if not ok or not config.enabled:
+        return items, None
+    return annotate_fit(items, config), config_json(config)
 
 
 @dataclass
@@ -1376,9 +1393,12 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     needs_check = [
         (s.name, s.url) for s in sources if s.kind is not OppType.LAB and s.name in run.unread
     ]
-    site_items = _site_items(paths, items, today, run.failed, run.warnings)
+    site_items, fit = _fit(
+        paths, _site_items(paths, items, today, run.failed, run.warnings), run.failed, run.warnings
+    )
     index = write_site(
         site_items,
+        fit=fit,
         coverage=run.coverage,
         failed=run.failed,
         needs_check=needs_check,
@@ -1428,9 +1448,15 @@ def regenerate_site(
     all_failed = list(last.failed)
     _add(all_failed, *failed)
     link_warnings: list[str] = []
-    site_items = _site_items(paths, items, today, all_failed, link_warnings)
+    site_items, fit = _fit(
+        paths,
+        _site_items(paths, items, today, all_failed, link_warnings),
+        all_failed,
+        link_warnings,
+    )
     index = write_site(
         site_items,
+        fit=fit,
         coverage=last.coverage,
         failed=all_failed,
         needs_check=last.needs_check,

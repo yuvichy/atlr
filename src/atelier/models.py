@@ -260,6 +260,8 @@ class Opportunity:
     page_changed: date | None = None
     rec_level: str | None = None
     rec_why: str | None = None
+    fit_tier: str | None = None
+    fit_why: str | None = None
     application: bool = False
     stage: str | None = None
     kit: str | None = None

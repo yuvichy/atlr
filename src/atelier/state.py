@@ -60,6 +60,8 @@ _OPT_TEXT_FIELDS = frozenset(
         "cadence",
         "rec_level",
         "rec_why",
+        "fit_tier",
+        "fit_why",
         "stage",
         "kit",
         "opp_type",

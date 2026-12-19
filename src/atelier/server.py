@@ -101,7 +101,10 @@ RECORD_KEYS = frozenset(
 )
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 MANUAL_KEYS = frozenset({"id", "title", "kind", "url", "added"})
-STATE_KEYS = frozenset({"version", "items", "manual", "lenses"})
+STATE_KEYS = frozenset({"version", "items", "manual", "lenses", "fit", "stories"})
+FIT_KEYS = frozenset({"interests", "exclude"})
+STORY_KEYS = frozenset({"id", "title", "text", "added"})
+YOU_LIMITS = {"stories": 200, "title": 120, "text": 20000, "exclude": 40, "term": 60}
 LENS_KEYS = frozenset({"id", "name", "topics", "interest"})
 LENS_LIMITS = {"lenses": 30, "name": 40, "topics": 40, "topic": 60}
 _ISO = re.compile(
@@ -296,6 +299,39 @@ def _lenses(raw: object) -> None:
             _text(lens["interest"], LENS_LIMITS["topic"], "lens interest")
 
 
+def _fit(raw: object) -> None:
+    """The You page's edits (validateFit in site/app.js): interests (lens-shaped) and a short
+    list of excluded terms."""
+    if not isinstance(raw, dict):
+        raise ValueError("fit must be an object")  # noqa: TRY004
+    _only(raw, FIT_KEYS, "fit")
+    _lenses(raw.get("interests"))
+    exclude = raw.get("exclude")
+    if not isinstance(exclude, list) or len(exclude) > YOU_LIMITS["exclude"]:
+        raise ValueError("exclusions must be a short list")
+    for term in exclude:
+        _text(term, YOU_LIMITS["term"], "exclusion")
+
+
+def _stories(raw: object) -> None:
+    """The story bank (validateStories in site/app.js): the user's own text, never generated."""
+    if not isinstance(raw, list) or len(raw) > YOU_LIMITS["stories"]:
+        raise ValueError("stories must be a list")
+    ids: set[str] = set()
+    for story in raw:
+        if not isinstance(story, dict):
+            raise ValueError("story is not an object")  # noqa: TRY004
+        _only(story, STORY_KEYS, "story")
+        story_id = _key(story.get("id"), "story id")
+        if not story_id.startswith("story:") or story_id in ids:
+            raise ValueError("bad story id")
+        ids.add(story_id)
+        if not _text(story.get("title"), YOU_LIMITS["title"], "story title").strip():
+            raise ValueError("story has no title")
+        _text(story.get("text"), YOU_LIMITS["text"], "story text")
+        _iso(story.get("added"), "story date")
+
+
 def validate_state(raw: object) -> dict[str, Any]:
     """Return a copy of ``raw`` if it is a valid v2 tracking state, with unknown record fields
     dropped; raise ValueError saying what is wrong otherwise (unknown top-level or entry keys,
@@ -320,6 +356,10 @@ def validate_state(raw: object) -> dict[str, Any]:
     }
     if "lenses" in raw:
         _lenses(raw["lenses"])
+    if "fit" in raw:
+        _fit(raw["fit"])
+    if "stories" in raw:
+        _stories(raw["stories"])
     seen: set[str] = set()
     for entry in manual:
         entry_id = _manual(entry)

@@ -701,3 +701,21 @@ td.rating { white-space: nowrap; }
 .d-p.why { color: var(--ink-2); }
 .you-col .first, .you-col .st-hint, .me-profile { max-width: 72ch; }
 @media (prefers-reduced-motion: reduce) { .me-dots { animation: none; } }
+
+/* ---- v14: one relevance order (DESIGN.md v14) -------------------------------------------------
+   td.relevance: three dots, a tag (you / guess) and the one why line. A guess from the rule-based
+   tier has dashed dots in ink-3; your own rating says "you" in ink. */
+td.relevance { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+td.relevance .rel-why { margin-left: 0.9ch; color: var(--ink-2); }
+td.relevance .rel-tag { margin-left: 0.8ch; font-size: 0.85em; color: var(--ink-3); }
+td.relevance .rel-tag.rel-mine { color: var(--ink); font-weight: 600; }
+.guess .dot { border-style: dashed; border-color: var(--ink-3); }
+.guess .dot.on { background: var(--ink-3); opacity: 0.55; }
+.rate-box {
+  position: fixed; z-index: 20; width: 40ch; padding: 8px 10px; background: var(--bg);
+  border: 1px solid var(--ink-3); border-radius: 3px; box-shadow: 0 6px 20px var(--shadow);
+}
+.rate-box .rate-state { margin: 4px 0 6px; color: var(--ink); }
+.rate-box .rate-reason { width: 100%; box-sizing: border-box; font: inherit; padding: 3px 6px; color: var(--ink); background: var(--bg); border: 1px solid var(--ink-3); border-radius: 3px; }
+.rate-box .rate-help { margin-top: 6px; font-size: 0.85em; color: var(--ink-3); }
+.me-ext { margin-left: 0.5ch; font-size: 0.85em; font-style: italic; color: var(--ink-3); }

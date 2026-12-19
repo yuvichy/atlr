@@ -46,7 +46,7 @@
       <button id="add-entry" type="button" hidden>+ add entry</button>
     </span>
   </div>
-  <div class="strip" id="lens-strip" data-tb-row="2" role="toolbar" aria-label="Smart filters"></div>
+  <div class="strip" id="lens-strip" data-tb-row="2" role="toolbar" aria-label="Focus: smart filters that float their matches to the top"></div>
 </header>
 <main id="main">
   <div id="views" class="views">
@@ -114,6 +114,7 @@
 <div id="help" class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
   <div class="dialog-box help-box" tabindex="-1" id="help-box">
     <h2 id="help-title">Keys</h2>
+    <p class="dim help-focus"><b>Search finds, focus floats.</b> A topic chip never hides anyone: its matches float to the top (tinted), and everyone else stays below the “everything else” rule in the same sort. Pick several chips and they float together. “only these” is the one switch that narrows, and it says how many it hides. A search that finds too little lists the loosely related people under it.</p>
     <dl>
       <div><dt>↑ ↓</dt><dd>move between rows · ↑ on the first row stays there (/ reaches search, Esc the sidebar)</dd></div>
       <div><dt>← →</dt><dd>move between cells, skipping empty ones; in links, each of lab, page, email is its own stop</dd></div>
@@ -125,14 +126,15 @@
       <div><dt>l</dt><dd>best effort: open the row's link (the cell's, else lab, else faculty page) from any cell. Usually a background tab, but the browser decides.</dd></div>
       <div><dt>o</dt><dd>sort by the column the cursor is in; again reverses. Clicking a header does the same.</dd></div>
       <div><dt>p</dt><dd>starred rows first (on) or sorted with the rest (off)</dd></div>
-      <div><dt>[ ] · 0 · e</dt><dd>previous / next smart filter · all (no filter) · edit the current filter (or make one)</dd></div>
+      <div><dt>[ ] · 0 · e</dt><dd>focus on the previous / next topic · clear the focus · edit the current smart filter (or make one). Clicking a topic chip adds it to the focus; several focuses float together.</dd></div>
+      <div><dt>m</dt><dd><b>only these</b> (People, Starred): hide everything outside the focus, with the hidden count in the strip. Off by default; m or Esc turns it off again.</dd></div>
       <div><dt>1 – 7</dt><dd>the pages, numbered in the sidebar: 1 People · 2 To do · 3 Starred · 4 Status · 5 New · 6 Coverage · 7 You (⌘1–⌘7 in the Mac app)</dd></div>
       <div><dt>You (7)</dt><dd>j k sections · ↑↓ rows · Enter edits the row, or shows that fit tier in People · n adds an interest or a story (in that section) · ⌘Enter saves in the editor. The toolbar's “fit” menu narrows People, Starred and To do to core, maybe or off-topic; off-topic rows only sink, and nothing is hidden unless you pick a tier.</dd></div>
       <div><dt>⌘↑ ⌘↓</dt><dd>previous / next page in the sidebar, from anywhere but a text box</dd></div>
       <div><dt>⌘K</dt><dd>jump to a page, a person or a program by typing part of its name (letters in order are enough: “vnktr” finds Venkataraman) · ↑↓ choose · Enter goes there</dd></div>
       <div><dt>j k</dt><dd>on Status: j ↓ next section, k ↑ previous; the rail on the left marks where you are · c copies the path on the row</dd></div>
       <div><dt>s</dt><dd>advance the status (people: interested → emailed → replied; programs: planning → applied → interview → decision); in To do, applications move not started → working → submitted → result and professors drafted → sent → replied; the panel sets any stage directly</dd></div>
-      <div><dt>t</dt><dd>in To do: also list talks on your smart filters (off by default)</dd></div>
+      <div><dt>t</dt><dd>in To do: also list talks on your focus topics (off by default)</dd></div>
       <div><dt>c · f</dt><dd>in To do: c marks a To do row done (again brings it back) · f opens the application's real form in a background tab</dd></div>
       <div><dt>r</dt><dd>rate the row yourself: r, 0–3, optional reason, Enter. It replaces the AI's rating at once; Delete clears it</dd></div>
       <div><dt>n · d</dt><dd>write a note · not for me (greys the row and moves it to the bottom; nothing is hidden)</dd></div>

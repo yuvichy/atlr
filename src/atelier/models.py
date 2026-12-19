@@ -146,7 +146,8 @@ class Contacts:
     ``lab_status`` ``LAB_FROM_PAGE`` or ``LAB_FROM_SEARCH``. ``page_url`` is the profile page
     read, ``page_read`` whether it was read successfully (so "nothing found" is real), ``title``
     their academic title as printed there, ``research_text`` whether the page describes
-    their research ("research interests", "her lab studies"), ``checked`` the day it was read."""
+    their research ("research interests", "her lab studies"), ``checked`` the day it was read,
+    ``lab_name`` the lab's name as its page titles it (never guessed; see ``atelier.labname``)."""
 
     email: str | None = None
     email_url: str | None = None
@@ -157,6 +158,7 @@ class Contacts:
     page_read: bool = False
     research_text: bool = False
     checked: date | None = None
+    lab_name: str | None = None
 
 
 @dataclass(frozen=True)

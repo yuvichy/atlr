@@ -719,3 +719,17 @@ td.relevance .rel-tag.rel-mine { color: var(--ink); font-weight: 600; }
 .rate-box .rate-reason { width: 100%; box-sizing: border-box; font: inherit; padding: 3px 6px; color: var(--ink); background: var(--bg); border: 1px solid var(--ink-3); border-radius: 3px; }
 .rate-box .rate-help { margin-top: 6px; font-size: 0.85em; color: var(--ink-3); }
 .me-ext { margin-left: 0.5ch; font-size: 0.85em; font-style: italic; color: var(--ink-3); }
+
+/* ---- v13: focus floats, nothing is hidden (DESIGN.md decision 81) ------------------------ */
+/* a focused match: a quiet bar in the first cell and a faint tint, lighter than the cursor row */
+.grid tr.is-focus > td { background: color-mix(in srgb, var(--here) 45%, var(--bg)); }
+.grid tr.is-focus > td:first-child { box-shadow: inset 3px 0 0 var(--faint); }
+.grid tr.sel.is-focus > td { background: var(--here); }
+/* the rule between the matches and everything else, and the notes under a search */
+tr.focus-divider td { height: var(--row-h); padding-top: 8px; color: var(--ink-3); font-size: 12px; border-top: 1px solid var(--rule); border-bottom: 0; }
+.narrow-btn.on { color: var(--ink); font-weight: 600; }
+td.lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lab-flag { color: var(--ink-3); font-size: 12px; }
+/* the search box is the main tool: a firmer underline than the other controls */
+.search input { border-bottom: 2px solid var(--ink-3); }
+.search input:focus { border-bottom-color: var(--ink-2); }

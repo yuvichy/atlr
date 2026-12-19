@@ -112,12 +112,24 @@ def _prefix(host: str, path: str) -> str:
     return "/" + "/".join(segments) if segments else ""
 
 
+_PERSONAL_HOSTS = frozenset({"faculty", "home", "people", "profiles", "homes", "personal"})
+
+
+def _is_personal(host: str, path: str) -> bool:
+    """A person's page on a school's site ("home.ttic.edu/~jane/", "faculty.x.edu/jane"): the
+    rest of the school's site is not the lab."""
+    segments = [x for x in path.split("/") if x]
+    return bool(segments) and (
+        segments[0].startswith("~") or host.split(".", 1)[0] in _PERSONAL_HOSTS
+    )
+
+
 def lab_scope(url: str) -> Scope:
     """The crawl scope for a lab whose home page is ``url`` (after redirects)."""
     parts = urlsplit(url)
     host = (parts.hostname or "").lower()
     domain = registrable(host)
-    if domain in SHARED_DOMAINS or host in SHARED_DOMAINS:
+    if domain in SHARED_DOMAINS or host in SHARED_DOMAINS or _is_personal(host, parts.path):
         return Scope(host, domain, _prefix(host, parts.path).lower())
     return Scope(host, domain, None)
 
@@ -302,12 +314,24 @@ def window(text: str, start: int, end: int, limit: int = QUOTE_MAX) -> str:
 _YEAR = re.compile(r"\b(20\d\d)\b")
 
 
+_FORMER_START = re.compile(r"(?:former|past|previous|alumni)\b", re.IGNORECASE)
+
+
 def is_bare_heading(quote: str) -> bool:
     """A short label that ends in a colon, or a heading about former members: not a sentence."""
     text = quote.strip()
     if len(text.split()) <= 8 and text.endswith(":"):
         return True
-    return bool(_ALUMNI_HEAD.match(text))
+    if _ALUMNI_HEAD.match(text):
+        return True
+    return len(text.split()) <= 12 and bool(_FORMER_START.match(text)) and not text.endswith(".")
+
+
+_REU_HEAD = re.compile(
+    r"\bREUs?\b|research experiences? for undergraduates|"
+    r"undergraduate research (?:positions?|opportunit\w+|openings?|assistantships?)",
+    re.IGNORECASE,
+)
 
 
 def statements(
@@ -321,7 +345,17 @@ def statements(
     this_year = year if year is not None else date.today().year
     out: list[Statement] = []
     seen: set[str] = set()
-    for text in blocks:
+    pages = list(blocks)
+    for i, text in enumerate(pages):
+        if len(text.split()) <= 8 and _REU_HEAD.search(text) and i + 1 < len(pages):
+            after = pages[i + 1]
+            quote = f"{text.rstrip(':')} {after}"[: QUOTE_MAX + 1]
+            quote = quote.rsplit(" ", 1)[0] if len(after.split()) >= 5 else ""
+            if quote and quote not in seen:
+                seen.add(quote)
+                old = any(int(y) < this_year for y in _YEAR.findall(text))
+                out.append(Statement("past undergrads" if old or past_page else "welcomes", quote))
+    for text in pages:
         hits: list[tuple[int, str, str]] = []
         for signal, patterns in (("not taking", _NEGATIVE), ("welcomes", _POSITIVE)):
             for pattern in patterns:
@@ -378,10 +412,13 @@ _UG_HEAD = re.compile(
     re.IGNORECASE,
 )
 _ALUMNI = re.compile(
-    r"\b(?:alumni|alumnae|former|past|previous|graduated|emeriti)\b", re.IGNORECASE
+    r"\b(?:alumni|alumnae|former|past|previous|graduated|emeriti|visitors?|"
+    r"where\s+are\s+they\s+now)\b",
+    re.IGNORECASE,
 )
+_UG_ANY = re.compile(r"undergrad", re.IGNORECASE)
 _MEMBER_HEAD = re.compile(
-    r"^(?:(?:current|lab|group|research|past|former|previous)\s+)*(?:members?|people|team|personnel|"
+    r"^(?:(?:current|lab|group|research|past|former|previous|recent)\s+)*(?:members?|people|team|personnel|"
     r"(?:graduate|grad|ph\.?d\.?|doctoral|masters?|master's|m\.?s\.?)\s+students?|"
     r"students?|postdocs?|post-?doctoral(?:\s+(?:fellows?|researchers?|scholars?))?|"
     r"post-?docs?|research\s+(?:scientists?|associates?|staff|assistants?|fellows?)|staff|"
@@ -543,12 +580,17 @@ def _clean_heading(text: str) -> str:
     return re.sub(r"\s*[\(\[]\s*\d+\s*[\)\]]\s*$", "", text).strip(" :-\u2013\u2014\u2022").strip()
 
 
+_WHERE_NOW = re.compile(r"where\s+are\s+they\s+now\??", re.IGNORECASE)
+
+
 def _is_heading_text(text: str) -> bool:
     clean = _clean_heading(text)
     if clean and len(clean) <= 90 and _ALUMNI_HEAD.match(clean):
         return True  # "Former MSc Students, Interns, Visiting and Undergraduate Students"
     if not clean or len(clean) > 45:
         return False
+    if _WHERE_NOW.fullmatch(clean):
+        return True
     return bool(_UG_HEAD.match(clean) or _MEMBER_HEAD.match(clean) or _ALUMNI.fullmatch(clean))
 
 
@@ -679,9 +721,11 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
         if not stack or not (rank or _is_item_node(node)):
             continue
         heads = [h for _, h in stack]
-        ug_context = any(_UG_HEAD.match(h) for h in heads)
-        member_context = ug_context or any(_MEMBER_HEAD.match(h) for h in heads)
         alumni = alumni_page or any(_ALUMNI.search(h) for h in heads)
+        ug_context = any(_UG_HEAD.match(h) for h in heads) or (
+            alumni and any(_UG_ANY.search(h) for h in heads)
+        )  # "Alumni > Masters/Undergraduate Students"
+        member_context = ug_context or any(_MEMBER_HEAD.match(h) for h in heads)
         if name is None:
             # "Ann Lee" in one block and "Undergraduate Student" / "(Undergraduate)" in the next
             if label and member_context and prev is not None:
@@ -825,3 +869,16 @@ def segments(html: str) -> list[str]:
     body = tree.body
     raw = body.text() if body is not None else ""
     return [" ".join(line.split()) for line in raw.split("\n") if line.strip()]
+
+
+def in_past_section(blocks: Iterable[str], quote: str) -> bool:
+    """Whether ``quote`` sits under an alumni / former / visitors / "where are they now"
+    heading: the nearest heading above it (within 30 blocks) says so."""
+    lines = [" ".join(b.split()) for b in blocks]
+    at = next((i for i, b in enumerate(lines) if quote in b), None)
+    if at is None:
+        return False
+    for line in reversed(lines[max(0, at - 30) : at]):
+        if len(line.split()) <= 8 and _is_heading_text(line):
+            return bool(_ALUMNI.search(line) or _WHERE_NOW.search(line))
+    return False

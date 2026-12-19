@@ -392,16 +392,38 @@ def last_name(name: str) -> str | None:
     None."""
     words = [w for w in re.split(r"[\s,]+", name.replace(".", " ").strip()) if w]
     word = _fold(words[-1]).strip("-'") if words else ""
-    return word if len(word) >= 3 else None
+    return word if len(word) >= 2 else None
 
 
 def surnames(name: str) -> list[str]:
     """The family name and its hyphen/space parts, diacritics folded ("Dunmul-Redacted" gives
-    "dunmul-Redacted", "dunmul", "Redacted"), each at least three letters."""
+    "dunmul-Redacted", "dunmul", "Redacted"), each at least two letters (mind ``mentions``: "ma" is
+    also inside "Mason")."""
     whole = last_name(name)
     if whole is None:
         return []
     return [whole, *(p for p in re.split(r"[-' ]", whole) if len(p) >= 3 and p != whole)]
+
+
+def mentions(folded: str, part: str) -> bool:
+    """Whether the folded text names ``part``: a short family name ("ma", "wu") only as a whole
+    word, a longer one anywhere ("vulpitlab" counts)."""
+    if len(part) >= 4:
+        return part in folded
+    return re.search(rf"(?<![a-z]){re.escape(part)}(?![a-z])", folded) is not None
+
+
+def full_name_on(folded: str, name: str, *, role: bool = False) -> bool:
+    """Whether the folded text has the person's first and family name together (with
+    ``role``, within a few words of a title such as "Professor")."""
+    words = [w for w in re.split(r"[\s,]+", _fold(name.replace(".", " ")).strip()) if w]
+    if len(words) < 2:
+        return False
+    first = r"[\s-]+".join(re.escape(x) for x in re.split(r"[-\s]+", words[0]) if x)
+    for m in re.finditer(rf"(?<![a-z]){first}\W+{re.escape(words[-1])}(?![a-z])", folded):
+        if not role or _PI_ROLE.search(folded[max(0, m.start() - 80) : m.end() + 80]):
+            return True
+    return False
 
 
 def _statement_pairs(pages: Sequence[Page]) -> list[tuple[Page, labsite.Statement]]:
@@ -535,6 +557,11 @@ def ask_ai(ask: Runner, pages: Sequence[Page]) -> _Verdict | None:
     return None
 
 
+_PAST_TENSE = re.compile(
+    r"(?<!has )(?<!have )\b(?:was|were|worked|graduated|formerly|previously)\b", re.IGNORECASE
+)
+
+
 def _parse_answer(text: str, page: Page) -> _Verdict | None:
     start, end = text.find("{"), text.rfind("}")
     if start < 0 or end <= start:
@@ -555,7 +582,7 @@ def _parse_answer(text: str, page: Page) -> _Verdict | None:
     if len(shown.split()) < 5 and signal == "has undergrads":
         return None  # a bare heading ("Masters and Undergraduates") names nobody
     if signal == "has undergrads":  # only a members page can show who is in the lab now
-        if page.past:
+        if page.past or labsite.in_past_section(page.blocks, shown) or _PAST_TENSE.search(shown):
             signal = "past undergrads"
         elif not _PEOPLE_URL.search(urlsplit(page.url).path):
             return None
@@ -656,26 +683,30 @@ def check_lab(site: Site, person: Person, lab_name: str | None) -> str:
     host = (urlsplit(site.final_url or site.url).hostname or "").lower()
     seen = " ".join(p.text + " " + (labsite.title_of(p.html) or "") for p in site.pages)
     in_chicago = "chicago" in _fold(seen) or host.endswith("uchicago.edu")
-    if any(x in top for x in parts):
-        return "verified" if in_chicago else "unverified"
+    folded_seen = _fold(seen)
+    sure = in_chicago or full_name_on(folded_seen, person.name, role=True)
+    if any(mentions(top, x) for x in parts):
+        return "verified" if sure else "unverified"
     for page in site.pages:
         for block in page.blocks:
             folded = _fold(block)
             for surname in parts:
-                at = folded.find(surname)
-                while at >= 0:
+                for found in re.finditer(rf"(?<![a-z]){re.escape(surname)}(?![a-z])", folded):
+                    at = found.start()
                     if _PI_ROLE.search(block[max(0, at - 80) : at + len(surname) + 80]):
-                        return "verified" if in_chicago else "unverified"
-                    at = folded.find(surname, at + 1)
-    if not any(x in _fold(" ".join(p.text for p in site.pages)) for x in parts):
-        return "unverified"  # nothing names the person: analyze() withholds the pages
+                        return "verified" if sure else "unverified"
+    own_host = in_chicago and any(
+        len(x) >= 4 and x in host for x in parts
+    )  # example.edu
+    if not any(mentions(_fold(" ".join(p.text for p in site.pages)), x) for x in parts):
+        return "verified" if own_host else "unverified"  # else analyze() withholds the pages
     title = labsite.title_of(home.html) or ""
     if _DEPT.match(title.strip()):
         return "mismatch"
     named = _EPONYM.match(lab_name or "")
     if named and _fold(named.group(1)) not in _fold(person.name):
         return "mismatch"
-    return "unverified"
+    return "verified" if own_host else "unverified"
 
 
 _STATUS_FLAG = {
@@ -701,7 +732,7 @@ def analyze(site: Site, person: Person, today: date, *, ask: Runner | None = Non
         )
     pages = site.pages
     parts = surnames(person.name)
-    if parts and not any(x in _fold(" ".join(p.text for p in pages)) for x in parts):
+    if parts and not any(mentions(_fold(" ".join(p.text for p in pages)), x) for x in parts):
         # the pages never name this person: whatever they say is about someone else's lab
         why = f"the lab site never names “{parts[0].title()}”: its pages were not used"
         return LabCrawl(

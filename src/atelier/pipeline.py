@@ -803,7 +803,17 @@ class _Run:
 # ---- collection -------------------------------------------------------------------------------
 
 
-def _collect_browser(run: _Run) -> None:
+def _live_days(previous: list[Opportunity]) -> dict[str, date]:
+    """For each source, the latest day an item of it was read from the live page (never a copy)."""
+    days: dict[str, date] = {}
+    for item in previous:
+        if item.source_snapshot is None and not item.saved_copy:
+            for name in item.sources:
+                days[name] = max(days.get(name, item.last_checked), item.last_checked)
+    return days
+
+
+def _collect_browser(run: _Run, previous: list[Opportunity]) -> None:
     """Render the ``fetch = "browser"`` sources in Chrome (opt-in; at human pace). Without the
     browser step, the sources with pages the user saved (``atelier ingest``) are still served
     from those copies."""
@@ -817,7 +827,7 @@ def _collect_browser(run: _Run) -> None:
     nothing = BrowserPages()
     run.browser, _ = _guard(
         "Browser",
-        lambda: step(run.sources, run.fetcher),
+        lambda: step(run.sources, run.fetcher, last_live=_live_days(previous)),
         nothing,
         run.failed,
         run.warnings,
@@ -1430,7 +1440,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             "profiles and digests"
         )
 
-    _collect_browser(run)
+    _collect_browser(run, previous)
     _collect_people(run, previous)
     hintless = _collect_public(run)
     _collect_inbox(run, previous)

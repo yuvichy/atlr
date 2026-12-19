@@ -45,11 +45,15 @@ class FacultyCheck:
     * ``min_uchicago_works``: UChicago-affiliated works (among those fetched for your topics)
       an author needs, besides OpenAlex listing UChicago as a last known institution;
     * ``show_unverified``: show people who pass only that OpenAlex test (labelled unverified,
-      at the bottom); false hides them (they stay in ``data/openalex_unmatched.json``).
+      at the bottom); false hides them (they stay in ``data/openalex_unmatched.json``);
+    * ``min_h_index``: the OpenAlex h-index that test also needs (0 switches the floor off).
+      It separates faculty from trainees (2026-12-18 data: h >= 15 kept 243 of 466; sampled
+      students had h 1-7). Directory people are never filtered.
     """
 
     min_uchicago_works: int = 3
     show_unverified: bool = True
+    min_h_index: int = 15
 
 
 @dataclass
@@ -150,7 +154,10 @@ def _faculty_check(value: object) -> FacultyCheck:
     show = value.get("show_unverified", FacultyCheck.show_unverified)
     if not isinstance(show, bool):
         raise ValueError("[faculty_check] show_unverified must be true or false")  # noqa: TRY004
-    return FacultyCheck(min_uchicago_works=works, show_unverified=show)
+    floor = value.get("min_h_index", FacultyCheck.min_h_index)
+    if isinstance(floor, bool) or not isinstance(floor, int) or floor < 0:
+        raise ValueError("[faculty_check] min_h_index must be a whole number of at least 0")
+    return FacultyCheck(min_uchicago_works=works, show_unverified=show, min_h_index=floor)
 
 
 def load_profile(path: Path) -> Profile:

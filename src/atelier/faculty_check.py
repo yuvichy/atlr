@@ -10,7 +10,8 @@ passes (``check_people``):
    that person instead; a name that fits two or more (ambiguous) is kept as "listed".
 2. **affiliation**: OpenAlex's ``last_known_institutions`` includes UChicago AND they have at
    least ``FacultyCheck.min_uchicago_works`` UChicago-affiliated works among the works fetched
-   this run. This is not proof of faculty status (trainees pass it too), so these people carry
+   this run, and an OpenAlex h-index of at least ``FacultyCheck.min_h_index`` (the best of
+   the person's author ids). This is not proof of faculty status (trainees pass it too), so these people carry
    ``UNVERIFIED_LABEL`` and sort to the bottom; ``FacultyCheck.show_unverified = false`` hides
    them.
 
@@ -45,6 +46,7 @@ UNVERIFIED_LABEL = "unverified: not in a UChicago faculty directory"
 
 NO_NAME = "no usable name"
 NOT_VERIFIED = "not on a UChicago people page; OpenAlex affiliation test failed"
+LOW_H_INDEX = "OpenAlex h-index below [faculty_check] min_h_index"
 HIDDEN_UNVERIFIED = "passed only the OpenAlex affiliation test (show_unverified = false)"
 NOT_CHECKED = "carried from an earlier run without a faculty check"
 
@@ -151,6 +153,7 @@ def check_people(
     *,
     author_works: Mapping[str, Collection[str]],
     institutions: Mapping[str, frozenset[str]],
+    h_indexes: Mapping[str, int | None],
     config: FacultyCheck,
     tracked: Collection[str],
     previous: Mapping[str, str | None],
@@ -185,17 +188,22 @@ def check_people(
             gone.add(i)
             continue
         works, last = _affiliation(item, author_works, institutions)
+        h = max((h_indexes.get(u) or 0 for u in author_urls(item)), default=0)
         if last is None and previous.get(item.id) == AFFILIATION:
-            last = True  # OpenAlex did not answer this run: last run's verdict stands
+            # OpenAlex did not answer this run: last run's verdict (h-index included) stands
+            last, h = True, config.min_h_index
+        enough = works >= config.min_uchicago_works and h >= config.min_h_index
         check: str | None = None
         if matches:
             check = LISTED
-        elif usable and last and works >= config.min_uchicago_works:
+        elif usable and last and enough:
             check = AFFILIATION if config.show_unverified else None
         if not usable:
             reason = NO_NAME
-        elif last and works >= config.min_uchicago_works:
+        elif last and enough:
             reason = HIDDEN_UNVERIFIED
+        elif last and works >= config.min_uchicago_works:
+            reason = LOW_H_INDEX
         else:
             reason = NOT_VERIFIED
         if check is None and _ids(item) & set(tracked):

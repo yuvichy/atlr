@@ -947,6 +947,7 @@ def _check_faculty(run: _Run, previous: list[Opportunity]) -> None:
     run.tracked = tracked_ids(run.paths.tracking, run.warnings)
     urls = needs_institutions(run.items, run.author_works, config)
     institutions: dict[str, frozenset[str]] = {}
+    h_indexes: dict[str, int | None] = {}
     if run.rate_limited and urls:
         run.warnings.append(
             "OpenAlex: rate limit or daily budget hit earlier this run; last known institutions "
@@ -955,7 +956,9 @@ def _check_faculty(run: _Run, previous: list[Opportunity]) -> None:
     elif urls:
         institutions, _ = _guard(
             "OpenAlex last known institutions",
-            lambda: author_institutions(run.env.openalex, urls, warnings=run.warnings),
+            lambda: author_institutions(
+                run.env.openalex, urls, warnings=run.warnings, h_indexes=h_indexes
+            ),
             institutions,
             run.failed,
             run.warnings,
@@ -968,6 +971,7 @@ def _check_faculty(run: _Run, previous: list[Opportunity]) -> None:
             items,
             author_works=run.author_works,
             institutions=institutions,
+            h_indexes=h_indexes,
             config=config,
             tracked=run.tracked,
             previous={p.id: p.faculty_check for p in previous},

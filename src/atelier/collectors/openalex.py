@@ -497,14 +497,19 @@ def author_stats(client: httpx.Client, urls: Iterable[str], *, warnings: list[st
 
 
 def author_institutions(
-    client: httpx.Client, urls: Iterable[str], *, warnings: list[str]
+    client: httpx.Client,
+    urls: Iterable[str],
+    *,
+    warnings: list[str],
+    h_indexes: dict[str, int | None] | None = None,
 ) -> dict[str, frozenset[str]]:
     """OpenAlex's ``last_known_institutions`` per author URL, as short institution ids
     ("I40347166"); a malformed list is empty. Batched as in ``_author_records``: an author
-    whose batch failed is missing from the result (unknown, not "none")."""
+    whose batch failed is missing from the result (unknown, not "none"). ``h_indexes`` (when
+    given) receives each answered author's ``summary_stats.h_index`` (None if malformed)."""
     out: dict[str, frozenset[str]] = {}
     notes: list[str] = []
-    select = "id,last_known_institutions"
+    select = "id,last_known_institutions,summary_stats"
     for raw in _author_records(client, urls, select, notes, "last known institutions"):
         insts = raw.get("last_known_institutions")
         ids = (
@@ -517,6 +522,9 @@ def author_institutions(
             else set()
         )
         out[raw["id"]] = frozenset(ids)
+        if h_indexes is not None:
+            stats = raw.get("summary_stats")
+            h_indexes[raw["id"]] = _count(stats.get("h_index")) if isinstance(stats, dict) else None
     warnings += [f"{n}; those authors count as not verified" for n in notes]
     return out
 

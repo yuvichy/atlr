@@ -79,6 +79,10 @@ def extras_json(extras: Enrichment | None) -> dict[str, Any] | None:
 
 def _item_json(item: Opportunity) -> dict[str, Any]:
     out: dict[str, Any] = _plain(item)
+    # The page reads profile.lab_url directly, so the guard must apply to it here too.
+    profile = out.get("profile")
+    if isinstance(profile, dict) and profile.get("lab_url") and not public_url(profile["lab_url"]):
+        profile["lab_url"] = None
     out["extras"] = extras_json(item.extras)
     out["link_status"] = dict(item.link_status)
     out["lab_url"] = lab_url(item)

@@ -439,10 +439,14 @@ class CachingTransport(httpx.BaseTransport):
             status, headers, content = self._cache[key]
             return httpx.Response(status, headers=headers, content=content, request=request)
         response = self._inner.handle_request(request)
-        if request.method != "GET" or response.status_code != 200:
-            return response
+        # Every body is read under the deadline, including redirects and errors: httpx would
+        # otherwise read those with only its per-chunk timeout.
         content = _read_capped(response, clock=self._clock)
         headers = [(k, v) for k, v in response.headers.items() if k.lower() not in _DROP_HEADERS]
+        if request.method != "GET" or response.status_code != 200:
+            return httpx.Response(
+                response.status_code, headers=headers, content=content, request=request
+            )
         self._cache[key] = (response.status_code, headers, content)
         return httpx.Response(
             response.status_code, headers=headers, content=content, request=request

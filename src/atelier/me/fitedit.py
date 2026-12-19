@@ -17,9 +17,11 @@ from atelier.fit import load_fit
 from atelier.state import atomic_write_bytes
 
 ACTIONS = ("add_interest", "remove_interest", "add_exclusion")
-_TERM = re.compile(r"[a-z0-9][a-z0-9 +&'/.-]{0,59}")
-_GROUP = re.compile(r"[A-Za-z0-9][A-Za-z0-9 +&'/.-]{0,39}")
-_KEY = re.compile(r"""^[ \t]*("(?:[^"\\\n]|\\.)*"|'[^'\n]*'|[A-Za-z0-9_-]+)[ \t]*=[ \t]*\[""", re.MULTILINE)
+TERM = re.compile(r"[a-z0-9][a-z0-9 +&'/.-]{0,59}")
+GROUP = re.compile(r"[A-Za-z0-9][A-Za-z0-9 +&'/.-]{0,39}")
+_KEY = re.compile(
+    r"""^[ \t]*("(?:[^"\\\n]|\\.)*"|'[^'\n]*'|[A-Za-z0-9_-]+)[ \t]*=[ \t]*\[""", re.MULTILINE
+)
 _FIT = re.compile(r"^\[fit\][ \t]*$", re.MULTILINE)
 _INTERESTS = re.compile(r"^\[fit\.interests\][ \t]*$", re.MULTILINE)
 _HEADER = re.compile(r"^\[", re.MULTILINE)
@@ -181,9 +183,9 @@ def edit_text(text: str, edit: Edit) -> str:
     if edit.action not in ACTIONS:
         raise FitEditError(f"unknown action {edit.action!r}")
     term = edit.term.strip().lower()
-    if not _TERM.fullmatch(term):
+    if not TERM.fullmatch(term):
         raise FitEditError("a term is 1 to 60 letters, digits, spaces and + & ' / . -")
-    if edit.group is not None and not _GROUP.fullmatch(edit.group):
+    if edit.group is not None and not GROUP.fullmatch(edit.group):
         raise FitEditError("a group name is 1 to 40 letters, digits, spaces and + & ' / . -")
     if edit.action == "add_exclusion":
         return _add_exclusion(text, term)

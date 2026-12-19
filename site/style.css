@@ -13,8 +13,10 @@
      what the keys act on. No filled boxes, no rounded outlines. */
   --here: #f5f3ee;     /*  where you are: cursor row, chosen rows, chip, menu option, stage, rail, landing */
   --rule-left: inset 2px 0 0 var(--ink-2);  /* the focused item in a vertical list; chosen rows */
-  --rule-under: inset 0 -2px 0 var(--ink-2); /* focus on a toolbar control (tabs, buttons, chips) */
-  --focus: #efece6;    /*  the focused cell or link slot, filled edge to edge (v7b); ink-3 4.9:1 */
+  --rule-under: inset 0 -1px 0 var(--ink-3); /* focus on a toolbar control: 1px ink-3, quieter than the
+                                                selected tab's bold text + 2px ink-2 line (v7c) */
+  --focus: #e8e4da;    /*  the focused cell or link slot, filled edge to edge (v7c); ink-3 4.52:1,
+                           ink-2 6.98, red 5.49, green 5.11, ink 11.15 */
   --red: #a3302a;      /*  7.0:1  confirmed deadline within 7 days, always with ! */
   --green: #2c6a3d;    /*  6.6:1  good news, always with ✓ */
   --row-h: 32px;
@@ -100,7 +102,7 @@ a:hover { text-decoration-color: var(--ink); }
 .strip { display: flex; align-items: center; gap: 8px; height: 36px; white-space: nowrap; min-width: 0; }
 .strip-label { color: var(--ink-3); width: 6ch; flex: 0 0 auto; }
 .chip {
-  flex: 0 0 auto; border: 1px solid var(--rule); border-radius: 3px; background: var(--bg);
+  flex: 0 0 auto; border: 1px solid var(--rule); border-radius: 0; background: var(--bg);
   padding: 1px 8px; line-height: 20px; cursor: pointer; color: var(--ink-2);
 }
 .chip:hover { border-color: var(--faint); color: var(--ink); }
@@ -118,7 +120,7 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
 .panel { outline: none; }
 .keys {
   flex: 0 0 auto; padding: 5px 16px; border-top: 1px solid var(--rule); font-size: 12px;
-  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3);
+  white-space: nowrap; overflow: hidden; color: var(--ink-3);
 }
 
 /* ---- the grid ------------------------------------------------------------------------ */
@@ -158,7 +160,10 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
 td.star { color: var(--ink); font-family: var(--mono); }
 tr.sel td.star:not(.on)::after { content: "x"; color: var(--faint); }
 td.name { color: var(--ink); }
-/* v7: the faculty check's "unverified" (OpenAlex-only), as quiet as the who-can-apply tags */
+/* v7c: the faculty word ("unverified", "emeritus", ...) leads the department cell, quiet, so the
+   name is never cut; when the department column is dropped it follows the name instead. */
+td.dept[data-mark]::before { content: attr(data-mark) " · "; color: var(--ink-3); }
+td.dept[data-mark]:empty::before { content: attr(data-mark); }
 td.name[data-mark]::after { content: " " attr(data-mark); color: var(--ink-3); }
 td.dept { color: var(--ink-2); }
 td.dept.mine { font-style: italic; }
@@ -222,7 +227,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 .jump { border: 0; background: none; padding: 0; color: var(--ink); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
 .jump:hover, .linkish:hover { text-decoration-color: var(--ink); }
 .linkish { border: 0; background: none; padding: 0; color: var(--ink-3); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; font-size: 12px; }
-.copy, .act { border: 1px solid var(--rule); border-radius: 3px; background: var(--bg); color: var(--ink-2); padding: 0 1ch; cursor: pointer; }
+.copy, .act { border: 1px solid var(--rule); border-radius: 0; background: var(--bg); color: var(--ink-2); padding: 0 1ch; cursor: pointer; }
 .copy:hover, .act:hover { border-color: var(--faint); color: var(--ink); }
 
 /* ---- floating: menu, note editor, dialogs ------------------------------------------- */
@@ -320,7 +325,6 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .rail-keys { margin: auto 0 0; padding: 12px 16px 0; font-size: 12px; line-height: 2; color: var(--ink-3); }
 
 .st-col { flex: 1 1 auto; min-width: 0; max-width: 920px; padding: 4px 0 40vh 32px; }
-@media (min-width: 1600px) { .st-col { margin: 0 auto; padding-left: 0; } }
 .st-alone { padding-top: 24px; }
 .st-note { margin: 16px 0 8px; padding: 0 10px; color: var(--ink-2); max-width: 80ch; line-height: 1.55; }
 .st-note.error { color: var(--red); }

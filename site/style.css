@@ -119,6 +119,8 @@ a:hover { text-decoration-color: var(--ink); }
 @media (forced-colors: active) {
   :focus-visible { outline: 2px solid Highlight; }
 }
+/* no ring for focus the page set itself on load, before any key was pressed (app.js sets data-input) */
+:root:not([data-input]) :focus-visible { outline: none; }
 
 /* ---- v8c: the page sidebar ---------------------------------------------------------- */
 .pages {

@@ -41,6 +41,11 @@ the inbox's checks (Origin present and ours, Sec-Fetch-Site, constant-time token
 ``application/json`` only and a ``MAX_EXPAND_BODY`` byte limit; one expansion runs at a time and
 runner calls are rate-limited (both 429 with ``Retry-After``).
 
+Search by meaning (``atelier.meaning_search``): ``POST /api/expand-search`` takes
+``{"query": "..."}`` and returns ``{query, terms: [{term, weight}], cached, source, note}``,
+under exactly the same checks, token and limits as ``POST /api/expand`` (404 without the
+service).
+
 The /api/state contract (Task 10e, revisions from the final review I4): GET returns 200 with
 the v2 state, or 204 when there is none yet, and always an ``ETag`` naming the stored revision
 (a hash of the file, so it survives restarts and notices edits by hand). PUT takes the full v2
@@ -81,6 +86,7 @@ from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.status import empty_status, load_status
 
 if TYPE_CHECKING:  # pragma: no cover - types only
+    from atelier.meaning_search import MeaningSearch
     from atelier.smart_filters import SmartFilters
 
 DEFAULT_PORT = 8765
@@ -94,6 +100,7 @@ LIMITS = {
     "items": 20000,
     "manual": 500,
     "moved": 16,
+    "mine_why": 200,
 }
 LEVELS = ("interested", "emailed", "replied")
 APPS = ("planning", "applied", "interview", "decision")
@@ -114,6 +121,9 @@ RECORD_KEYS = frozenset(
         "done_at",
         "due",
         "moved_from",
+        "mine",
+        "mine_why",
+        "mine_at",
     }
 )
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -158,6 +168,7 @@ API_INBOX = "/api/inbox"
 API_KIT = "/api/kit"
 API_KITS = "/api/kits"
 API_EXPAND = "/api/expand"
+API_EXPAND_SEARCH = "/api/expand-search"
 API_SMART = "/api/smart_filters"
 API_ME = "/api/me"
 ME_MATERIALS = "/api/me/materials"
@@ -262,6 +273,16 @@ def _record(raw: object, item_id: str) -> dict[str, Any]:
         _iso(raw["star_at"], "date")
     if "note" in raw:
         _text(raw["note"], LIMITS["note"], "note")
+    if "mine" in raw and (
+        isinstance(raw["mine"], bool)
+        or not isinstance(raw["mine"], int)
+        or not 0 <= raw["mine"] <= 3
+    ):
+        raise ValueError("your rating is not 0 to 3")
+    if "mine_why" in raw:
+        _text(raw["mine_why"], LIMITS["mine_why"], "rating reason")
+    if raw.get("mine_at") is not None:
+        _iso(raw["mine_at"], "date")
     if "follow" in raw and raw["follow"] not in ("", "off"):
         _day(raw["follow"], "follow-up")
     if "done" in raw and not isinstance(raw["done"], bool):
@@ -616,6 +637,7 @@ class AtelierServer(ThreadingHTTPServer):
         kits_dir: Path | None = None,
         smart: "SmartFilters | None" = None,
         me: MeService | None = None,
+        meaning: "MeaningSearch | None" = None,
     ) -> None:
         self.me = me
         self.site_dir = site_dir
@@ -624,6 +646,7 @@ class AtelierServer(ThreadingHTTPServer):
         self.inbox = inbox
         self.kits_dir = kits_dir
         self.smart = smart
+        self.meaning = meaning
         self.smart_token = secrets.token_urlsafe(32)
         self.upload_deadline = UPLOAD_DEADLINE
         self.expand_deadline = EXPAND_BODY_DEADLINE
@@ -796,6 +819,9 @@ class _Handler(BaseHTTPRequestHandler):
         if self._path().startswith(API_ME + "/"):
             self._post_me(self._path())
             return
+        if self._path() == API_EXPAND_SEARCH:
+            self._post_expand_search()
+            return
         if self._path() != API_INBOX:
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
             return
@@ -890,6 +916,40 @@ class _Handler(BaseHTTPRequestHandler):
         if smart is None:
             self._send(HTTPStatus.NOT_FOUND, b"not found\n")
             return
+
+        def answer(value: object) -> dict[str, Any]:
+            result = smart.expand(value)
+            return {
+                "interest": result.interest,
+                "terms": result.terms,
+                "cached": result.cached,
+                "source": result.source,
+                "note": result.note,
+            }
+
+        self._expansion("interest", answer)
+
+    def _post_expand_search(self) -> None:
+        """``POST /api/expand-search`` with ``{"query": "..."}``: ``_post_expand``'s checks
+        and limits, for ``atelier.meaning_search``."""
+        meaning = self.server.meaning
+        if meaning is None:
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+
+        def answer(value: object) -> dict[str, Any]:
+            result = meaning.expand(value)
+            return {
+                "query": result.query,
+                "terms": result.terms,
+                "cached": result.cached,
+                "source": result.source,
+                "note": result.note,
+            }
+
+        self._expansion("query", answer)
+
+    def _expansion(self, field: str, answer: Callable[[object], dict[str, Any]]) -> None:
         if not self._same_origin(required=True):
             self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden origin"})
             return
@@ -915,9 +975,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 raise ValueError("the body arrived incomplete")
             body = parse_json(data)
-            if not isinstance(body, dict) or set(body) != {"interest"}:
-                raise ValueError('expected {"interest": "..."}')
-            result = smart.expand(body["interest"])
+            if not isinstance(body, dict) or set(body) != {field}:
+                raise ValueError(f'expected {{"{field}": "..."}}')
+            result = answer(body[field])
         except (ValueError, UnicodeDecodeError) as exc:
             self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
@@ -927,16 +987,7 @@ class _Handler(BaseHTTPRequestHandler):
         except RateLimited as exc:
             self._too_many(exc.retry_after, str(exc))
             return
-        self._json(
-            HTTPStatus.OK,
-            {
-                "interest": result.interest,
-                "terms": result.terms,
-                "cached": result.cached,
-                "source": result.source,
-                "note": result.note,
-            },
-        )
+        self._json(HTTPStatus.OK, result)
 
     def _get_status(self) -> None:
         """``local/status.json`` as the page shows it (atelier.status), read on every request."""
@@ -1092,10 +1143,17 @@ class _Handler(BaseHTTPRequestHandler):
             if path.endswith("/apply"):
                 self._json(HTTPStatus.OK, me.apply(ids, action))  # type: ignore[arg-type]
                 return
+            source = body.get("from", "materials")
+            if source not in ("materials", "corrections"):
+                raise ValueError('"from" is "materials" or "corrections"')
         except (ValueError, UnicodeDecodeError) as exc:  # MeError is a ValueError
             self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
-        started = me.start_suggest() if path.endswith("/suggest") else me.start_rate()
+        started = (
+            me.start_suggest(from_corrections=source == "corrections")
+            if path.endswith("/suggest")
+            else me.start_rate()
+        )
         self._json(HTTPStatus.ACCEPTED, {"running": True, "started": started})
 
     def _post_material(self, me: MeService) -> None:
@@ -1171,11 +1229,13 @@ def make_server(
     kits_dir: Path | None = None,
     smart: "SmartFilters | None" = None,
     me: MeService | None = None,
+    meaning: "MeaningSearch | None" = None,
 ) -> AtelierServer:
     """A server bound to 127.0.0.1:``port`` (0 picks a free port); ``status_path`` is the
     ``local/status.json`` that ``GET /api/status`` reads; ``kits_dir`` the
     ``local/applications`` folder that ``GET /api/kit`` reads; ``smart`` serves the
-    smart-filter routes (``/api/expand``, ``/api/smart_filters``; 404 without it)."""
+    smart-filter routes (``/api/expand``, ``/api/smart_filters``; 404 without it) and
+    ``meaning`` the search-by-meaning route (``/api/expand-search``; 404 without it)."""
     return AtelierServer(
         port,
         site_dir,
@@ -1185,4 +1245,5 @@ def make_server(
         kits_dir=kits_dir,
         smart=smart,
         me=me,
+        meaning=meaning,
     )

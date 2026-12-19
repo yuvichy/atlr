@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from atelier.appointments import group
+from atelier.labname import clean_lab_name
 from atelier.models import LAB_FROM_SEARCH, Coverage, Enrichment, Opportunity
 from atelier.netguard import public_url
 from atelier.search_index import build_blob
@@ -86,6 +87,7 @@ def _item_json(item: Opportunity) -> dict[str, Any]:
     out["extras"] = extras_json(item.extras)
     out["link_status"] = dict(item.link_status)
     out["lab_url"] = lab_url(item)
+    out["lab_name"] = lab_name(item)
     found = item.contacts
     if (
         found is not None
@@ -113,6 +115,15 @@ def lab_url(item: Opportunity) -> str | None:
         if link and public_url(link):
             return link
     return None
+
+
+def lab_name(item: Opportunity) -> str | None:
+    """The lab's clean name, only when it was read from the very link the page shows (a name
+    taken from a different link would name someone else's lab)."""
+    found = item.contacts
+    if found is None or not found.lab_url or found.lab_url != lab_url(item):
+        return None
+    return clean_lab_name(found.lab_name)
 
 
 def _coverage_json(row: Coverage) -> dict[str, Any]:

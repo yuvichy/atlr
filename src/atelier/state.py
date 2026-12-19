@@ -303,7 +303,15 @@ def extras_from_json(raw: object) -> Enrichment | None:
     )
 
 
-_CONTACT_TEXT_FIELDS = ("email", "email_url", "lab_url", "lab_status", "page_url", "title")
+_CONTACT_TEXT_FIELDS = (
+    "email",
+    "email_url",
+    "lab_url",
+    "lab_status",
+    "page_url",
+    "title",
+    "lab_name",
+)
 
 
 def contacts_from_json(raw: object) -> Contacts | None:

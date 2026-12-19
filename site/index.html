@@ -30,7 +30,7 @@
 <div class="app">
 <header class="top">
   <div class="toolbar" id="toolbar" data-tb-row="1" role="toolbar" aria-label="Search, sort and toggles">
-    <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search: name, topic, paper, note" aria-label="Search" aria-describedby="search-example"><span id="search-example" class="search-example">e.g. <span class="ex-q">neuro imaging</span><span class="ex-more"> · both words</span></span></label>
+    <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search: name, topic, paper, note" aria-label="Search" aria-describedby="search-example"><span id="search-example" class="search-example">e.g. <span class="ex-q">neuro imaging</span><span class="ex-more"> · both words</span></span><span id="search-meaning-hint" class="search-example" hidden><kbd>⌘↵</kbd> by meaning</span></label>
     <button id="sort" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort">sort</button>
     <button id="tier" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Fit tier filter" hidden>fit</button>
     <button id="pin" class="toggle tb" type="button" aria-pressed="true"></button>
@@ -47,7 +47,7 @@
       <button id="add-entry" type="button" hidden>+ add entry</button>
     </span>
   </div>
-  <div class="strip" id="lens-strip" data-tb-row="2" role="toolbar" aria-label="Smart filters"></div>
+  <div class="strip" id="lens-strip" data-tb-row="2" role="toolbar" aria-label="Focus: smart filters that float their matches to the top"></div>
 </header>
 <main id="main">
   <div id="views" class="views">
@@ -127,7 +127,7 @@
       <div><dt>l</dt><dd>best effort: open the row's link (the cell's, else lab, else faculty page) from any cell. Usually a background tab, but the browser decides.</dd></div>
       <div><dt>o</dt><dd>sort by the column the cursor is in; again reverses. Clicking a header does the same.</dd></div>
       <div><dt>p</dt><dd>starred rows first (on) or sorted with the rest (off)</dd></div>
-      <div><dt>[ ] · 0 · e</dt><dd>previous / next smart filter · all (no filter) · edit the current filter (or make one)</dd></div>
+      <div><dt>[ ] 0 e m</dt><dd>focus: prev / next · clear · edit · <b>only these</b></dd></div>
       <div><dt>1 – 8</dt><dd>the pages, numbered in the sidebar: 1 People · 2 To do · 3 Opportunities · 4 Starred · 5 Status · 6 New · 7 Coverage · 8 You (⌘1–⌘8 in the Mac app)</dd></div>
       <div><dt>To do (2)</dt><dd>x done · ⏎ opens a kit · f form · c copies a kit · h hide done · in a kit j k · c section · C all · d deadline</dd></div>
       <div><dt>You (8)</dt><dd>j k sections · ↑↓ rows · Enter edits the row, or shows that fit tier in People · n adds an interest or a story (in that section) · ⌘Enter saves in the editor. The toolbar's “fit” menu narrows People, Starred and Opportunities to core, maybe or off-topic; off-topic rows only sink, and nothing is hidden unless you pick a tier.</dd></div>
@@ -135,12 +135,13 @@
       <div><dt>⌘K</dt><dd>jump to a page, a person or a program by typing part of its name (letters in order are enough: “vnktr” finds Venkataraman) · ↑↓ choose · Enter goes there</dd></div>
       <div><dt>j k</dt><dd>on Status: j ↓ next section, k ↑ previous; the rail on the left marks where you are · c copies the path on the row</dd></div>
       <div><dt>s</dt><dd>advance the status (people: interested → emailed → replied; programs: planning → applied → interview → decision); in Opportunities, applications move not started → working → submitted → result and professors drafted → sent → replied; the panel sets any stage directly</dd></div>
-      <div><dt>t · y</dt><dd>in Opportunities: t lists talks on your filters · y first-years only</dd></div>
+      <div><dt>t · y</dt><dd>in Opportunities: t lists talks on your focus · y first-years only</dd></div>
       <div><dt>c · f</dt><dd>in Opportunities: c marks a chosen row done (again brings it back) · f opens the application's real form in a background tab</dd></div>
-      <div><dt>n · d</dt><dd>write a note · not for me (greys the row and moves it to the bottom; nothing is hidden)</dd></div>
+      <div><dt>n · d · r</dt><dd>write a note · rate the row 0–3 · not for me (greys the row and moves it to the bottom; nothing is hidden)</dd></div>
       <div><dt>↩</dt><dd>a follow-up is due: you emailed and have no reply yet. The strip's “↩ N follow-ups due” lists them; the panel moves the date or turns it off</dd></div>
       <div><dt>Status</dt><dd>People: blank → interested → emailed → replied. Programs: blank → planning → applied → interview → decision. Each change is dated.</dd></div>
-      <div><dt>/</dt><dd>search everything in the view (Enter or Esc returns to the table)</dd></div>
+      <div><dt>/</dt><dd>search the view · ⌘↵ by meaning</dd></div>
+      
       <div><dt>Esc</dt><dd>close a menu, then clear the chosen rows, then a “your x” filter, then the details panel, then go up to the current page in the sidebar</dd></div>
       <div><dt>⌘Z ⇧⌘Z</dt><dd>undo / redo anything: stars, status, notes, sort, smart filter, search, imports</dd></div>
       <div><dt>⌘C</dt><dd>with no text selected: chosen rows copy as a list (name — department — email — faculty page, one line each) · on a link or email, that address · anywhere else, the name. Edit › Copy in the Mac app does the same.</dd></div>

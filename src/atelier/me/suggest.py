@@ -18,27 +18,41 @@ from atelier.me.text import parse_object, redact, squash
 
 MAX_FILE_CHARS = 15_000
 MAX_TOTAL_CHARS = 45_000
-MAX_ITEMS = 30
+MAX_ITEMS = 10
+KINDS = ("area", "extension")
 MAX_PROFILE, MAX_REASON, MAX_QUOTE = 600, 200, 160
 
 SCHEMA = f"""Return ONLY one JSON object, with no prose before or after it:
 {{"profile": "<what this person is drawn to, in the third person, at most {MAX_PROFILE} characters>",
  "items": [{{"action": "add_interest" | "remove_interest" | "add_exclusion",
-   "term": "<a short topic phrase, lower case, at most 60 characters>",
-   "group": "<for add_interest: the name of an existing interest to add it to, or a new short name>",
-   "reason": "<one sentence, at most {MAX_REASON} characters>",
+   "kind": "<for add_interest only: "area" (a research area the materials show) or "extension" (an adjacent area they have not worked in but would likely enjoy)>",
+   "term": "<a short topic phrase a researcher's page would use, lower case, at most 60 characters>",
+   "group": "<for add_interest: the research area's name, e.g. "Science of science", or the name of an existing interest to add it to>",
+   "reason": "<one sentence, at most {MAX_REASON} characters; for an extension, say what it extends>",
    "quote": "<a verbatim stretch of the materials (at most {MAX_QUOTE} characters) that supports it>"}}]}}"""
 
-RULES = """You read a student's own materials (a resume, writing they like) and say what they are
-drawn to, so a table of University of Chicago researchers can be sorted for them.
-- add_interest: a topic the materials show real interest or experience in that is not yet in the
-  interests below. Use specific phrases a researcher's page would use ("spiking neural
-  networks"), not one generic word ("learning").
+RULES = f"""You read a student's own materials (a resume, writing they like) and say what they are
+drawn to, so a table of University of Chicago researchers and programs can be sorted for them.
+The student wants a list of RESEARCH AREAS a student would join a lab in, not a copy of their
+resume. Do not copy skills, tools or project names from the materials verbatim ("particle
+filters", "computational fluid dynamics"): name the field they belong to ("state estimation and
+robot learning", "computational design"). Examples of the grain wanted: science of science /
+metascience, LLM agents and multi-agent systems, state estimation and robot learning,
+computational design, generative art and creative AI.
+- add_interest, kind "area": a research area the materials show real interest or experience in.
+  Use the phrase a researcher's page would use as the term, and the area's name as the group.
+- add_interest, kind "extension": an adjacent area the student has NOT worked in but that
+  extends what they have (a neighbouring field, the same method on a new problem). Be generous
+  about breadth: capture everything they might enjoy, not only what they already did. An
+  extension is clearly labelled as one and still needs a quote from the materials that it
+  grows out of; say in the reason what it extends.
 - remove_interest: a term in the interests below that the materials contradict or never support.
 - add_exclusion: a topic the materials say they want to avoid.
+- Skip anything already covered by the interests or exclusions below: they are already in the
+  fit file, so do not suggest them again, or close variants of them.
 - Every item needs a verbatim quote from the materials. If you cannot quote it, leave it out.
-- At most a handful of strong items; no padding. Do not search the web. Do not suggest anything
-  about people, only topics."""
+- At most {MAX_ITEMS} items in all; areas first, then extensions; no padding. Do not search the
+  web. Do not suggest anything about people, only topics."""
 
 Suggestions = dict[str, Any]
 
@@ -108,9 +122,11 @@ def _item(raw: object, sources: list[tuple[str, str]], fit: FitConfig) -> dict[s
         "source": source,
         "status": "pending",
     }
-    group = raw.get("group")
-    if action == "add_interest" and isinstance(group, str) and GROUP.fullmatch(group.strip()):
-        out["group"] = group.strip()
+    if action == "add_interest":
+        out["kind"] = raw["kind"] if raw.get("kind") in KINDS else "area"
+        group = raw.get("group")
+        if isinstance(group, str) and GROUP.fullmatch(group.strip()):
+            out["group"] = group.strip()
     return out
 
 

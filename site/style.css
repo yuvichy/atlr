@@ -510,7 +510,8 @@ tr.is-done td.program { text-decoration: line-through; text-decoration-color: va
 /* ---- v9: fit tiers and the You page (DESIGN.md "v9") ------------------------------------
    The tier is a word, not a colour: core is ink, maybe and off-topic are ink-3 (5.7:1 on white,
    4.6:1 on the cursor tint), off-topic also italic so the two read apart without colour. */
-td.fit { color: var(--ink-3); }
+td.fit { color: var(--ink-3); white-space: nowrap; }
+.you-col .first { display: block; margin-top: 2px; color: var(--ink-2); }
 td.fit.fit-core { color: var(--ink); }
 td.fit.fit-off-topic { font-style: italic; }
 .you-col .st-todo > li { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }

@@ -53,6 +53,7 @@ If ``claude`` is missing or not signed in, the AI step is recorded as the failed
 
 import fcntl
 import json
+import math
 import os
 import re
 import time
@@ -71,6 +72,7 @@ from atelier.catalogue import (
     DEFAULT_OPP_TYPES,
     Catalogue,
     catalogue_items,
+    entry_id,
     load_catalogue,
     refresh_entry,
     typed,
@@ -135,6 +137,16 @@ from atelier.collectors.public import (
 )
 from atelier.collectors.reporter import SOURCE as REPORTER_SOURCE
 from atelier.collectors.reporter import by_department, collect_reporter
+from atelier.confirm import (
+    DEFAULT_BUDGET as CONFIRM_BUDGET,
+)
+from atelier.confirm import (
+    DEFAULT_MAX_AGE as CONFIRM_MAX_AGE,
+)
+from atelier.confirm import (
+    DEFAULT_MINUTES as CONFIRM_MINUTES,
+)
+from atelier.confirm import apply_readings, confirm_pages, load_readings, save_readings
 from atelier.dedupe import fold_cycles, fold_into_catalogue
 from atelier.enrich.connections import apply_connections
 from atelier.enrich.contacts import CONTACTS_FILE, load_contacts, read_contacts, save_contacts
@@ -162,11 +174,13 @@ from atelier.models import (
     LabProfile,
     Opportunity,
     OppType,
+    PageReading,
     SourceFailure,
     Status,
     canonical_url,
     from_snapshot,
 )
+from atelier.netguard import safe_url
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
 from atelier.people_dedupe import (
     Merge,
@@ -313,6 +327,7 @@ class Paths:
     recommend: Path
     fit: Path
     page_checks: Path
+    readings: Path
     people_dedupe: Path
     program_dedupe: Path
     program_dedupe_light: Path
@@ -344,6 +359,7 @@ class Paths:
             recommend=root / "recommend.toml",
             fit=root / "fit.toml",
             page_checks=root / "data" / "page_checks.json",
+            readings=root / "data" / "readings.json",
             people_dedupe=root / "data" / "people_dedupe.json",
             program_dedupe=root / "data" / "program_dedupe.json",
             program_dedupe_light=root / "data" / "program_dedupe_light.json",
@@ -707,10 +723,16 @@ def _site_items(
     )
     catalogue = load_opportunities(paths, [], []) if paths.opportunities.exists() else None
     types = catalogue.opp_types if catalogue is not None else DEFAULT_OPP_TYPES
-    linked = _researchers_only(
-        paths, typed(apply_links(items, cache), types), today, failed, warnings
+    no_readings: dict[str, PageReading] = {}
+    readings, _ = _guard(
+        "Page readings",
+        lambda: load_readings(paths.readings, today=today, warnings=warnings),
+        no_readings,
+        failed,
+        warnings,
     )
-    return linked
+    read = apply_readings(apply_links(items, cache), readings, today, max_age=CONFIRM_MAX_AGE)
+    return _researchers_only(paths, typed(read, types), today, failed, warnings)
 
 
 def _recommended(
@@ -1990,6 +2012,79 @@ def run_one_liners(
     with run_lock(paths.lock, holder="one-liners"):
         state = load_state(paths.state, today=today, warnings=[])
         index, _ = regenerate_site(paths, state, [], today=today, now=env.now)
+    return index
+
+
+def _curated_pages(paths: Paths, warnings: list[str]) -> dict[str, tuple[str, ...]]:
+    """The pages ``opportunities.toml`` lists for each catalogue item (its url, also_urls and an
+    apply_url found on the official page), by item id: the only pages a catalogue item is read
+    at. No file or a broken one gives none (catalogue items then count as any other item)."""
+    catalogue = load_opportunities(paths, [], warnings)
+    if catalogue is None:
+        return {}
+    return {
+        entry_id(e.id): (
+            e.url,
+            *e.also_urls,
+            *((e.apply_url,) if e.apply_url and e.apply_source != "search" else ()),
+        )
+        for e in catalogue.entries
+    }
+
+
+def run_confirm(
+    paths: Paths,
+    env: Env,
+    *,
+    budget: int = CONFIRM_BUDGET,
+    max_age: int = CONFIRM_MAX_AGE,
+    only: str | None = None,
+    minutes: float = CONFIRM_MINUTES,
+) -> Path:
+    """``atelier confirm``: re-read the own page of every program (polite fetcher, robots.txt,
+    address guard on every hop), confirm its deadline and who can apply from the page text (code
+    first, then the AI on haiku for what code leaves open; every claim keeps a verbatim quote),
+    cache the readings and regenerate the site. Readings younger than ``max_age`` days are
+    kept; at most ``budget`` pages are read and the run stops after ``minutes``. Readings are
+    saved at once (every few pages, and at the end), and the state is read again under the run
+    lock just before the site is written."""
+    if budget < 0 or max_age < 0 or not math.isfinite(minutes) or minutes <= 0:
+        raise ValueError("--budget and --max-age cannot be negative; --minutes must be positive")
+    warnings: list[str] = []
+    today = env.today
+    items = load_state(paths.state, today=today, warnings=warnings)
+    sources = load_sources(paths.sources)
+    readings = load_readings(paths.readings, today=today, warnings=warnings)
+    ai = GuardedRunner(env.runner)
+    fetcher = Fetcher(env.client, env.delay, sleep=env.sleep)
+    env.log("page re-read")
+    end = env.clock() + minutes * 60
+
+    readings = confirm_pages(
+        items,
+        readings,
+        lambda url: fetcher.text("page re-read", url, allow=lambda u: safe_url(u, https_only=True)),
+        ai if ai.enabled else None,
+        today,
+        listing_urls=_listing_urls(sources),
+        blocked_hosts=blocked_hosts(sources),
+        source_hosts=frozenset((urlsplit(s.url).hostname or "").lower() for s in sources),
+        curated=_curated_pages(paths, warnings),
+        stop=lambda: env.clock() > end,
+        budget=budget,
+        max_age=max_age,
+        only=only,
+        warnings=warnings,
+        log=env.log,
+        checkpoint=lambda part: save_readings(paths.readings, part),
+    )
+    for w in warnings:
+        env.log(f"warning: {w}")
+    env.log("write site")
+    save_readings(paths.readings, readings)  # first: a busy lock must not lose the reading
+    with run_lock(paths.lock, holder="confirm"):
+        items = load_state(paths.state, today=today, warnings=[])
+        index, _ = regenerate_site(paths, items, [], today=today, now=env.now)
     return index
 
 

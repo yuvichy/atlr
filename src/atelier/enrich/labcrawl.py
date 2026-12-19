@@ -528,7 +528,7 @@ def registrable_changed(site: Site) -> bool:
     )
 
 
-_PARTS = re.compile(r"\s+[|\u2013\u2014\u2022\u00b7:]\s+|\s+-\s+|\s*\|\s*")
+_PARTS = re.compile(r"\s+[|\u2013\u2014\u2022\u00b7]\s+|\s+-\s+|:\s+|\s*\|\s*")
 _GENERIC = re.compile(
     r"^(?:home|homepage|welcome|index|main|about|people|members?|research)\b|"
     r"university of chicago|uchicago|^the university\b|^\W*$",
@@ -549,7 +549,7 @@ _PI_ROLE = re.compile(
 )
 _EPONYM = re.compile(
     r"^(?:the\s+)?([A-Z][\w'\u2019-]+)(?:\s+(?:and|&)\s+[A-Z][\w'\u2019-]+)?\s+"
-    r"(?:lab|laboratory|group|research group)\b"
+    r"(?i:lab|laboratory|group|research group)\b"
 )
 
 
@@ -567,7 +567,7 @@ def lab_name_of(title: str | None, heading: str | None) -> str | None:
                 and not _GENERIC.search(part)
                 and not _DEPT.match(part)
                 and _LABISH.search(part)
-            ):
+            ) and re.search(r"\w{3,}", _LABISH.sub(" ", part)):  # "Group" alone names nothing
                 return part[:80]
     return None
 
@@ -636,7 +636,7 @@ def analyze(site: Site, person: Person, today: date, *, ask: Runner | None = Non
     name = lab_name_of(labsite.title_of(home.html), labsite.first_heading(home.html))
     check = check_lab(site, person, name)
     flags = [*verdict.flags, *accuracy_flags(site, person, check)]
-    if check == "mismatch" and not any("never mentions" in f for f in flags):
+    if check == "mismatch" and not any("never mentions “" in f for f in flags):
         flags.append("the lab site looks like someone else's lab or a department page")
     if site.status == "empty":
         flags.append(_STATUS_FLAG["empty"].format(why=site.error))

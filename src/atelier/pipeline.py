@@ -165,6 +165,7 @@ from atelier.models import (
     from_snapshot,
 )
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
+from atelier.people_dedupe import Merge, PeopleReport, dedupe_people, save_report
 from atelier.profile import Profile, Researchers, load_profile
 from atelier.rank import rank, unverified
 from atelier.recommend import LABEL as RECOMMEND_LABEL
@@ -192,6 +193,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FULL_INTERVAL_DAYS = 14
 AI_SOURCE = "AI discovery"
 DEDUPE_UNIT = "Opportunity dedupe"
+PEOPLE_DEDUPE_UNIT = "People dedupe"
 INBOX_SOURCE = "Listserv inbox"
 DSI_HOST = "datascience.uchicago.edu"
 MAX_CONSECUTIVE_AI_FAILURES = 2
@@ -300,6 +302,7 @@ class Paths:
     recommend: Path
     fit: Path
     page_checks: Path
+    people_dedupe: Path
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -327,6 +330,7 @@ class Paths:
             recommend=root / "recommend.toml",
             fit=root / "fit.toml",
             page_checks=root / "data" / "page_checks.json",
+            people_dedupe=root / "data" / "people_dedupe.json",
         )
 
 
@@ -773,6 +777,7 @@ class _Run:
     seen: list[InboxMessage] = field(default_factory=list)
     rate_limited: bool = False
     browser: BrowserPages | None = None
+    people_merges: list[Merge] = field(default_factory=list)  # ``dedupe_people`` this run
 
     def step(self, name: str) -> None:
         self.env.log(name)
@@ -1196,6 +1201,47 @@ def _check_faculty(run: _Run, previous: list[Opportunity]) -> None:
     )
 
 
+def _dedupe_people(run: _Run, previous: list[Opportunity], *, last: bool = False) -> None:
+    """Fold records of one cross-listed person into one (``atelier.people_dedupe``). Runs after
+    the faculty check (directory data) and again after the contacts step (emails and lab pages,
+    ``last``), which also writes ``data/people_dedupe.json`` and the coverage row."""
+    known = {p.id for p in previous}
+    items = run.items
+    empty = PeopleReport((), ())
+    (run.items, report), _ = _guard(
+        "People dedupe",
+        lambda: dedupe_people(items, previous_ids=known),
+        (items, empty),
+        run.failed,
+        run.warnings,
+    )
+    run.people_merges += report.merges
+    if not last:
+        return
+    _guard(
+        "People dedupe report",
+        lambda: save_report(
+            run.paths.people_dedupe, run.people_merges, report.ambiguous, run.env.today
+        ),
+        None,
+        run.failed,
+        run.warnings,
+    )
+    removed = sum(len(m.ids) - 1 for m in run.people_merges)
+    if removed or report.ambiguous:
+        run.coverage.append(
+            Coverage(
+                PEOPLE_DEDUPE_UNIT,
+                "",
+                "ok",
+                removed,
+                f"{removed} duplicate rows of cross-listed people folded into one; "
+                f"{len(report.ambiguous)} same-name pairs left apart without proof they are one "
+                "person (data/people_dedupe.json)",
+            )
+        )
+
+
 def _hidden_summary(hidden: list[Hidden], items: list[Opportunity]) -> str | None:
     shown = sum(unverified(i) for i in items)
     if not hidden and not shown:
@@ -1242,7 +1288,7 @@ def _sweep_succeeded(run: _Run) -> bool:
         return s.automation == "auto" and not s.gated
 
     if any(s.kind is OppType.LAB and fetchable(s) for s in run.sources):
-        others = {DEDUPE_UNIT, *(f.source for f in FEEDS)}
+        others = {DEDUPE_UNIT, PEOPLE_DEDUPE_UNIT, *(f.source for f in FEEDS)}
         return any(row.status == "ok" and row.unit not in others for row in run.coverage)
     parsed = [
         s.name
@@ -1423,6 +1469,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             )
         )
     _check_faculty(run, previous)
+    _dedupe_people(run, previous)
     run.step(FULL_STEPS[14])
     merged = run.items
     source_hosts = frozenset((urlsplit(s.url).hostname or "").lower() for s in sources)
@@ -1484,6 +1531,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     )
     cache = _enrich(run, cache, profile_budget)
     _contacts(run)
+    _dedupe_people(run, previous, last=True)
     run.step(FULL_STEPS[24])
     run.items = rank(run.items, profile)
     _ai_unavailable(run)

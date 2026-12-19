@@ -50,60 +50,60 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
   color-scheme: dark;
-  --bg: #202020;       /* 12.9:1 with ink  true-neutral graphite paper, never black, warm or blue (v14) */
-  --ink: #e5e5e5;      /* 12.9:1  soft off-white, not glaring */
-  --ink-2: #d0d0d0;    /*  10.6:1  (6.7 on the cursor row, 6.2 on the focused cell) */
-  --ink-3: #b4b4b4;    /*  7.9:1  (4.9 on the focused cell) */
-  --faint: #5c5c5c;    /*  decoration only */
-  --rule: #3f3f3f;
-  --rule-soft: #2d2d2d;
-  --hover: #2b2b2b;    /*  the row under the mouse: one step off the page, no rule */
-  --here: #363636;     /*  the cursor row: two steps off the page, plus the rule */
-  --focus: #444444;    /*  the focused cell: a step above the cursor row; red on it 4.5:1 */
-  --cursor-row: #404040; /*  the cursor row only: 1.56:1 off the page (chosen 1.34, hover 1.15) */
-  --quiet: #7f7f7f;    /*  the quiet bar: 3.0:1 on the chosen tint, 3.2:1 below the cursor bar */
-  --cursor: #e5e5e5;   /*  the cursor rule: 9.6:1 on the cursor row */
-  --ring: #e5e5e5;     /*  keyboard focus ring: 12.9:1 on the page */
-  --track: #282828;    /*  scrollbar track */
-  --thumb: #787878;    /*  scrollbar thumb 3.7:1 on the page, 3.4 on the track */
-  --thumb-hover: #939393; /*  4.8:1 on the track */
+  --bg: #21201f;       /* 12.9:1 with ink  graphite paper with a hint of warmth (chroma 0.0024, hue 68), never black or blue (v14) */
+  --ink: #e7e6e4;      /* 12.9:1  soft off-white, not glaring */
+  --ink-2: #d2d1cf;    /*  10.6:1  (6.7 on the cursor row, 6.2 on the focused cell) */
+  --ink-3: #b6b5b3;    /*  7.9:1  (4.9 on the focused cell) */
+  --faint: #5e5d5b;    /*  decoration only */
+  --rule: #41403e;
+  --rule-soft: #2e2d2c;
+  --hover: #2c2b2a;    /*  the row under the mouse: one step off the page, no rule */
+  --here: #373635;     /*  the cursor row: two steps off the page, plus the rule */
+  --focus: #454442;    /*  the focused cell: a step above the cursor row; red on it 4.5:1 */
+  --cursor-row: #42413f; /*  the cursor row only: 1.56:1 off the page (chosen 1.34, hover 1.15) */
+  --quiet: #81807e;    /*  the quiet bar: 3.0:1 on the chosen tint, 3.2:1 below the cursor bar */
+  --cursor: #e7e6e4;   /*  the cursor rule: 9.6:1 on the cursor row */
+  --ring: #e7e6e4;     /*  keyboard focus ring: 12.9:1 on the page */
+  --track: #292827;    /*  scrollbar track */
+  --thumb: #7a7977;    /*  scrollbar thumb 3.7:1 on the page, 3.4 on the track */
+  --thumb-hover: #959492; /*  4.8:1 on the track */
   --red: #f5998a;      /*  7.6:1  (4.7 on the focused cell)  brick turned coral so it reads on dark */
   --red-bg: #4a2622;   /*  red on it 5.7:1 */
   --yellow: #e3bc5a;   /*  9.0:1  ochre turned gold */
   --yellow-bg: #3b3016;/*  yellow on it 7.2:1 */
   --green: #8fc79d;    /*  8.4:1 */
-  --sel: #484848;      /*  ink on it 7.3:1 */
-  --scrim: rgba(20, 20, 20, 0.72);
+  --sel: #4a4947;      /*  ink on it 7.3:1 */
+  --scrim: rgba(21, 20, 19, 0.72);
   --shadow: rgba(0, 0, 0, 0.36);
   --shadow-2: rgba(0, 0, 0, 0.44);
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #202020;       /* 12.9:1 with ink  true-neutral graphite paper, never black, warm or blue (v14) */
-  --ink: #e5e5e5;      /* 12.9:1  soft off-white, not glaring */
-  --ink-2: #d0d0d0;    /*  10.6:1  (6.7 on the cursor row, 6.2 on the focused cell) */
-  --ink-3: #b4b4b4;    /*  7.9:1  (4.9 on the focused cell) */
-  --faint: #5c5c5c;    /*  decoration only */
-  --rule: #3f3f3f;
-  --rule-soft: #2d2d2d;
-  --hover: #2b2b2b;    /*  the row under the mouse: one step off the page, no rule */
-  --here: #363636;     /*  the cursor row: two steps off the page, plus the rule */
-  --focus: #444444;    /*  the focused cell: a step above the cursor row; red on it 4.5:1 */
-  --cursor-row: #404040; /*  the cursor row only: 1.56:1 off the page (chosen 1.34, hover 1.15) */
-  --quiet: #7f7f7f;    /*  the quiet bar: 3.0:1 on the chosen tint, 3.2:1 below the cursor bar */
-  --cursor: #e5e5e5;   /*  the cursor rule: 9.6:1 on the cursor row */
-  --ring: #e5e5e5;     /*  keyboard focus ring: 12.9:1 on the page */
-  --track: #282828;    /*  scrollbar track */
-  --thumb: #787878;    /*  scrollbar thumb 3.7:1 on the page, 3.4 on the track */
-  --thumb-hover: #939393; /*  4.8:1 on the track */
+  --bg: #21201f;       /* 12.9:1 with ink  graphite paper with a hint of warmth (chroma 0.0024, hue 68), never black or blue (v14) */
+  --ink: #e7e6e4;      /* 12.9:1  soft off-white, not glaring */
+  --ink-2: #d2d1cf;    /*  10.6:1  (6.7 on the cursor row, 6.2 on the focused cell) */
+  --ink-3: #b6b5b3;    /*  7.9:1  (4.9 on the focused cell) */
+  --faint: #5e5d5b;    /*  decoration only */
+  --rule: #41403e;
+  --rule-soft: #2e2d2c;
+  --hover: #2c2b2a;    /*  the row under the mouse: one step off the page, no rule */
+  --here: #373635;     /*  the cursor row: two steps off the page, plus the rule */
+  --focus: #454442;    /*  the focused cell: a step above the cursor row; red on it 4.5:1 */
+  --cursor-row: #42413f; /*  the cursor row only: 1.56:1 off the page (chosen 1.34, hover 1.15) */
+  --quiet: #81807e;    /*  the quiet bar: 3.0:1 on the chosen tint, 3.2:1 below the cursor bar */
+  --cursor: #e7e6e4;   /*  the cursor rule: 9.6:1 on the cursor row */
+  --ring: #e7e6e4;     /*  keyboard focus ring: 12.9:1 on the page */
+  --track: #292827;    /*  scrollbar track */
+  --thumb: #7a7977;    /*  scrollbar thumb 3.7:1 on the page, 3.4 on the track */
+  --thumb-hover: #959492; /*  4.8:1 on the track */
   --red: #f5998a;      /*  7.6:1  (4.7 on the focused cell)  brick turned coral so it reads on dark */
   --red-bg: #4a2622;   /*  red on it 5.7:1 */
   --yellow: #e3bc5a;   /*  9.0:1  ochre turned gold */
   --yellow-bg: #3b3016;/*  yellow on it 7.2:1 */
   --green: #8fc79d;    /*  8.4:1 */
-  --sel: #484848;      /*  ink on it 7.3:1 */
-  --scrim: rgba(20, 20, 20, 0.72);
+  --sel: #4a4947;      /*  ink on it 7.3:1 */
+  --scrim: rgba(21, 20, 19, 0.72);
   --shadow: rgba(0, 0, 0, 0.36);
   --shadow-2: rgba(0, 0, 0, 0.44);
 }

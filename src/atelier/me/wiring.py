@@ -8,6 +8,7 @@ from contextlib import contextmanager
 from datetime import date, datetime
 
 from atelier.fit import annotate, load_fit, tier_counts
+from atelier.me.corrections import read_corrections
 from atelier.me.rate import Person, sort_people
 from atelier.me.ratings import Busy
 from atelier.me.service import MeService, RunnerFor
@@ -84,4 +85,5 @@ def build_service(
         lock=lock,
         clock=clock,
         workers=workers,
+        corrections=lambda: read_corrections(paths.tracking),
     )

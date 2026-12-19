@@ -13,8 +13,16 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from atelier.collectors.discovery import Runner
+from atelier.collectors.discovery import Runner, RunnerError
 from atelier.fit import load_fit
+from atelier.me.corrections import (
+    CORRECTIONS_SOURCE,
+    Correction,
+    build_correction_prompt,
+    examples_block,
+    lines_for,
+    parse_correction_items,
+)
 from atelier.me.fitedit import Edit, apply_edits
 from atelier.me.materials import Materials
 from atelier.me.rate import Person, approved_profile, run_rating
@@ -51,6 +59,7 @@ class MeService:
         clock: Callable[[], datetime] = datetime.now,
         workers: int = DEFAULT_WORKERS,
         calibrate: int = DEFAULT_CALIBRATE,
+        corrections: Callable[[], list[Correction]] = list,
     ) -> None:
         self.root = root
         self.fit_path = fit_path
@@ -61,6 +70,7 @@ class MeService:
         self.clock = clock
         self.workers = workers
         self.calibrate = calibrate
+        self.corrections = corrections
         self.materials = Materials(root, clock=clock)
         self.store = RatingStore(root / "ratings.json", lock)
         self.token = secrets.token_urlsafe(32)
@@ -137,8 +147,10 @@ class MeService:
             raise MeError("the claude CLI was not found (or the AI step is off)")
         return runner
 
-    def start_suggest(self) -> bool:
-        return self._start("suggest", self._suggest)
+    def start_suggest(self, *, from_corrections: bool = False) -> bool:
+        return self._start(
+            "suggest", self._suggest_corrections if from_corrections else self._suggest
+        )
 
     def suggest_now(self, model: str = "sonnet") -> Suggestions:
         """Run the suggestion step here and now (the CLI; the site uses ``start_suggest``)."""
@@ -151,9 +163,43 @@ class MeService:
             now=self.clock(),
         )
         with self._fit_lock:  # the user may have acted while the model was thinking
-            carry_dismissed(out["items"], load_suggestions(self._suggestions_path))
+            previous = load_suggestions(self._suggestions_path)
+            carry_dismissed(out["items"], previous)
+            kept = [
+                i
+                for i in (previous or {}).get("items", [])
+                if i.get("source") == CORRECTIONS_SOURCE and i.get("status") == "pending"
+            ]
+            ids = {i["id"] for i in out["items"]}
+            out["items"] += [i for i in kept if i["id"] not in ids]
             save_suggestions(self._suggestions_path, out)
         return out
+
+    def _suggest_corrections(self) -> None:
+        """Pending profile edits from your rating corrections, added to the suggestions (an
+        edit already there, dismissed or not, is not added again). Nothing is applied."""
+        fit = load_fit(self.fit_path)
+        people = {p.id: p for p in self.people()}
+        lines = lines_for(self.corrections(), people, self.store.load()["ratings"])
+        if not lines:
+            raise MeError("Correct a few ratings first (r on a row), then ask for edits")
+        try:
+            output = self._runner("sonnet")(build_correction_prompt(lines, fit))
+        except RunnerError as exc:
+            raise SuggestError(f"the AI step failed: {exc}") from None
+        found = parse_correction_items(output, lines, fit)
+        with self._fit_lock:
+            sug = load_suggestions(self._suggestions_path) or {
+                "version": 1,
+                "created": self.clock().isoformat(),
+                "model": "sonnet",
+                "profile": "",
+                "profile_approved": False,
+                "items": [],
+            }
+            have = {i["id"] for i in sug["items"]}
+            sug["items"] += [i for i in found if i["id"] not in have]
+            save_suggestions(self._suggestions_path, sug)
 
     def _suggest(self) -> None:
         self.suggest_now()
@@ -181,6 +227,9 @@ class MeService:
         fit = load_fit(self.fit_path)
         self._runner("sonnet")
         profile = approved_profile(load_suggestions(self._suggestions_path))
+        examples = examples_block(
+            self.corrections(), {p.id: p for p in self.people()}, self.store.load()["ratings"]
+        )
         report = run_rating(
             list(self.people()),
             fit,
@@ -193,6 +242,7 @@ class MeService:
             limit=limit,
             now=self.clock(),
             log=log or self._progress,
+            examples=examples,
         )
         if report.model is None:
             return "everything is up to date"

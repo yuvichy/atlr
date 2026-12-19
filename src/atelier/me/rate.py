@@ -177,15 +177,23 @@ def calibration_sample(pool: Sequence[Person], n: int) -> list[Person]:
 # -- one call -----------------------------------------------------------------------------------
 
 
-def build_prompt(profile: str | None, fit: FitConfig, chunk: Sequence[Person]) -> str:
+def build_prompt(
+    profile: str | None, fit: FitConfig, chunk: Sequence[Person], examples: str = ""
+) -> str:
     interests = "\n".join(f"- {i.label}: {', '.join(i.terms)}" for i in fit.interests)
     about = profile or "(no approved profile yet: judge from the interests only)"
     data = json.dumps([p.data for p in chunk], indent=1, ensure_ascii=False)
+    corrected = (
+        "The student has corrected earlier ratings. Learn from these (their rating is the truth):\n"
+        f"{examples}\n\n"
+        if examples
+        else ""
+    )
     return (
         f"{RULES}\n\nWhat the student is drawn to:\n{about}\n\n"
         f"Their interests (label: terms):\n{interests or '(none)'}\n"
         f"Topics they want to avoid: {', '.join(fit.exclusions) or '(none)'}\n\n"
-        f"{SCHEMA}\n\n{_untrusted_block(data)}"
+        f"{corrected}{SCHEMA}\n\n{_untrusted_block(data)}"
     )
 
 
@@ -214,10 +222,14 @@ def parse_ratings(output: str, wanted: set[str]) -> dict[str, tuple[int, str]]:
 
 
 def rate_chunk(
-    runner: Runner, profile: str | None, fit: FitConfig, chunk: Sequence[Person]
+    runner: Runner,
+    profile: str | None,
+    fit: FitConfig,
+    chunk: Sequence[Person],
+    examples: str = "",
 ) -> dict[str, tuple[int, str]]:
     try:
-        output = runner(build_prompt(profile, fit, chunk))
+        output = runner(build_prompt(profile, fit, chunk, examples))
     except RunnerError as exc:
         raise RateError(str(exc)) from None
     return parse_ratings(output, {p.id for p in chunk})
@@ -263,6 +275,7 @@ def run_rating(
     limit: int | None,
     now: datetime,
     log: Callable[[str], None],
+    examples: str = "",
 ) -> Report:
     """Rate the people whose rating is missing or out of date (at most ``limit``), ``workers``
     chunks at a time, saving after every chunk. ``mode``: ``auto``, ``haiku`` or ``sonnet``."""
@@ -286,7 +299,7 @@ def run_rating(
         return runners[model]
 
     def work(model: str, chunk: Sequence[Person]) -> dict[str, tuple[int, str]]:
-        return rate_chunk(runner(model), profile, fit, chunk)
+        return rate_chunk(runner(model), profile, fit, chunk, examples)
 
     def commit(model: str, chunk: Sequence[Person], got: dict[str, tuple[int, str]]) -> None:
         by_id = {p.id: p for p in chunk}

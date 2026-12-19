@@ -91,6 +91,7 @@ LIMITS = {
     "items": 20000,
     "manual": 500,
     "moved": 16,
+    "mine_why": 200,
 }
 LEVELS = ("interested", "emailed", "replied")
 APPS = ("planning", "applied", "interview", "decision")
@@ -111,6 +112,9 @@ RECORD_KEYS = frozenset(
         "done_at",
         "due",
         "moved_from",
+        "mine",
+        "mine_why",
+        "mine_at",
     }
 )
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -258,6 +262,16 @@ def _record(raw: object, item_id: str) -> dict[str, Any]:
         _iso(raw["star_at"], "date")
     if "note" in raw:
         _text(raw["note"], LIMITS["note"], "note")
+    if "mine" in raw and (
+        isinstance(raw["mine"], bool)
+        or not isinstance(raw["mine"], int)
+        or not 0 <= raw["mine"] <= 3
+    ):
+        raise ValueError("your rating is not 0 to 3")
+    if "mine_why" in raw:
+        _text(raw["mine_why"], LIMITS["mine_why"], "rating reason")
+    if raw.get("mine_at") is not None:
+        _iso(raw["mine_at"], "date")
     if "follow" in raw and raw["follow"] not in ("", "off"):
         _day(raw["follow"], "follow-up")
     if "done" in raw and not isinstance(raw["done"], bool):
@@ -1074,10 +1088,17 @@ class _Handler(BaseHTTPRequestHandler):
             if path.endswith("/apply"):
                 self._json(HTTPStatus.OK, me.apply(ids, action))  # type: ignore[arg-type]
                 return
+            source = body.get("from", "materials")
+            if source not in ("materials", "corrections"):
+                raise ValueError('"from" is "materials" or "corrections"')
         except (ValueError, UnicodeDecodeError) as exc:  # MeError is a ValueError
             self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
-        started = me.start_suggest() if path.endswith("/suggest") else me.start_rate()
+        started = (
+            me.start_suggest(from_corrections=source == "corrections")
+            if path.endswith("/suggest")
+            else me.start_rate()
+        )
         self._json(HTTPStatus.ACCEPTED, {"running": True, "started": started})
 
     def _post_material(self, me: MeService) -> None:

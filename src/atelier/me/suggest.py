@@ -22,14 +22,16 @@ MAX_ITEMS = 10
 KINDS = ("area", "extension")
 MAX_PROFILE, MAX_REASON, MAX_QUOTE = 600, 200, 160
 
-SCHEMA = f"""Return ONLY one JSON object, with no prose before or after it:
-{{"profile": "<what this person is drawn to, in the third person, at most {MAX_PROFILE} characters>",
- "items": [{{"action": "add_interest" | "remove_interest" | "add_exclusion",
+ITEM_SCHEMA = f"""{{"action": "add_interest" | "remove_interest" | "add_exclusion",
    "kind": "<for add_interest only: "area" (a research area the materials show) or "extension" (an adjacent area they have not worked in but would likely enjoy)>",
    "term": "<a short topic phrase a researcher's page would use, lower case, at most 60 characters>",
    "group": "<for add_interest: the research area's name, e.g. "Science of science", or the name of an existing interest to add it to>",
    "reason": "<one sentence, at most {MAX_REASON} characters; for an extension, say what it extends>",
-   "quote": "<a verbatim stretch of the materials (at most {MAX_QUOTE} characters) that supports it>"}}]}}"""
+   "quote": "<a verbatim stretch of the materials (at most {MAX_QUOTE} characters) that supports it>"}}"""
+
+SCHEMA = f"""Return ONLY one JSON object, with no prose before or after it:
+{{"profile": "<what this person is drawn to, in the third person, at most {MAX_PROFILE} characters>",
+ "items": [{ITEM_SCHEMA}]}}"""
 
 RULES = f"""You read a student's own materials (a resume, writing they like) and say what they are
 drawn to, so a table of University of Chicago researchers and programs can be sorted for them.

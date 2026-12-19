@@ -302,6 +302,14 @@ def window(text: str, start: int, end: int, limit: int = QUOTE_MAX) -> str:
 _YEAR = re.compile(r"\b(20\d\d)\b")
 
 
+def is_bare_heading(quote: str) -> bool:
+    """A short label that ends in a colon, or a heading about former members: not a sentence."""
+    text = quote.strip()
+    if len(text.split()) <= 8 and text.endswith(":"):
+        return True
+    return bool(_ALUMNI_HEAD.match(text))
+
+
 def statements(
     blocks: Iterable[str], *, past_page: bool = False, year: int | None = None
 ) -> list[Statement]:
@@ -331,6 +339,8 @@ def statements(
                 continue
             if signal == "welcomes" and quote in done:
                 continue
+            if is_bare_heading(quote):
+                continue  # "Opportunities for Undergraduate Students:" says nothing yet
             old = any(int(y) < this_year for y in _YEAR.findall(quote))
             if past_page or old:
                 if signal == "not taking":

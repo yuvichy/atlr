@@ -550,6 +550,8 @@ def _parse_answer(text: str, page: Page) -> _Verdict | None:
     shown = _verbatim(quote[: labsite.QUOTE_MAX], page)
     if shown is None or len(shown) > labsite.QUOTE_MAX + 1:
         return None
+    if labsite.is_bare_heading(shown):
+        return None  # a heading ("Former MSc Students, ... Undergraduate Students:") proves nothing
     if len(shown.split()) < 5 and signal == "has undergrads":
         return None  # a bare heading ("Masters and Undergraduates") names nobody
     if signal == "has undergrads":  # only a members page can show who is in the lab now

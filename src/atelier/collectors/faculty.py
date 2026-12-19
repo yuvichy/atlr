@@ -11,6 +11,10 @@ Directories are the ``kind = "lab"`` entries of ``sources.toml``. Each is read t
   is the text before the first comma. The name selector may match the card itself.
 * ``adapter = "cqe_json"``: the Chicago Quantum Exchange people feed (see ``_cqe_people``).
 
+A directory with ``pages`` whose last listed page is as full as its first is followed past
+them (``page=N`` -> ``page=N+1``) until a page is empty, fails or adds nobody new, at most
+``MAX_EXTRA_PAGES``; a full last page without a page number is flagged in the coverage note.
+
 Name-only people have no contact page; their id is the name scoped by the canonical listing URL
 (models.py id contract). The same person on several directories is one record whose
 ``departments`` lists every directory: records join when their canonical profile URLs are equal,
@@ -257,34 +261,84 @@ def _browser_row(source: Source, result: BrowserResult) -> Coverage:
     return Coverage(source.name, source.url, status, 0, note)
 
 
+# Pages followed past a paginated directory's listed ``pages`` when the last one is full.
+MAX_EXTRA_PAGES = 20
+_PAGE_PARAM = re.compile(r"([?&]page=)(\d+)(?=&|$)")
+
+
+def _read_page(source: Source, fetcher: Fetcher | BrowserPages, url: str) -> list[_Card]:
+    text = fetcher.text(source.name, url)
+    if source.adapter == "cqe_json":
+        found = _cqe_people(source, text)
+    else:
+        found = _html_cards(source, url, text)
+    taken, saved = None, False
+    if isinstance(fetcher, BrowserPages):
+        taken = fetcher.snapshot(source.name, url)
+        saved = fetcher.from_saved(source.name)
+    return [replace(c, snapshot=taken, saved=saved) for c in found]
+
+
+def _follow(
+    source: Source, fetcher: Fetcher | BrowserPages, last: str, cards: list[_Card]
+) -> tuple[list[_Card], int, str]:
+    """Pages after ``last`` (``page=N`` -> ``page=N+1`` ...) until one fails, is empty or adds
+    nobody new (some sites repeat a page past the end), at most ``MAX_EXTRA_PAGES``. Returns
+    the new cards, the pages read and a coverage note ("" when the list ended)."""
+    match = _PAGE_PARAM.search(last)
+    if match is None:
+        return [], 0, "the last page was full, more may exist"
+    start = int(match.group(2))
+    known = len(_dedup(cards))
+    more: list[_Card] = []
+    for n in range(1, MAX_EXTRA_PAGES + 1):
+        url = f"{last[: match.start(2)]}{start + n}{last[match.end(2) :]}"
+        try:
+            found = _read_page(source, fetcher, url)
+        except (SourceFailure, ValueError):
+            return more, n - 1, ""  # past the end (e.g. HTTP 404): the list ended
+        if len(_dedup([*cards, *more, *found])) == known:
+            return more, n, ""
+        more.extend(found)
+        known = len(_dedup([*cards, *more]))
+    return more, MAX_EXTRA_PAGES, f"stopped after {MAX_EXTRA_PAGES} more pages; check by hand"
+
+
 def _sweep_source(source: Source, fetcher: Fetcher | BrowserPages) -> tuple[list[_Card], Coverage]:
     urls = (source.url, *source.pages)
     cards: list[_Card] = []
+    counts: list[int] = []
     errors: list[str] = []
     for url in urls:
         try:
-            text = fetcher.text(source.name, url)
-            if source.adapter == "cqe_json":
-                found = _cqe_people(source, text)
-            else:
-                found = _html_cards(source, url, text)
-            taken, saved = None, False
-            if isinstance(fetcher, BrowserPages):
-                taken = fetcher.snapshot(source.name, url)
-                saved = fetcher.from_saved(source.name)
-            cards.extend(replace(c, snapshot=taken, saved=saved) for c in found)
+            found = _read_page(source, fetcher, url)
+            cards.extend(found)
+            counts.append(len(found))
         except SourceFailure as exc:
             errors.append(str(exc))
+            counts.append(0)
         except ValueError as exc:  # defensive: unexpected data must not stop the sweep
             errors.append(f"cannot read {url}: {exc}")
+            counts.append(0)
+    extra, read, warning = 0, 0, ""
+    if source.pages and 0 < counts[0] <= counts[-1]:
+        more, read, warning = _follow(source, fetcher, urls[-1], cards)
+        cards.extend(more)
+        extra = read
     cards = _dedup(cards)
     status: CoverageStatus
+    swept = len(urls) + extra
+    notes = [f"swept {swept} pages" if swept > 1 else ""]
+    if read:
+        notes[0] += " (followed past the listed pages)"
+    if warning:
+        notes.append(warning)
     if errors:
         status, note = "failed", "; ".join(errors)
     elif not cards:
         status, note = "empty", "no person cards matched"
     else:
-        status, note = "ok", f"swept {len(urls)} pages" if len(urls) > 1 else ""
+        status, note = "ok", "; ".join(n for n in notes if n)
     return cards, Coverage(source.name, source.url, status, len(cards), note)
 
 

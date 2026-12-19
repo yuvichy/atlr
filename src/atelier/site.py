@@ -1,6 +1,6 @@
 """Static site lantern: writes ``data.json`` and ``data.js`` next to the static UI.
 
-The UI (``site/index.html``, ``app.js``, ``style.css``) is committed; the data files are
+The UI (``site/index.html``, ``smart.js``, ``app.js``, ``style.css``) is committed; the data files are
 gitignored because they hold the user's personal results. ``data.js`` exists because a page
 opened from disk (``file://``) cannot ``fetch`` a JSON file.
 
@@ -25,7 +25,7 @@ from atelier.models import LAB_FROM_SEARCH, Coverage, Enrichment, Opportunity
 from atelier.search_index import build_blob
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
-STATIC_FILES = ("index.html", "app.js", "style.css")
+STATIC_FILES = ("index.html", "smart.js", "app.js", "style.css")
 DATA_JS_PREFIX = "window.ATELIER_DATA = "
 
 _WHITESPACE_CONTROLS = {"\n", "\r", "\t", "\x0b", "\x0c"}

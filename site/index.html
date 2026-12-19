@@ -26,7 +26,7 @@
 <div class="app">
 <header class="top">
   <div class="toolbar" id="toolbar" data-tb-row="1" role="toolbar" aria-label="Search, sort and toggles">
-    <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search names, topics, notes" aria-label="Search"></label>
+    <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search: name, topic, paper, note" aria-label="Search" aria-describedby="search-example"><span id="search-example" class="search-example">e.g. <span class="ex-q">neuro imaging</span> · both words</span></label>
     <button id="sort" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort">sort</button>
     <button id="pin" class="toggle tb" type="button" aria-pressed="true"></button>
     <button id="talks" class="toggle tb" type="button" aria-pressed="false" hidden></button>
@@ -42,7 +42,7 @@
       <button id="add-entry" type="button" hidden>+ add entry</button>
     </span>
   </div>
-  <div class="strip" id="lens-strip" data-tb-row="2" role="toolbar" aria-label="Topic filters"></div>
+  <div class="strip" id="lens-strip" data-tb-row="2" role="toolbar" aria-label="Smart filters"></div>
 </header>
 <main id="main">
   <div id="views" class="views">
@@ -85,13 +85,15 @@
   </form>
 </div>
 <div id="lens-dialog" class="overlay" role="dialog" aria-modal="true" aria-labelledby="lens-heading" hidden>
-  <form id="lens-form" class="dialog-box entry-box" novalidate>
-    <h2 id="lens-heading">New topic filter</h2>
-    <p class="dim lens-rule">A topic filter is a named list of topics; it narrows People to the people who work on them. Someone shows up when one of their own topic tags equals a topic or contains it as whole words (“qubits” hits “superconducting qubits”). Nothing else is counted.</p>
-    <label class="field"><span>name</span><input id="lens-name" type="text" autocomplete="off" maxlength="40"></label>
-    <label class="field"><span>topics</span><textarea id="lens-topics" rows="8" maxlength="2400" placeholder="one per line"></textarea></label>
+  <form id="lens-form" class="dialog-box entry-box lens-box" novalidate>
+    <h2 id="lens-heading">New smart filter</h2>
+    <p class="dim lens-rule">Type an interest; Claude suggests related terms. Someone shows up when any term appears, as whole words, in their topics, one-liner, paper titles, summary, lab page, title or department.</p>
+    <label class="field"><span>interest</span><input id="lens-interest" type="text" autocomplete="off" spellcheck="false" maxlength="60" placeholder="e.g. protein folding" aria-describedby="lens-source"></label>
+    <label class="field"><span>name</span><input id="lens-name" type="text" autocomplete="off" maxlength="40" placeholder="same as the interest"></label>
+    <div class="field" role="group" aria-labelledby="lens-terms-label"><span id="lens-terms-label">terms</span><div class="terms-box"><ul id="lens-terms" class="terms" aria-label="Terms"></ul><input id="lens-add" type="text" autocomplete="off" spellcheck="false" maxlength="400" placeholder="add a term" aria-label="Add a term (Enter adds; commas split)"></div></div>
+    <p id="lens-source" class="dim lens-source" aria-live="polite"></p>
     <p id="lens-error" class="msg error" role="alert"></p>
-    <p class="entry-actions"><button type="submit" class="plain">save</button> <button id="lens-delete" type="button" class="plain">delete filter</button> <button id="lens-cancel" type="button" class="plain">cancel</button> <span class="dim">Enter in the name or ⌘Enter saves · Esc cancels</span></p>
+    <p class="entry-actions"><button type="submit" class="plain">save</button> <button id="lens-delete" type="button" class="plain">delete filter</button> <button id="lens-cancel" type="button" class="plain">cancel</button> <span class="dim lens-keys">Enter: suggest terms · ⌫ removes one · ⌘Enter saves · Esc cancels</span></p>
   </form>
 </div>
 <div id="help" class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
@@ -108,31 +110,32 @@
       <dt>l</dt><dd>best effort: open the row's link (the cell's, else lab, else faculty page) from any cell. Usually a background tab, but the browser decides.</dd>
       <dt>o</dt><dd>sort by the column the cursor is in; again reverses. Clicking a header does the same.</dd>
       <dt>p</dt><dd>starred rows first (on) or sorted with the rest (off)</dd>
-      <dt>[ ] · 0 · e</dt><dd>previous / next topic filter · all (no filter) · edit the current filter (or make one)</dd>
+      <dt>[ ] · 0 · e</dt><dd>previous / next smart filter · all (no filter) · edit the current filter (or make one)</dd>
       <dt>1 – 6 · Tab</dt><dd>the pages, numbered in the sidebar: 1 People · 2 To do · 3 Starred · 4 Status · 5 New · 6 Coverage (⌘1–⌘6 in the Mac app) · Tab steps through them</dd>
       <dt>⌘↑ ⌘↓</dt><dd>previous / next page in the sidebar, from anywhere but a text box</dd>
       <dt>⌘K</dt><dd>jump to a page, a person or a program by typing part of its name (letters in order are enough: “okfr” finds Okafor) · ↑↓ choose · Enter goes there</dd>
       <dt>j k</dt><dd>on Status: j ↓ next section, k ↑ previous; the rail on the left marks where you are · c copies the path on the row</dd>
       <dt>s</dt><dd>advance the status (people: interested → emailed → replied; programs: planning → applied → interview → decision); in To do, applications move not started → working → submitted → result and professors drafted → sent → replied; the panel sets any stage directly</dd>
-      <dt>t</dt><dd>in To do: also list talks on your topic filters (off by default)</dd>
+      <dt>t</dt><dd>in To do: also list talks on your smart filters (off by default)</dd>
       <dt>c · f</dt><dd>in To do: c marks a To do row done (again brings it back) · f opens the application's real form in a background tab</dd>
       <dt>n · d</dt><dd>write a note · not for me (greys the row and moves it to the bottom; nothing is hidden)</dd>
       <dt>↩</dt><dd>a follow-up is due: you emailed and have no reply yet. The strip's “↩ N follow-ups due” lists them; the panel moves the date or turns it off</dd>
       <dt>Status</dt><dd>People: blank → interested → emailed → replied. Programs: blank → planning → applied → interview → decision. Each change is dated.</dd>
       <dt>/</dt><dd>search everything in the view (Enter or Esc returns to the table)</dd>
       <dt>Esc</dt><dd>close a menu, then clear the chosen rows, then a “your x” filter, then the details panel, then go up to the current page in the sidebar</dd>
-      <dt>⌘Z ⇧⌘Z</dt><dd>undo / redo anything: stars, status, notes, sort, topic filter, search, imports</dd>
+      <dt>⌘Z ⇧⌘Z</dt><dd>undo / redo anything: stars, status, notes, sort, smart filter, search, imports</dd>
       <dt>⌘C</dt><dd>with no text selected: chosen rows copy as a list (name — department — email — faculty page, one line each) · on a link or email, that address · anywhere else, the name. Edit › Copy in the Mac app does the same.</dd>
       <dt>Home End</dt><dd>first / last row · PgUp PgDn jump 10 rows</dd>
       <dt>Toolbar</dt><dd>← → between controls (← from search reaches the sidebar) · ↑ ↓ between the toolbar rows · Enter activates · ⋯ holds export, import, + add entry and appearance (follow macOS, light or dark) · Esc back to the table</dd>
       <dt>Sidebar</dt><dd>j k or ↑ ↓ change the page and stay in the sidebar · → the toolbar · Enter or Esc the table</dd>
       <dt>?</dt><dd>show or hide this sheet</dd>
     </dl>
-    <p class="dim">Colour means one thing each, always with words: red “closing soon” is one of your To do or Applications items due within 14 days, or a strong pick closing that soon; red “follow-up due” is an email to follow up; yellow “worth a look” is one of Claude's picks; green with ✓ is good news (welcomes undergrads, replied, 1st-years eligible). Stars, statuses, notes and topic filters are saved only in this browser (or the local server's file when served by <code>atelier</code>). Export / import backs them up.</p>
+    <p class="dim">Colour means one thing each, always with words: red “closing soon” is one of your To do or Applications items due within 14 days, or a strong pick closing that soon; red “follow-up due” is an email to follow up; yellow “worth a look” is one of Claude's picks; green with ✓ is good news (welcomes undergrads, replied, 1st-years eligible). Stars, statuses, notes and smart filters are saved only in this browser (or the local server's file when served by <code>atelier</code>). Export / import backs them up.</p>
     <p class="dim">Esc or ? closes.</p>
   </div>
 </div>
 <script src="data.js"></script>
+<script src="smart.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

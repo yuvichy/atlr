@@ -174,6 +174,8 @@ from atelier.people_dedupe import (
     split_conflicts,
 )
 from atelier.profile import Profile, Researchers, load_profile
+from atelier.program_dedupe import ProgramMerge, fold_programs
+from atelier.program_dedupe import save_report as save_program_report
 from atelier.rank import rank, unverified
 from atelier.recommend import LABEL as RECOMMEND_LABEL
 from atelier.recommend import annotate, load_recommend
@@ -310,6 +312,7 @@ class Paths:
     fit: Path
     page_checks: Path
     people_dedupe: Path
+    program_dedupe: Path
     me: Path
 
     @classmethod
@@ -339,6 +342,7 @@ class Paths:
             fit=root / "fit.toml",
             page_checks=root / "data" / "page_checks.json",
             people_dedupe=root / "data" / "people_dedupe.json",
+            program_dedupe=root / "data" / "program_dedupe.json",
             me=root / "local" / "me",
         )
 
@@ -1211,6 +1215,25 @@ def _check_faculty(run: _Run, previous: list[Opportunity]) -> None:
     )
 
 
+def _fold_programs(
+    items: list[Opportunity], paths: Paths, today: date, failed: list[str], warnings: list[str]
+) -> tuple[list[Opportunity], int]:
+    """Fold one program listed by several sources into one row (``atelier.program_dedupe``),
+    write ``data/program_dedupe.json`` and return the items and how many rows were removed."""
+    none: list[ProgramMerge] = []
+    (out, merges), _ = _guard(
+        "Program dedupe", lambda: fold_programs(items, today=today), (items, none), failed, warnings
+    )
+    _guard(
+        "Program dedupe report",
+        lambda: save_program_report(paths.program_dedupe, merges, today),
+        None,
+        failed,
+        warnings,
+    )
+    return out, sum(len(m.ids) - 1 for m in merges)
+
+
 def _dedupe_people(run: _Run, previous: list[Opportunity], *, last: bool = False) -> None:
     """Fold records of one cross-listed person into one (``atelier.people_dedupe``). Runs after
     the faculty check (directory data) and again after the contacts step (emails and lab pages,
@@ -1477,6 +1500,8 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     )
     run.items, folded = fold_into_catalogue(run.items, today=today, listing_urls=listing)
     run.items, repeats = fold_cycles(run.items, today=today)
+    run.items, programs = _fold_programs(run.items, run.paths, today, run.failed, run.warnings)
+    repeats += programs
     if any(CATALOGUE_SOURCE in i.sources for i in run.items):
         run.coverage.append(
             Coverage(
@@ -1487,7 +1512,8 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
                 f"{folded} cop{'y' if folded == 1 else 'ies'} of catalogued programs (feeds, listings, "
                 f"AI finds) merged into their catalogue entries; {repeats} repeat "
                 f"listing{'' if repeats == 1 else 's'} of one program (an undated listing and its "
-                "cycles, or cohorts of one application) folded into one",
+                "cycles, cohorts of one application, or one program listed by several "
+                "sources: data/program_dedupe.json) folded into one",
             )
         )
     _check_faculty(run, previous)
@@ -1711,6 +1737,7 @@ def run_light(paths: Paths, env: Env) -> Path:
     merged = merge_duplicates(fresh, listing_urls=_listing_urls(sources), today=today)
     merged, _ = fold_into_catalogue(merged, today=today, listing_urls=_listing_urls(sources))
     merged, _ = fold_cycles(merged, today=today)
+    merged, _ = _fold_programs(merged, paths, today, failed, warnings)
     found = {f.id: f for f in merged}
     items: list[Opportunity] = []
     for item in previous:

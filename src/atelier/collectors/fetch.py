@@ -6,8 +6,8 @@ configurable delay, and the User-Agent is generic (no email or personal details)
 robots.txt is enforced by an in-house matcher (no ``robotparser``): ``*`` and ``$`` wildcards,
 longest-match precedence with Allow winning ties, groups for ``research-atelier`` overriding the
 ``*`` group. Redirects are followed manually (max 5) with a robots check on every hop, including
-other hosts. Bodies over MAX_BYTES (decoded) are refused. A missing robots.txt (4xx) allows everything; an unreachable one or a 5xx disallows
-everything. Limitations: no percent-encoding normalization, no Crawl-delay support (we use our
+other hosts. Bodies over MAX_BYTES (decoded) are refused. A missing robots.txt (4xx except 429) allows everything; an unreachable one, a 429 or a
+5xx disallows everything. Limitations: no percent-encoding normalization, no Crawl-delay support (we use our
 own delay), and only the longest-match rule decides (no per-line ordering).
 
 ``page_text`` is the single HTML-to-text extraction: the AI extraction step and ``verify`` must
@@ -208,7 +208,7 @@ class Fetcher:
                 resp = None
             if resp is not None and resp.status_code == 200:
                 entry = (_Robots.parse(resp.text), True)
-            elif resp is not None and 400 <= resp.status_code < 500:
+            elif resp is not None and 400 <= resp.status_code < 500 and resp.status_code != 429:
                 entry = (_Robots.parse(""), True)  # no robots.txt: everything is allowed
             else:  # unreachable or 5xx: be conservative and treat the host as disallowed
                 entry = (_Robots.deny_all(), False)

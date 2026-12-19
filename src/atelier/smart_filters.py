@@ -19,7 +19,8 @@ Rules:
   When the interest is in the built-in ``FALLBACK`` table, its synonyms that the answer left out
   are added after the answer's own terms (recall first: on 2026-12-19 the model's list for
   "neuroscience" lacked "brain", "neuron" and "cortex").
-* Cache: ``local/smart_filters.json`` (mode 600, atomic writes), ``{"version": 1,
+* Cache: ``local/smart_filters.json`` (mode 600: ``atomic_write_json`` writes through
+  ``mkstemp``, which creates 0600 files, then renames), ``{"version": 1,
   "expansions": {interest: {"terms": [...], "created": "YYYY-MM-DD", "seq": n}}}``, at most
   ``max_cached`` interests. ``seq`` is an insertion counter (one more than the largest stored),
   so the oldest are dropped first, by (seq, created, interest), even when many share a day,
@@ -39,7 +40,6 @@ Rules:
 
 import json
 import math
-import os
 import threading
 import time
 from collections import deque
@@ -367,7 +367,6 @@ class SmartFilters:
             newest = sorted(entries, key=lambda k: (entries[k]["seq"], entries[k]["created"], k))
             entries = {k: entries[k] for k in newest[-self._max_cached :]}
         atomic_write_json(self.path, {"version": CACHE_VERSION, "expansions": entries})
-        os.chmod(self.path, 0o600)
 
     def cached(self) -> dict[str, list[str]]:
         """Every cached expansion, ``{interest: terms}``."""

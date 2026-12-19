@@ -19,7 +19,7 @@ Name-only people have no contact page; their id is the name scoped by the canoni
 (models.py id contract). The same person on several directories is one record whose
 ``departments`` lists every directory: records join when their canonical profile URLs are equal,
 or when their normalized names (``normalized_name``) are equal and the profile links share a
-path family or the directories' fields overlap (``_same_person``), except that a name listed
+site or path family or the directories' fields overlap (``_same_person``), except that a name listed
 with two different profile URLs on one directory means two people and is never merged by name.
 
 Every lab directory gets one ``Coverage`` row (ok, failed, empty or skipped); manual or gated
@@ -365,12 +365,16 @@ def _field_words(card: _Card) -> set[str]:
 
 
 def _same_person(a: _Card, b: _Card) -> bool:
-    """Two same-name cards are one person: same directory, profile links in one path family
-    (``_path_family``), or overlapping departments (a shared word in the directories'
+    """Two same-name cards are one person: same directory, profile links on one site or in
+    one path family (``_path_family``), or overlapping departments (a shared word in the directories'
     fields). Otherwise they are two people (e.g. "Wenxi Tamsett" in Chemistry and in Medicine)."""
     if a.source.name == b.source.name:
         return True
-    if a.url and b.url and _path_family(a.url) == _path_family(b.url):
+    if (
+        a.url
+        and b.url
+        and (_site(a.url) == _site(b.url) or _path_family(a.url) == _path_family(b.url))
+    ):
         return True
     return bool(_field_words(a) & _field_words(b))
 

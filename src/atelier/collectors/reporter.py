@@ -9,7 +9,7 @@ Endpoint (docs https://api.reporter.nih.gov/ checked 2026-12-19: public, no key,
 ``POST https://api.reporter.nih.gov/v2/projects/search`` with
 ``criteria.org_names_exact_match`` (the plain ``org_names`` filter is fuzzy and returns
 University of Illinois at Chicago and Loyola), ``criteria.fiscal_years`` (the current and the
-previous US fiscal year, which begins on 1 October), ``limit`` 500 (the maximum) and
+previous US fiscal year, which begins on 1 October), ``limit`` 100 (the maximum is 500; small pages are kinder) and
 ``offset``. Response ``{"meta": {"total"}, "results": [...]}``. Requests carry only the
 organisation and years plus the generic User-Agent.
 
@@ -20,6 +20,7 @@ RePORTER's department field in title case, ``fields`` the most frequent project 
 ``recent_works`` the project titles, ``source_urls`` the RePORTER project pages.
 """
 
+import json
 import re
 import time
 from collections import Counter
@@ -32,6 +33,8 @@ import httpx
 
 from atelier.collectors.faculty import normalized_name
 from atelier.models import Opportunity, OppType, SourceFailure, make_id, make_opportunity
+from atelier.netguard import pinned_transport
+from atelier.tls import ssl_context
 
 URL = "https://api.reporter.nih.gov/v2/projects/search"
 USER_AGENT = "research-atelier/0.1"
@@ -44,8 +47,10 @@ ORG_NAMES: tuple[str, ...] = (
     "THE UNIVERSITY OF CHICAGO",
 )
 FISCAL_YEARS = 2
-PAGE = 500
-MAX_PAGES = 30  # the API refuses offsets past 14,999
+PAGE = 100  # small pages: RePORTER asks big jobs to be gentle (one request a second)
+MAX_PAGES = 40  # 4,000 projects; the API refuses offsets past 14,999
+MAX_RESPONSE_BYTES = 5 * 1024 * 1024  # decoded body cap per response
+MAX_TOTAL_BYTES = 40 * 1024 * 1024  # and for the whole run
 DELAY = 1.0
 MAX_TERMS = 6
 MAX_TITLES = 5
@@ -71,12 +76,15 @@ def fiscal_year(today: date) -> int:
 
 
 def make_client(*, transport: httpx.BaseTransport | None = None) -> httpx.Client:
-    """HTTP client with a generic User-Agent and no personal details."""
+    """HTTP client with a generic User-Agent and no personal details. Connections go through
+    the project's pinned transport (public addresses only, as for every other collector); the
+    API does not redirect, so redirects are not followed."""
     return httpx.Client(
         headers={"User-Agent": USER_AGENT},
         timeout=60.0,
-        follow_redirects=True,
-        transport=transport,
+        follow_redirects=False,
+        verify=ssl_context(),
+        transport=transport or pinned_transport(verify=ssl_context()),
     )
 
 
@@ -84,7 +92,24 @@ def _fail(msg: str) -> SourceFailure:
     return SourceFailure(f"NIH RePORTER: {msg}")
 
 
-def _page(client: httpx.Client, years: list[int], offset: int) -> dict[str, Any]:
+def _read_capped(resp: httpx.Response, budget: list[int]) -> bytes:
+    """The decoded body, refused when it exceeds ``MAX_RESPONSE_BYTES`` or would take the
+    run's total (``budget``, bytes still allowed, updated in place) past ``MAX_TOTAL_BYTES``."""
+    declared = resp.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_RESPONSE_BYTES:
+        raise _fail(f"response larger than {MAX_RESPONSE_BYTES} bytes")
+    body = bytearray()
+    for chunk in resp.iter_bytes():  # decoded, so a compression bomb is capped too
+        body += chunk
+        if len(body) > MAX_RESPONSE_BYTES:
+            raise _fail(f"response larger than {MAX_RESPONSE_BYTES} bytes")
+    if len(body) > budget[0]:
+        raise _fail(f"more than {MAX_TOTAL_BYTES} bytes in total")
+    budget[0] -= len(body)
+    return bytes(body)
+
+
+def _page(client: httpx.Client, years: list[int], offset: int, budget: list[int]) -> dict[str, Any]:
     payload = {
         "criteria": {"org_names_exact_match": list(ORG_NAMES), "fiscal_years": years},
         "include_fields": _FIELDS,
@@ -93,9 +118,11 @@ def _page(client: httpx.Client, years: list[int], offset: int) -> dict[str, Any]
     }
     failure: SourceFailure
     try:
-        resp = client.post(URL, json=payload)
-        resp.raise_for_status()
-        body = resp.json()
+        with client.stream("POST", URL, json=payload) as resp:
+            if resp.status_code != 200:
+                raise httpx.HTTPStatusError("status", request=resp.request, response=resp)
+            raw = _read_capped(resp, budget)
+        body = json.loads(raw)
     except httpx.HTTPStatusError as exc:
         failure = _fail(f"HTTP {exc.response.status_code}")
     except httpx.HTTPError as exc:
@@ -234,11 +261,12 @@ def collect_reporter(
     people: dict[int, _Person] = {}
     bad = 0
     total = 0
+    budget = [MAX_TOTAL_BYTES]
     for n in range(MAX_PAGES):
         if n:
             sleep(delay)
         try:
-            body = _page(client, years, n * PAGE)
+            body = _page(client, years, n * PAGE, budget)
         except SourceFailure as exc:
             if n == 0:
                 raise

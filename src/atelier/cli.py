@@ -63,6 +63,7 @@ from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
 from atelier.models import Status
+from atelier.netguard import pinned_transport
 from atelier.normalize import apply_status
 from atelier.pipeline import (
     ROOT,
@@ -109,7 +110,7 @@ def real_env(args: argparse.Namespace) -> Env:
         headers={"User-Agent": USER_AGENT},
         timeout=30.0,
         follow_redirects=True,
-        transport=CachingTransport(httpx.HTTPTransport(verify=ssl_context())),
+        transport=CachingTransport(pinned_transport(verify=ssl_context())),
     )
     now = datetime.now().astimezone()
     warnings: list[str] = []

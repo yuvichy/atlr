@@ -5,17 +5,26 @@ machine and network (loopback, link-local such as cloud metadata, private LAN ra
 short IP forms). ``safe_url`` adds a DNS check: every address the host resolves to must be
 public, so a public-looking name pointing at 127.0.0.1 or 10.x is refused too. A name that does
 not resolve (or whose lookup times out) is refused: a slow or failing first lookup must not let a
-second lookup answer with a private address. Limitation: the request resolves the name again, so
-a DNS-rebinding server could still answer differently the second time; pinning the connection to
-the checked address would close that gap.
+second lookup answer with a private address.
+
+DNS rebinding: the URL check and the connection would otherwise resolve the name twice, and a
+hostile DNS server can answer differently the second time. ``PinnedBackend`` closes that gap: it
+is the network backend of the HTTP clients (``pinned_transport``), resolves the name once at
+connect time, refuses unless every address is public, and connects to that vetted IP. TLS still
+uses the host name (SNI, certificate check) and the Host header is untouched: httpcore passes
+the original origin on, only the TCP connect target changes.
 """
 
 import ipaddress
 import re
 import socket
 import threading
-from collections.abc import Callable
+import typing
+from collections.abc import Callable, Iterable
 from urllib.parse import urlsplit
+
+import httpcore
+import httpx
 
 RESOLVE_TIMEOUT = 5.0
 _getaddrinfo = socket.getaddrinfo  # module-level so tests can stub DNS
@@ -111,3 +120,60 @@ def safe_url(
         return False
     host = (urlsplit(url).hostname or "").rstrip(".")
     return resolves_public(host, addresses=addresses)
+
+
+class PinnedBackend(httpcore.NetworkBackend):
+    """httpcore network backend that resolves once, vets every address, and connects to the
+    vetted IP itself, so a second (rebinding) DNS answer can never pick the peer."""
+
+    def __init__(
+        self,
+        inner: httpcore.NetworkBackend | None = None,
+        addresses: Addresses | None = None,
+    ) -> None:
+        self._inner = inner or httpcore.SyncBackend()
+        self._addresses = addresses or host_addresses
+
+    def connect_tcp(
+        self,
+        host: str,
+        port: int,
+        timeout: float | None = None,
+        local_address: str | None = None,
+        socket_options: Iterable[typing.Any] | None = None,
+    ) -> httpcore.NetworkStream:
+        found = [raw.split("%", 1)[0] for raw in self._addresses(host)]
+        if not found or not all(_public_ip_text(raw) for raw in found):
+            raise httpcore.ConnectError(f"{host}: no public address; connection refused")
+        error: httpcore.ConnectError | None = None
+        for ip in found:
+            try:
+                return self._inner.connect_tcp(
+                    ip,
+                    port,
+                    timeout=timeout,
+                    local_address=local_address,
+                    socket_options=socket_options,
+                )
+            except httpcore.ConnectError as exc:
+                error = exc
+        assert error is not None  # found is non-empty
+        raise error
+
+
+def _public_ip_text(raw: str) -> bool:
+    try:
+        return _public_ip(raw)
+    except ValueError:
+        return False
+
+
+def pinned_transport(**kwargs: typing.Any) -> httpx.HTTPTransport:
+    """An ``httpx.HTTPTransport`` (same arguments) whose connections go through ``PinnedBackend``.
+    httpx offers no public hook for the backend, so it is set on the transport's httpcore pool;
+    a test fails if a future httpx moves it."""
+    transport = httpx.HTTPTransport(**kwargs)
+    pool = transport._pool
+    assert isinstance(pool, httpcore.ConnectionPool)
+    pool._network_backend = PinnedBackend()
+    return transport

@@ -79,7 +79,7 @@ import httpx
 from atelier.challenge import challenge_page
 from atelier.collectors.fetch import USER_AGENT
 from atelier.models import Enrichment, LabProfile, Opportunity, OppType, Quote
-from atelier.netguard import Addresses, safe_url
+from atelier.netguard import Addresses, pinned_transport, safe_url
 from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.tls import ssl_context
 
@@ -166,6 +166,7 @@ def make_link_client() -> httpx.Client:
         timeout=TIMEOUT,
         follow_redirects=False,
         verify=ssl_context(),
+        transport=pinned_transport(verify=ssl_context()),
     )
 
 

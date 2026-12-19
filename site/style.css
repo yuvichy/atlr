@@ -362,7 +362,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 }
 .dialog-box h2 { font-size: 13px; margin: 0 0 12px; }
 /* v12: the keys sheet is three columns, so it fits a 900px-tall window without scrolling */
-.help-box { max-width: min(1500px, 97vw); padding: 14px 20px; font-size: 12px; columns: 3 24em; column-gap: 3ch; }
+.help-box { max-width: min(1500px, 97vw); padding: 14px 20px; font-size: 12px; column-count: 3; column-fill: balance; column-gap: 3ch; }
 .help-box h2 { column-span: all; margin: 0 0 8px; }
 .help-box dl { margin: 0 0 6px; }
 .help-box dl > div { display: grid; grid-template-columns: 9ch 1fr; gap: 0 1.2ch; margin: 0 0 3px; break-inside: avoid; }
@@ -644,3 +644,5 @@ td.matches .hit-src { flex: 0 0 auto; color: var(--ink-2); white-space: nowrap; 
   .toolbar { gap: 0 16px; }
   td.matches { font-size: 12px; } /* the longer smart-filter terms fit whole at 1280 */
 }
+/* v12: under 820px tall the sheet scrolls as a whole (the overlay does) instead of growing a hidden column */
+@media (max-height: 819px) { #help { overflow: auto; align-items: flex-start; } .help-box { max-height: none; } }

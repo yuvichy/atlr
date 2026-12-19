@@ -25,6 +25,7 @@ to be checked by hand. One directory failing never stops the others.
 import json
 import re
 import unicodedata
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
@@ -443,14 +444,92 @@ def _note(source: Source, reason: str) -> str:
 # ---- linking publications ----------------------------------------------------------------
 
 
+# Author names OpenAlex uses for unresolved or placeholder authors: never a person.
+JUNK_NAME_KEYS = frozenset({"anonymous", "unknown", "et al", "others"})
+
+
+def _initial_signature(key: str) -> tuple[str, str] | None:
+    tokens = key.split()
+    return (tokens[0][0], tokens[-1]) if len(tokens) >= 2 else None
+
+
+def name_resolver(keys: Iterable[str]) -> Callable[[str], str]:
+    """A function from a name to its matching key: ``normalized_name``, except that a name
+    whose first token is an initial ("E. E. Redacted" -> "e Redacted") becomes the one full-name key
+    among ``keys`` with the same first letter and surname ("Name Redacted"). With no such key,
+    or two or more ("Ada Example" and "Anna Example" for "A. Example"), the initials are kept
+    as they are: a name is never guessed and a bare surname never matches."""
+    full: dict[tuple[str, str], set[str]] = {}
+    for key in keys:
+        sig = _initial_signature(key)
+        if sig is not None and len(key.split()[0]) > 1:
+            full.setdefault(sig, set()).add(key)
+
+    def resolve(name: str) -> str:
+        key = normalized_name(name)
+        sig = _initial_signature(key)
+        if sig is None or len(key.split()[0]) > 1:
+            return key
+        found = full.get(sig, set())
+        return next(iter(found)) if len(found) == 1 else key
+
+    return resolve
+
+
+def _usable(key: str) -> bool:
+    return bool(key) and key not in JUNK_NAME_KEYS
+
+
+def _fold(group: list[Opportunity]) -> Opportunity:
+    """One record for OpenAlex records of one person: named by the full-name record with the
+    smallest OpenAlex URL (a stable id from run to run); the others' ids become merged ids."""
+
+    if len(group) == 1:
+        return group[0]
+
+    def order(item: Opportunity) -> tuple[bool, str]:
+        first = normalized_name(item.title).split()[0]  # usable keys only: never empty
+        return (len(first) == 1, min(item.source_urls, default=""))
+
+    head, *rest = sorted(group, key=order)
+    return replace(
+        head,
+        recent_works=_union([w for g in (head, *rest) for w in g.recent_works])[:RECENT_WORKS_CAP],
+        fields=_union([f for g in (head, *rest) for f in g.fields]),
+        source_urls=_union([u for g in (head, *rest) for u in g.source_urls]),
+        sources=_union([x for g in (head, *rest) for x in g.sources]),
+        merged_ids=_union([*head.merged_ids, *(i for g in rest for i in (g.id, *g.merged_ids))]),
+    )
+
+
+def dedupe_authors(authors: list[Opportunity], known_keys: Iterable[str] = ()) -> list[Opportunity]:
+    """Fold OpenAlex name variants of one person into one record.
+
+    OpenAlex often splits a person into several author ids ("Name Redacted", "Name Redacted", "E.E. Redacted"). Records whose names resolve to the same key (``name_resolver`` over
+    the authors' own names plus ``known_keys``, e.g. directory names) are one person
+    (``_fold``). Empty and placeholder names ("Anonymous") never merge. Output order: each
+    person at the position of their first record.
+    """
+    resolve = name_resolver([*known_keys, *(normalized_name(a.title) for a in authors)])
+    groups: dict[str, list[Opportunity]] = {}
+    for n, author in enumerate(authors):
+        key = resolve(author.title)
+        groups.setdefault(key if _usable(key) else f"\0{n}", []).append(author)
+    return [_fold(g) for g in groups.values()]
+
+
 def link_publications(
     directory: list[Opportunity], openalex: list[Opportunity]
 ) -> list[Opportunity]:
-    """Attach OpenAlex authors to directory people by exact normalized name.
+    """Attach OpenAlex authors to directory people by name.
 
-    An author whose name matches exactly one directory person is merged into that person
-    (recent works, fields, sources and the OpenAlex URL are added; the directory id, name and
-    contact stay). A name shared by two or more directory people is ambiguous: nothing is
+    Name variants are folded first (``dedupe_authors``). An author whose name resolves
+    (``name_resolver``: exact ``normalized_name``, or initials that fit exactly one full
+    name) to exactly one directory person is merged into that person (recent works, fields,
+    sources and the OpenAlex URLs are added; the directory id, name and contact stay). The
+    author's own id follows through ``carry_over``'s URL match (a former id); the ids of
+    variants folded into it stay ``merged_ids``, so their stars and notes follow but a
+    not-for-me on a variant never hides the person. A name shared by two or more directory people is ambiguous: nothing is
     merged and both people and the author are kept. Unmatched and ambiguous authors are
     returned after the directory, with ``in_directory=False`` ("found via publications").
     """
@@ -458,11 +537,13 @@ def link_publications(
     index: dict[str, list[int]] = {}
     for i, person in enumerate(people):
         key = normalized_name(person.title)
-        if key:  # an empty key never links
+        if _usable(key):  # an empty key never links
             index.setdefault(key, []).append(i)
+    authors = dedupe_authors(openalex, known_keys=index)
+    resolve = name_resolver([*index, *(normalized_name(a.title) for a in authors)])
     unlinked: list[Opportunity] = []
-    for author in openalex:
-        matches = index.get(normalized_name(author.title), [])
+    for author in authors:
+        matches = index.get(resolve(author.title), [])
         if len(matches) != 1:
             unlinked.append(replace(author, in_directory=False))
             continue
@@ -473,5 +554,6 @@ def link_publications(
             fields=_union([*person.fields, *author.fields]),
             source_urls=_union([*person.source_urls, *author.source_urls]),
             sources=_union([*person.sources, *author.sources]),
+            merged_ids=_union([*person.merged_ids, *author.merged_ids]),
         )
     return people + unlinked

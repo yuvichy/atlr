@@ -733,3 +733,18 @@ td.lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* the search box is the main tool: a firmer underline than the other controls */
 .search input { border-bottom: 2px solid var(--ink-3); }
 .search input:focus { border-bottom-color: var(--ink-2); }
+
+/* search by meaning (v13): a third header row of removable term chips, marks in the detail */
+.strip .chip.term { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; }
+.strip .chip.term.off { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--faint); background: none; }
+.strip .chip.term .chip-n { margin-left: 2px; }
+.strip .meaning-group { display: flex; align-items: center; gap: 8px; flex: 0 100 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.strip .meaning-group::-webkit-scrollbar { display: none; }
+.strip .meaning-label { width: auto; margin-left: 12px; }
+/* v6 integration: the one why column, the unrated word, and a zero that is three solid rings */
+td.relevance .rel-unrated { color: var(--ink-3); font-style: italic; }
+td.relevance .rel-why.ctx { color: var(--ink); }
+.dots.zero .dot, .guess .dots.zero .dot { border-style: solid; border-color: var(--ink-2); background: none; opacity: 1; }
+mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2px solid var(--ink-3); padding: 0 1px; }
+#search-meaning-hint { margin-left: 1ch; }
+.why { color: var(--ink); font-weight: 600; }

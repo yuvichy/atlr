@@ -361,10 +361,14 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
   max-width: 100ch; max-height: 88vh; overflow: auto; box-shadow: 0 10px 34px var(--shadow-2);
 }
 .dialog-box h2 { font-size: 13px; margin: 0 0 12px; }
-.help-box dl { display: grid; grid-template-columns: 13ch 1fr; gap: 5px 2ch; margin: 0 0 12px; }
+/* v12: the keys sheet is three columns, so it fits a 900px-tall window without scrolling */
+.help-box { max-width: min(1500px, 97vw); padding: 14px 20px; font-size: 12px; columns: 3 24em; column-gap: 3ch; }
+.help-box h2 { column-span: all; margin: 0 0 8px; }
+.help-box dl { margin: 0 0 6px; }
+.help-box dl > div { display: grid; grid-template-columns: 9ch 1fr; gap: 0 1.2ch; margin: 0 0 3px; break-inside: avoid; }
 .help-box dt { font-weight: 600; }
 .help-box dd { margin: 0; color: var(--ink-2); }
-.help-box p { margin: 6px 0 0; max-width: 92ch; }
+.help-box p { margin: 4px 0 0; max-width: none; break-inside: avoid; }
 .entry-box { width: 66ch; }
 .lens-rule { margin: 0 0 12px; }
 .field { display: grid; grid-template-columns: 14ch 1fr; align-items: baseline; margin: 0 0 10px; border: 0; padding: 0; }
@@ -602,6 +606,7 @@ td.fit.fit-off-topic { font-style: italic; }
 /* v9 smart filters (DESIGN.md v9) ------------------------------------------------------- */
 /* the search box's example: the typed form in ink-2, the explanation in ink-3, one line */
 .search-example { color: var(--ink-3); white-space: nowrap; font-size: 12px; }
+.search-example.short .ex-more { display: none; }
 .search-example .ex-q { color: var(--ink-2); border-bottom: 1px dotted var(--faint); }
 @media (max-width: 1179px) { .search-example { display: none; } }
 /* the editor: terms as quiet labels that wrap; the add box sits at the end of the run */
@@ -633,3 +638,9 @@ td.matches .hit-list { display: inline-flex; max-width: calc(100% - 6ch); margin
 td.matches .hit-term { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 td.matches .hit-src { flex: 0 0 auto; color: var(--ink-2); white-space: nowrap; }
 .d-list.hits + .d-p.dim { margin-top: 0.6em; }
+/* v12: below 1440px the toolbar gaps tighten (the search box keeps its width: its placeholder is never cut) so To do (which adds the talks
+   toggle) still has room for the short example "e.g. neuro imaging" at 1280 */
+@media (max-width: 1439px) {
+  .toolbar { gap: 0 16px; }
+  td.matches { font-size: 12px; } /* the longer smart-filter terms fit whole at 1280 */
+}

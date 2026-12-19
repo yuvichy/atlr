@@ -19,6 +19,35 @@ func isSite(_ url: URL) -> Bool {
     url.scheme == "http" && url.host == "127.0.0.1" && url.port == 8765
 }
 
+/// The one message the page may send the app: its pinned appearance, so the title bar and the
+/// native screens follow it ("auto" hands the choice back to macOS). Only these three words are
+/// understood; anything else is ignored. The app never runs JavaScript in the page.
+let themeMessageName = "atlrTheme"
+
+enum PageTheme: String {
+    case auto, light, dark
+
+    var appearance: NSAppearance? {
+        switch self {
+        case .auto: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
+@MainActor
+final class ThemeBridge: NSObject, WKScriptMessageHandler {
+    func userContentController(_ userContentController: WKUserContentController,
+                               didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame,
+              let url = message.webView?.url, isSite(url),
+              let word = message.body as? String,
+              let theme = PageTheme(rawValue: word) else { return }
+        NSApp.appearance = theme.appearance
+    }
+}
+
 /// True for links that belong in the default browser (http/https elsewhere, or mailto).
 func isExternal(_ url: URL) -> Bool {
     guard let scheme = url.scheme?.lowercased() else { return false }
@@ -119,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 {
     private var window: NSWindow!
     private var webView: WKWebView!
+    private let themeBridge = ThemeBridge()
     private var offline: OfflineView!
     private var kickedServer = false
     private var waitingForServer = false
@@ -132,6 +162,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()  // keeps the site's localStorage between launches
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
+        config.userContentController.add(themeBridge, name: themeMessageName)
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self

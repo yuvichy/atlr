@@ -15,11 +15,11 @@ _PHONE = re.compile(
 )
 
 
-def redact(text: str) -> str:
+def redact(text: str, replacement: str = REMOVED) -> str:
     """``text`` without email addresses, URLs or phone numbers (``[removed]`` in their place):
     contact details are never sent to the model and never come back out of it."""
     for pattern in (_EMAIL, _URL, _PHONE):
-        text = pattern.sub(REMOVED, text)
+        text = pattern.sub(replacement, text)
     return text
 
 

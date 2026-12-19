@@ -49,6 +49,7 @@ import _thread
 import json
 import os
 import re
+import signal
 import threading
 import time
 import tomllib
@@ -1231,6 +1232,15 @@ class HardLimit:
             self._interrupt()
 
     def __enter__(self) -> Self:
+        # interrupt_main is a no-op while SIGINT is ignored (background jobs, nohup), which
+        # would leave a stuck window open; on the main thread, restore Python's handler for
+        # the life of the block.
+        self._saved_handler: Any = None
+        if threading.current_thread() is threading.main_thread():
+            handler = signal.getsignal(signal.SIGINT)
+            if handler in (signal.SIG_IGN, signal.SIG_DFL, None):
+                self._saved_handler = handler
+                signal.signal(signal.SIGINT, signal.default_int_handler)
         self._active = True
         self._timer.start()
         return self
@@ -1239,6 +1249,8 @@ class HardLimit:
         with self._lock:
             self._active = False
         self._timer.cancel()
+        if self._saved_handler is not None:
+            signal.signal(signal.SIGINT, self._saved_handler)
 
 
 def _headed_session(

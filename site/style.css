@@ -11,9 +11,14 @@
   --rule: #e3e0da;     /*  header rule, panel edge */
   --rule-soft: #efede9;/*  row separators */
   /* v7, one highlight system (DESIGN.md v7): a tint says where you are, a 2px ink-2 rule says
-     what the keys act on. No filled boxes, no rounded outlines. */
+     what the keys act on (3px since v14). No filled boxes, no rounded outlines. */
+  --hover: #faf9f6;    /*  the row under the mouse: a whisper of tint, never the rule (v14) */
+  --cursor: #4a4a4a;   /*  the cursor rule, 3px: 8:1 on the cursor row (v14) */
+  --track: #f4f2ee;    /*  scrollbar track (v14) */
+  --thumb: #9b978e;    /*  scrollbar thumb: 2.9:1 on the page, 2.6 on the track */
+  --thumb-hover: #666666; /* 5.1:1 on the track */
   --here: #f5f3ee;     /*  where you are: cursor row, chosen rows, chip, menu option, stage, rail, landing */
-  --rule-left: inset 2px 0 0 var(--ink-2);  /* the focused item in a vertical list; chosen rows */
+  --rule-left: inset 3px 0 0 var(--cursor);  /* the focused item in a vertical list; chosen rows */
   --rule-under: inset 0 -1px 0 var(--ink-3); /* focus on a toolbar control: 1px ink-3, quieter than the
                                                 selected tab's bold text + 2px ink-2 line (v7c) */
   --focus: #e8e4da;    /*  the focused cell or link slot, filled edge to edge (v7c); ink-3 4.52:1,
@@ -40,44 +45,56 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
   color-scheme: dark;
-  --bg: #22201d;       /* 12.5:1 with ink  deep warm grey paper, never black (DESIGN.md v9) */
-  --ink: #e6e1d8;      /* 12.5:1  warm off-white, not glaring */
-  --ink-2: #cbc6bc;    /*  9.5:1  (7.2 on the focused cell) */
-  --ink-3: #a8a398;    /*  6.4:1  (4.9 on the focused cell) */
-  --faint: #5e5952;    /*  decoration only */
-  --rule: #433f39;
-  --rule-soft: #2f2c28;
-  --here: #302d29;
-  --focus: #38342e;
+  --bg: #1e2023;       /* 12.9:1 with ink  graphite paper, a faint cool cast, never black or blue (v14) */
+  --ink: #e3e5e8;      /* 12.9:1  soft off-white, not glaring */
+  --ink-2: #cdd0d4;    /*  10.6:1  (7.3 on the focused cell) */
+  --ink-3: #a7acb2;    /*  7.1:1  (4.9 on the focused cell) */
+  --faint: #585d63;    /*  decoration only */
+  --rule: #3b3f44;
+  --rule-soft: #2a2d30;
+  --hover: #26292d;    /*  the row under the mouse: one step off the page, no rule */
+  --here: #32363c;     /*  the cursor row: two steps off the page, plus the rule */
+  --focus: #363b41;
+  --cursor: #e3e5e8;   /*  the cursor rule: 9.6:1 on the cursor row */
+  --ring: #e3e5e8;     /*  keyboard focus ring: 12.9:1 on the page */
+  --track: #25282b;    /*  scrollbar track */
+  --thumb: #686c72;    /*  scrollbar thumb 3.0:1 on the page, 2.7 on the track */
+  --thumb-hover: #8f9398; /*  4.8:1 on the track */
   --red: #f2917f;      /*  7.1:1  brick turned coral so it reads on dark */
   --red-bg: #4a2622;   /*  red on it 5.7:1 */
   --yellow: #e3bc5a;   /*  9.0:1  ochre turned gold */
   --yellow-bg: #3b3016;/*  yellow on it 7.2:1 */
   --green: #8fc79d;    /*  8.4:1 */
-  --sel: #4c463d;      /*  ink on it 7.2:1 */
-  --scrim: rgba(24, 22, 20, 0.72);
+  --sel: #444850;      /*  ink on it 7.3:1 */
+  --scrim: rgba(18, 20, 22, 0.72);
   --shadow: rgba(0, 0, 0, 0.36);
   --shadow-2: rgba(0, 0, 0, 0.44);
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --bg: #22201d;       /* 12.5:1 with ink  deep warm grey paper, never black (DESIGN.md v9) */
-  --ink: #e6e1d8;      /* 12.5:1  warm off-white, not glaring */
-  --ink-2: #cbc6bc;    /*  9.5:1  (7.2 on the focused cell) */
-  --ink-3: #a8a398;    /*  6.4:1  (4.9 on the focused cell) */
-  --faint: #5e5952;    /*  decoration only */
-  --rule: #433f39;
-  --rule-soft: #2f2c28;
-  --here: #302d29;
-  --focus: #38342e;
+  --bg: #1e2023;       /* 12.9:1 with ink  graphite paper, a faint cool cast, never black or blue (v14) */
+  --ink: #e3e5e8;      /* 12.9:1  soft off-white, not glaring */
+  --ink-2: #cdd0d4;    /*  10.6:1  (7.3 on the focused cell) */
+  --ink-3: #a7acb2;    /*  7.1:1  (4.9 on the focused cell) */
+  --faint: #585d63;    /*  decoration only */
+  --rule: #3b3f44;
+  --rule-soft: #2a2d30;
+  --hover: #26292d;    /*  the row under the mouse: one step off the page, no rule */
+  --here: #32363c;     /*  the cursor row: two steps off the page, plus the rule */
+  --focus: #363b41;
+  --cursor: #e3e5e8;   /*  the cursor rule: 9.6:1 on the cursor row */
+  --ring: #e3e5e8;     /*  keyboard focus ring: 12.9:1 on the page */
+  --track: #25282b;    /*  scrollbar track */
+  --thumb: #686c72;    /*  scrollbar thumb 3.0:1 on the page, 2.7 on the track */
+  --thumb-hover: #8f9398; /*  4.8:1 on the track */
   --red: #f2917f;      /*  7.1:1  brick turned coral so it reads on dark */
   --red-bg: #4a2622;   /*  red on it 5.7:1 */
   --yellow: #e3bc5a;   /*  9.0:1  ochre turned gold */
   --yellow-bg: #3b3016;/*  yellow on it 7.2:1 */
   --green: #8fc79d;    /*  8.4:1 */
-  --sel: #4c463d;      /*  ink on it 7.2:1 */
-  --scrim: rgba(24, 22, 20, 0.72);
+  --sel: #444850;      /*  ink on it 7.3:1 */
+  --scrim: rgba(18, 20, 22, 0.72);
   --shadow: rgba(0, 0, 0, 0.36);
   --shadow-2: rgba(0, 0, 0, 0.44);
 }
@@ -176,7 +193,7 @@ a:hover { text-decoration-color: var(--ink); }
 /* ---- v8c: the message line, laid over the key line at the bottom, fading ------------- */
 #msg {
   position: fixed; left: var(--side-w); right: 0; bottom: 0; z-index: 15;
-  padding: 5px 16px; border-top: 1px solid var(--rule); background: var(--bg);
+  padding: 5px 16px; border-top: 1px solid var(--rule); background: var(--here); box-shadow: 0 -4px 12px var(--shadow);
   font-size: 12px; line-height: 18px; color: var(--ink-2);
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   opacity: 1; transition: opacity 400ms ease;
@@ -260,7 +277,11 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle;
   scroll-margin-top: 36px;
 }
+/* v14: hover is a whisper of tint and no rule; the cursor row is two steps off the page and carries the
+   3px rule down its left edge, so the two never read alike (and the rule is shape, not colour). */
+.grid tr[data-key]:hover > td { background: var(--hover); }
 .grid tr.sel > td { background: var(--here); }
+.grid tr.sel > td:first-child, .grid tr.sel > td.stop[tabindex="0"]:first-child { box-shadow: var(--rule-left); }
 /* v7b: the focused cell is filled edge to edge with --focus, square; a link fills the slot it
    occupies, top to bottom, and keeps its own underline. No ring, no rounding. */
 .grid td.stop[tabindex="0"], .grid a.stop[tabindex="0"] { background: var(--focus); border-radius: 0; box-shadow: none; }
@@ -471,8 +492,8 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
    the heading's tint and rule cannot cut it and no corner curls. */
 .st-sec.landed { animation: landed 1400ms ease-out 1; }
 .st-sec.landed::before {
-  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
-  background: var(--ink-2); z-index: 1; animation: landed-bar 1400ms ease-out 1 forwards;
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
+  background: var(--cursor); z-index: 1; animation: landed-bar 1400ms ease-out 1 forwards;
 }
 .st-sec.landed .st-row:focus { box-shadow: none; }
 @keyframes landed {
@@ -514,7 +535,7 @@ code.path > span { white-space: nowrap; }
 .drop-sub { color: var(--ink-3); font-size: 12px; }
 .st-col .drop:focus { border-color: var(--ink-2); box-shadow: none; }
 body.dropping .drop, .drop:hover { border-color: var(--ink-2); background: var(--here); }
-body.dropping #views { box-shadow: inset 0 0 0 2px var(--ink-2); }
+body.dropping #views { box-shadow: inset 0 0 0 2px var(--cursor); }
 .up-log { list-style: none; margin: 0; padding: 0; }
 .up-row { padding: 3px 8px 3px 10px; line-height: 1.5; }
 .up-row .up-name { color: var(--ink); }
@@ -701,3 +722,22 @@ td.rating { white-space: nowrap; }
 .d-p.why { color: var(--ink-2); }
 .you-col .first, .you-col .st-hint, .me-profile { max-width: 72ch; }
 @media (prefers-reduced-motion: reduce) { .me-dots { animation: none; } }
+
+/* ---- v14: scrollbars on theme (DESIGN.md 94 to 99) ----------------------------------------
+   WebKit and Blink (the Mac app is a WKWebView) take the ::-webkit-scrollbar pieces: an 8px
+   square track with a 6px thumb (a 1px transparent border, clipped to the padding box) that
+   brightens on hover. Firefox gets scrollbar-width and scrollbar-color; they are gated behind @supports so
+   Chromium 121+ and Safari, which would otherwise let them switch the pieces off, keep the hover. */
+@supports not selector(::-webkit-scrollbar) {
+  * { scrollbar-width: thin; scrollbar-color: var(--thumb) var(--track); }
+}
+::-webkit-scrollbar { width: 8px; height: 8px; background: var(--track); }
+::-webkit-scrollbar-track { background: var(--track); border-left: 1px solid var(--rule-soft); }
+::-webkit-scrollbar-corner { background: var(--track); }
+::-webkit-scrollbar-thumb {
+  background: var(--thumb); background-clip: padding-box; border: 1px solid transparent; min-height: 32px; min-width: 32px;
+}
+::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background: var(--thumb-hover); background-clip: padding-box; }
+/* the sidebar and the detail panel sit on the page itself: a track that blends in, only the thumb shows */
+.pages::-webkit-scrollbar-track, .jump-list::-webkit-scrollbar-track { border-left: 0; }
+input, textarea { caret-color: var(--ink); }

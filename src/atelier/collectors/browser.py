@@ -77,7 +77,9 @@ QUEUE_FILE = Path("local") / "needs_human.json"
 PAGES_FILE = Path("local") / "browser-pages.json"
 CONTACTS_PATH = Path("data") / "contacts.json"  # atelier.enrich.contacts.CONTACTS_FILE
 MIN_DELAY = 10.0
-MAX_PAGES_CAP = 15
+# 15 until 2026-12-19; +3 for the Booth, Chemistry and BSD directories; +6 for walled program
+# pages of the opportunity catalogue (Harlow x2, Devpost, PQRSS, Halden Scholars, APS CUWQ)
+MAX_PAGES_CAP = 24
 STORED_DAYS = 14
 NAV_TIMEOUT_MS = 60_000
 IDLE_TIMEOUT_MS = 15_000

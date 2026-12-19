@@ -8,6 +8,11 @@ import WebKit
 
 let siteURL = URL(string: "http://127.0.0.1:8765/")!
 let serveLabel = "com.atelier.serve"
+/// The offline screen retries by itself: first after 1.5 s, then 1.5x longer each time, at most
+/// every 10 s. The server gets 5 s to answer before launchd is asked to start it.
+let firstRetryDelay: TimeInterval = 1.5
+let maxRetryDelay: TimeInterval = 10
+let kickAfter: TimeInterval = 5
 
 /// True only for the local site: plain http on 127.0.0.1, port 8765.
 func isSite(_ url: URL) -> Bool {
@@ -74,7 +79,7 @@ final class OfflineView: NSView {
     func setMessage(_ reason: String?) {
         var text = "The local server at 127.0.0.1:8765 didn't answer. "
             + "It usually starts by itself at login; you can also run `atelier serve` in the "
-            + "repository folder."
+            + "repository folder.\n\natlr keeps trying and opens the site as soon as it answers."
         if let reason { text += "\n\n(\(reason))" }
         detail.stringValue = text
     }
@@ -89,6 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var offline: OfflineView!
     private var kickedServer = false
     private var waitingForServer = false
+    private var waitStarted = Date()
+    private var retryDelay = firstRetryDelay
+    private var retryWork: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = buildMenu()
@@ -163,6 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     @objc func retry(_ sender: Any?) {
+        stopAutoRetry()
         offline.retry.isEnabled = false
         load()
     }
@@ -187,10 +196,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         offline.isHidden = false
         webView.isHidden = true
         window.makeFirstResponder(offline.retry)
+        scheduleAutoRetry()
+    }
+
+    /// While the offline screen shows, asks the server again after `retryDelay` (1.5 s, growing
+    /// 1.5x up to 10 s) and loads the site as soon as it answers. Retry still works at any time.
+    private func scheduleAutoRetry() {
+        retryWork?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, !self.offline.isHidden else { return }
+            self.probeServer { up, error in
+                guard !self.offline.isHidden else { return }
+                if up {
+                    self.stopAutoRetry()
+                    self.load()
+                } else {
+                    self.growRetryDelay()
+                    if let error { self.offline.setMessage(error.localizedDescription) }
+                    self.kickOnce()
+                    self.scheduleAutoRetry()
+                }
+            }
+        }
+        retryWork = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + retryDelay, execute: work)
+    }
+
+    private func growRetryDelay() {
+        retryDelay = min(retryDelay * 1.5, maxRetryDelay)
+    }
+
+    /// Ends the automatic retries (the site loaded, or Retry was pressed) and resets the delay.
+    private func stopAutoRetry() {
+        retryWork?.cancel()
+        retryWork = nil
+        retryDelay = firstRetryDelay
+    }
+
+    /// One HEAD request to the site; `up` is true when the server answered at all.
+    private func probeServer(_ done: @escaping @MainActor (Bool, Error?) -> Void) {
+        var request = URLRequest(url: siteURL, cachePolicy: .reloadIgnoringLocalCacheData,
+                                 timeoutInterval: 2)
+        request.httpMethod = "HEAD"
+        URLSession.shared.dataTask(with: request) { _, response, error in
+            let up = (response as? HTTPURLResponse) != nil && error == nil
+            Task { @MainActor in done(up, error) }
+        }.resume()
+    }
+
+    private func kickOnce() {
+        if kickedServer { return }
+        kickedServer = true
+        kickstartServer()
     }
 
     /// Runs `launchctl kickstart gui/$UID/com.atelier.serve` once per launch (starts the job
-    /// if it is loaded but not running; never restarts a running one).
+    /// if it is loaded but not running; never restarts a running one). Fixed arguments, no
+    /// shell, and only this one label.
     private func kickstartServer() {
         let task = Process()
         task.executableURL = URL(fileURLWithPath: "/bin/launchctl")
@@ -214,38 +276,34 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         // A navigation we cancelled ourselves (external link, download) is not a failure.
         if ns.domain == NSURLErrorDomain && ns.code == NSURLErrorCancelled { return }
         if ns.domain == "WebKitErrorDomain" && ns.code == 102 { return }  // frame load interrupted
-        if isConnectionError(error) && !kickedServer {
-            kickedServer = true
+        if waitingForServer { return }
+        if isConnectionError(error) && offline.isHidden && !kickedServer {
             waitingForServer = true
-            kickstartServer()
-            pollServer(attempt: 0, lastError: error)
+            waitStarted = Date()
+            pollServer(lastError: error)
             return
         }
-        if waitingForServer { return }
         showOffline(error)
     }
 
-    /// After the kickstart, gives the server a few seconds to come up before showing the notice.
-    private func pollServer(attempt: Int, lastError: Error) {
+    /// The server may still be starting (at login launchd can take a few seconds, or restart
+    /// it after a failed first try): ask every second, and after `kickAfter` seconds ask
+    /// launchd to start it and show the offline screen, which keeps trying by itself.
+    private func pollServer(lastError: Error) {
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
             guard let self else { return }
-            var request = URLRequest(url: siteURL, cachePolicy: .reloadIgnoringLocalCacheData,
-                                     timeoutInterval: 2)
-            request.httpMethod = "HEAD"
-            URLSession.shared.dataTask(with: request) { _, response, error in
-                let up = (response as? HTTPURLResponse) != nil && error == nil
-                Task { @MainActor in
-                    if up {
-                        self.waitingForServer = false
-                        self.load()
-                    } else if attempt < 5 {
-                        self.pollServer(attempt: attempt + 1, lastError: error ?? lastError)
-                    } else {
-                        self.waitingForServer = false
-                        self.showOffline(error ?? lastError)
-                    }
+            self.probeServer { up, error in
+                if up {
+                    self.waitingForServer = false
+                    self.load()
+                } else if Date().timeIntervalSince(self.waitStarted) < kickAfter {
+                    self.pollServer(lastError: error ?? lastError)
+                } else {
+                    self.waitingForServer = false
+                    self.kickOnce()
+                    self.showOffline(error ?? lastError)
                 }
-            }.resume()
+            }
         }
     }
 
@@ -277,6 +335,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        stopAutoRetry()
         offline.isHidden = true
         webView.isHidden = false
         if window.isKeyWindow || window.isVisible { window.makeFirstResponder(webView) }

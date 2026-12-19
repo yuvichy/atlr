@@ -88,7 +88,7 @@ a:hover { text-decoration-color: var(--ink); }
 .tab-n { margin-left: auto; color: var(--ink-3); font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
 .side-sep { display: block; height: 1px; margin: 6px 14px; background: var(--rule); }
 /* 29px is the key line's height, so the sidebar's foot rule meets the key line's rule */
-.side-foot { margin-top: auto; box-sizing: border-box; height: 29px; display: flex; align-items: center; padding: 0 14px; border-top: 1px solid var(--rule-soft); font-size: 12px; }
+.side-foot { margin-top: auto; box-sizing: border-box; height: 29px; display: flex; align-items: center; padding: 0 14px; border-top: 1px solid var(--rule); font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .tab { transition: none; } }
 
 /* ---- header: one toolbar row (search, sort, toggles, ⋯) and the lens strip ----------- */
@@ -119,7 +119,8 @@ a:hover { text-decoration-color: var(--ink); }
 /* ---- v8c: the ⌘K jump box ----------------------------------------------------------- */
 /* two classes, so it wins over .overlay's centring further down */
 .overlay.jump-overlay { align-items: flex-start; padding-top: 14vh; }
-.jump-box { width: 64ch; max-width: calc(100vw - 48px); padding: 0; overflow: hidden; }
+/* two classes: .dialog-box's padding comes later in the file and would win */
+.dialog-box.jump-box { width: 64ch; max-width: calc(100vw - 48px); padding: 0; overflow: hidden; }
 #jump-input {
   display: block; width: 100%; border: 0; border-bottom: 1px solid var(--rule);
   padding: 12px 16px; background: transparent; font-size: 14px;
@@ -164,7 +165,7 @@ a:hover { text-decoration-color: var(--ink); }
 main { flex: 1 1 auto; min-height: 0; display: flex; }
 .views { flex: 1 1 auto; min-width: 0; overflow: auto; padding: 0 16px 24px; scrollbar-gutter: stable; }
 .panel { outline: none; }
-.panel:focus-visible { box-shadow: none; } /* the row cursor or the rail shows where focus is */
+.panel:focus-visible, .detail:focus-visible { box-shadow: none; } /* the row cursor or the rail shows where focus is */
 .keys {
   flex: 0 0 auto; padding: 5px 16px; border-top: 1px solid var(--rule); font-size: 12px;
   white-space: nowrap; overflow: hidden; color: var(--ink-3);

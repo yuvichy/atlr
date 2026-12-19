@@ -13,13 +13,16 @@
   /* v7, one highlight system (DESIGN.md v7): a tint says where you are, a 2px ink-2 rule says
      what the keys act on (3px since v14). No filled boxes, no rounded outlines. */
   --hover: #faf9f6;    /*  the row under the mouse: a whisper of tint, never the rule (v14) */
+  --quiet: #848484;    /*  the quiet bar (chosen rows, sidebar, rail): 3.4:1 on the chosen tint, 2.4:1 apart from the cursor bar */
+  --cursor-row: #ece9e1; /* the cursor row only: 1.21:1 off the page (chosen rows 1.11, hover 1.05); ink-3 on it 4.7:1 */
   --cursor: #4a4a4a;   /*  the cursor rule, 3px: 8:1 on the cursor row (v14) */
   --track: #f4f2ee;    /*  scrollbar track (v14) */
   --thumb: #b5b1a8;    /*  scrollbar thumb: quiet; hover darkens it */
   --thumb-hover: #666666; /* 5.1:1 on the track */
   --here: #f5f3ee;     /*  where you are: cursor row, chosen rows, chip, menu option, stage, rail, landing */
-  --rule-left: inset 3px 0 0 var(--cursor);  /* the table's cursor row: the brightest bar on the page */
-  --rule-quiet: inset 3px 0 0 var(--ink-3);  /* v14: "you are here" in the sidebar, the rail, the jump list, Status rows;
+  --rule-left: inset 3px 0 0 var(--cursor);  /* a menu option under the keys */
+  --rule-cursor: inset 4px 0 0 var(--cursor); /* v14: the table cursor row only: 4px, the brightest bar on the page */
+  --rule-quiet: inset 3px 0 0 var(--quiet);  /* v14: "you are here" in the sidebar, the rail, the jump list, Status rows;
                                                  and chosen rows: the same shape, one step quieter than the cursor */
   --rule-under: inset 0 -1px 0 var(--ink-3); /* focus on a toolbar control: 1px ink-3, quieter than the
                                                 selected tab's bold text + 2px ink-2 line (v7c) */
@@ -49,14 +52,16 @@
   color-scheme: dark;
   --bg: #1e2023;       /* 12.9:1 with ink  graphite paper, a faint cool cast, never black or blue (v14) */
   --ink: #e3e5e8;      /* 12.9:1  soft off-white, not glaring */
-  --ink-2: #d4d7db;    /*  11.3:1  (7.0 on the focused cell) */
+  --ink-2: #dcdfe2;    /*  12.2:1  (7.2 on the focused cell) */
   --ink-3: #b0b5bb;    /*  7.9:1  (4.9 on the focused cell) */
   --faint: #585d63;    /*  decoration only */
   --rule: #3b3f44;
   --rule-soft: #2a2d30;
   --hover: #282b2f;    /*  the row under the mouse: one step off the page, no rule */
   --here: #32363c;     /*  the cursor row: two steps off the page, plus the rule */
-  --focus: #3d4248;
+  --focus: #40454c;    /*  the focused cell: a step above the cursor row; red on it 4.5:1 */
+  --cursor-row: #3b4047; /*  the cursor row only: 1.56:1 off the page (chosen 1.34, hover 1.15) */
+  --quiet: #7a7f86;    /*  the quiet bar: 3.0:1 on the chosen tint, 3.2:1 below the cursor bar */
   --cursor: #e3e5e8;   /*  the cursor rule: 9.6:1 on the cursor row */
   --ring: #e3e5e8;     /*  keyboard focus ring: 12.9:1 on the page */
   --track: #25282b;    /*  scrollbar track */
@@ -77,14 +82,16 @@
   color-scheme: dark;
   --bg: #1e2023;       /* 12.9:1 with ink  graphite paper, a faint cool cast, never black or blue (v14) */
   --ink: #e3e5e8;      /* 12.9:1  soft off-white, not glaring */
-  --ink-2: #d4d7db;    /*  11.3:1  (7.0 on the focused cell) */
+  --ink-2: #dcdfe2;    /*  12.2:1  (7.2 on the focused cell) */
   --ink-3: #b0b5bb;    /*  7.9:1  (4.9 on the focused cell) */
   --faint: #585d63;    /*  decoration only */
   --rule: #3b3f44;
   --rule-soft: #2a2d30;
   --hover: #282b2f;    /*  the row under the mouse: one step off the page, no rule */
   --here: #32363c;     /*  the cursor row: two steps off the page, plus the rule */
-  --focus: #3d4248;
+  --focus: #40454c;    /*  the focused cell: a step above the cursor row; red on it 4.5:1 */
+  --cursor-row: #3b4047; /*  the cursor row only: 1.56:1 off the page (chosen 1.34, hover 1.15) */
+  --quiet: #7a7f86;    /*  the quiet bar: 3.0:1 on the chosen tint, 3.2:1 below the cursor bar */
   --cursor: #e3e5e8;   /*  the cursor rule: 9.6:1 on the cursor row */
   --ring: #e3e5e8;     /*  keyboard focus ring: 12.9:1 on the page */
   --track: #25282b;    /*  scrollbar track */
@@ -282,8 +289,8 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
 /* v14: hover is a whisper of tint and no rule; the cursor row is two steps off the page and carries the
    3px rule down its left edge, so the two never read alike (and the rule is shape, not colour). */
 .grid tr[data-key]:not(.sel):not(.picked):hover > td { background: var(--hover); }
-.grid tr.sel > td { background: var(--here); }
-.grid tr.sel > td:first-child, .grid tr.sel > td.stop[tabindex="0"]:first-child { box-shadow: var(--rule-left); }
+.grid tr.sel > td { background: var(--cursor-row); }
+.grid tr.sel > td:first-child, .grid tr.sel > td.stop[tabindex="0"]:first-child { box-shadow: var(--rule-cursor); }
 /* v7b: the focused cell is filled edge to edge with --focus, square; a link fills the slot it
    occupies, top to bottom, and keeps its own underline. No ring, no rounding. */
 .grid td.stop[tabindex="0"], .grid a.stop[tabindex="0"] { background: var(--focus); border-radius: 0; box-shadow: none; }
@@ -294,7 +301,8 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
 .grid tr.picked > td:first-child { box-shadow: var(--rule-quiet); }
 .grid tr.picked > td.stop[tabindex="0"]:first-child { box-shadow: var(--rule-quiet); }
 /* the cursor row stays the brightest even inside a chosen range */
-.grid tr.sel.picked > td:first-child, .grid tr.sel.picked > td.stop[tabindex="0"]:first-child { box-shadow: var(--rule-left); }
+.grid tr.sel.picked > td { background: var(--cursor-row); }
+.grid tr.sel.picked > td:first-child, .grid tr.sel.picked > td.stop[tabindex="0"]:first-child { box-shadow: var(--rule-cursor); }
 .grid .stop { cursor: default; }
 .grid td.stop[data-action="star"], .grid td.stop[data-action="level"], .grid td.stop[data-action="app"],
 .grid td.stop[data-action="note"], .grid td.stop[data-action="jump"], .grid a.stop { cursor: pointer; }

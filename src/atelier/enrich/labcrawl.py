@@ -215,6 +215,10 @@ def crawl_site(get: PageGetter, url: str, *, max_pages: int = MAX_PAGES) -> Site
         seen.add(key)
         try:
             page = _page(get(link))
+        except HttpFailure as exc:
+            if exc.status == 429:
+                break  # the host asked us to slow down: stop with what was read
+            continue
         except SourceFailure:
             continue
         seen.add(canonical_url(page.url))

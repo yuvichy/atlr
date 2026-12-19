@@ -71,6 +71,7 @@ from atelier.pipeline import (
     is_due,
     load_last_run,
     regenerate_site,
+    run_contacts,
     run_full,
     run_light,
     run_lock,
@@ -286,7 +287,7 @@ def cmd_run(args: argparse.Namespace, hooks: Hooks) -> int:
         return _err(str(exc))
     print(f"site written: {index}")
     paths = _paths(args)
-    health = health_line(paths.needs_human, registry_urls(paths.sources))
+    health = health_line(paths.needs_human, registry_urls(paths.sources, contacts=paths.contacts))
     if health:
         print(f"feed health: {health}")
     if not args.no_open:
@@ -308,6 +309,28 @@ def cmd_profile(args: argparse.Namespace, hooks: Hooks) -> int:
                 env.openalex.close()
     except LockBusy as exc:
         return _err(f"skipped: {exc}")
+    print(f"site written: {index}")
+    return 0
+
+
+def cmd_contacts(args: argparse.Namespace, hooks: Hooks) -> int:
+    """Read profile pages for emails and lab links and mark research activity, then rewrite
+    the site (no other collection)."""
+    paths = _paths(args)
+    try:
+        with run_lock(paths.lock):
+            if not paths.state.exists():
+                return _err("no results yet; run `atelier run` first")
+            env = _env(args, hooks)
+            try:
+                index = run_contacts(paths, env, budget=args.budget)
+            finally:
+                env.client.close()
+                env.openalex.close()
+    except LockBusy as exc:
+        return _err(f"skipped: {exc}")
+    except ValueError as exc:
+        return _err(str(exc))
     print(f"site written: {index}")
     return 0
 
@@ -477,7 +500,9 @@ def cmd_unblock(args: argparse.Namespace, hooks: Hooks) -> int:
     saved pages a run reads) and the summary is printed as JSON."""
     paths = _paths(args)
     if args.list:
-        items = queue_listing(paths.needs_human, registry_urls(paths.sources))
+        items = queue_listing(
+            paths.needs_human, registry_urls(paths.sources, contacts=paths.contacts)
+        )
         if args.json:
             print(json.dumps(items, indent=2))
         elif not items:
@@ -602,6 +627,12 @@ def build_parser() -> argparse.ArgumentParser:
     profile.add_argument("--budget", type=int, default=60, help="people profiled this time")
     profile.add_argument("--claude", help="absolute path of the claude CLI")
     profile.set_defaults(func=cmd_profile)
+
+    contacts = sub.add_parser(
+        "contacts", help="read profile pages for emails and lab links, then rewrite the site"
+    )
+    contacts.add_argument("--budget", type=int, help="people read this time")
+    contacts.set_defaults(func=cmd_contacts)
 
     dismiss = sub.add_parser("dismiss", help="hide an item from now on (local/dismissed.json)")
     dismiss.add_argument("id", help="the item id shown in the site's details")

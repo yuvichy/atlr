@@ -198,6 +198,10 @@ class Busy(Exception):
     """Another expansion is already running."""
 
 
+class Unavailable(Exception):
+    """The runner is off, disabled after failures, or just failed; the message is the note."""
+
+
 class RateLimited(Exception):
     """Too many runner calls lately; ``retry_after`` is in whole seconds."""
 
@@ -405,18 +409,39 @@ class SmartFilters:
         finally:
             self._busy.release()
 
-    def _ask(self, interest: str) -> Expansion:
+    def _call(self, prompt: str) -> str:
+        """One guarded, rate-limited runner call (the caller holds ``_busy``). Raises
+        ``Unavailable`` (with the note to show) when the runner is off or failed, and
+        ``RateLimited``."""
         if not self._guard.available and self._clock() - self._guard_since >= RETRY_AI_AFTER:
             self._guard, self._guard_since = _new_guard(self.runner), self._clock()
         if not self._guard.available:
-            return self._fallback(interest, f"AI expansion unavailable: {self._guard.reason}")
+            raise Unavailable(f"AI expansion unavailable: {self._guard.reason}")
         self._take_rate_slot()
         try:
-            text = self._guard(expand_prompt(interest))
+            return self._guard(prompt)
         except RunnerError as exc:
             if not self._guard.available:
                 self._guard_since = self._clock()
-            return self._fallback(interest, f"AI expansion failed: {exc}")
+            raise Unavailable(f"AI expansion failed: {exc}") from exc
+
+    def run_prompt(self, prompt: str) -> str:
+        """Another feature's runner call through the same bounds (one at a time, the rate
+        window, the failure guard). Raises ``Unavailable``, ``Busy`` or ``RateLimited``."""
+        if self.runner is None:
+            raise Unavailable("AI expansion is off")
+        if not self._busy.acquire(blocking=False):
+            raise Busy("another expansion is running; try again in a moment")
+        try:
+            return self._call(prompt)
+        finally:
+            self._busy.release()
+
+    def _ask(self, interest: str) -> Expansion:
+        try:
+            text = self._call(expand_prompt(interest))
+        except Unavailable as exc:
+            return self._fallback(interest, str(exc))
         raw = parse_terms(text)
         terms = clean_terms(raw, interest) if raw is not None else []
         if len(terms) < 2:

@@ -62,6 +62,7 @@ from atelier.collectors.saved import IngestSummary, ingest
 from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
+from atelier.meaning_search import MEANING_MODEL, MeaningSearch
 from atelier.models import Status
 from atelier.netguard import pinned_transport
 from atelier.normalize import apply_status
@@ -454,7 +455,9 @@ def _inbox_ingest(paths: Paths) -> Callable[[], dict[str, Any]]:
     return run
 
 
-def _expand_runner(args: argparse.Namespace, hooks: Hooks) -> Runner | None:
+def _expand_runner(
+    args: argparse.Namespace, hooks: Hooks, model: str | None = None
+) -> Runner | None:
     """The sandboxed ``claude`` runner for smart-filter expansion, with no tools and its own
     short hard timeout; None (built-in fallback only) with ``--no-ai`` or when ``claude`` is not found."""
     if args.no_ai:
@@ -463,13 +466,20 @@ def _expand_runner(args: argparse.Namespace, hooks: Hooks) -> Runner | None:
     if executable is None:
         return None
     # No tools at all: expansion needs no browsing (--tools "", web tools also denied).
-    return partial(default_runner, executable=executable, timeout=EXPAND_TIMEOUT, tools=())
+    extra = {"model": model} if model else {}
+    return partial(default_runner, executable=executable, timeout=EXPAND_TIMEOUT, tools=(), **extra)
 
 
 def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
     paths = _paths(args)
     store = TrackingStore(paths.tracking, backups=paths.tracking.parent / "backups")
     smart = SmartFilters(paths.tracking.parent / "smart_filters.json", _expand_runner(args, hooks))
+    # Search by meaning asks the small fast model, through its own bounded runner (it never
+    # touches the smart-filter cache: only run_prompt is used).
+    quick = SmartFilters(
+        paths.tracking.parent / "smart_filters.json", _expand_runner(args, hooks, MEANING_MODEL)
+    )
+    meaning = MeaningSearch(quick, paths.tracking.parent / "search_expansions.json")
     try:
         srv = make_server(
             paths.site,
@@ -479,6 +489,7 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
             inbox=Inbox(paths.inbox, ingest=_inbox_ingest(paths)),
             kits_dir=paths.tracking.parent / "applications",
             smart=smart,
+            meaning=meaning,
         )
     except OSError as exc:
         return _err(f"could not listen on 127.0.0.1:{args.port}: {exc}")

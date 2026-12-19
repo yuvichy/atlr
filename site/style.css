@@ -17,7 +17,10 @@
                                                 selected tab's bold text + 2px ink-2 line (v7c) */
   --focus: #e8e4da;    /*  the focused cell or link slot, filled edge to edge (v7c); ink-3 4.52:1,
                            ink-2 6.98, red 5.49, green 5.11, ink 11.15 */
-  --red: #a3302a;      /*  7.0:1  confirmed deadline within 7 days, always with ! */
+  --red: #a3302a;      /*  7.0:1  closing soon / follow-up due (v8), always with words */
+  --red-bg: #f9e4e0;   /*  the red highlight; red on it 5.71:1 */
+  --yellow: #7a5600;   /*  6.65:1  worth a look (v8): ochre text, always with words */
+  --yellow-bg: #faefc8;/*  the yellow highlight; yellow on it 5.78:1 */
   --green: #2c6a3d;    /*  6.6:1  good news, always with ✓ */
   --row-h: 32px;
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
@@ -274,7 +277,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 
 /* REVISE (v6.1) */
 tr.pin-end > td { border-bottom: 1px solid var(--faint); }
-.status-ctl { display: flex; flex-wrap: wrap; gap: 6px; }
+.status-ctl { display: flex; flex-wrap: wrap; gap: 4px; }
 .act.stage.on { border-color: var(--ink-3); color: var(--ink); background: var(--here); font-weight: 600; }
 /* DESIGN.md entry 5: sans for the explanation only (76 vs 65 characters at 1440 under a lens) */
 td.research { font-family: var(--sans); font-size: 13.5px; }
@@ -423,3 +426,29 @@ tr.t2 td.date, tr.t2 td.left { font-weight: 600; }
 
 /* v7b: words for screen readers only (aria-live), e.g. "Starred Ada Lindqvist." */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* v8: the To do page (DESIGN.md v8). Red and yellow are filled labels with words, never a
+   bare colour; captions split the one table into sections. */
+.flag-red, .flag-yellow { display: inline-block; padding: 0 6px; line-height: 20px; font-size: 12px; white-space: nowrap; }
+.flag-red { color: var(--red); background: var(--red-bg); }
+.flag-yellow { color: var(--yellow); background: var(--yellow-bg); }
+.grid td.flag { padding-left: 4px; padding-right: 4px; text-overflow: clip; }
+/* a caption is exactly one row tall, like every row (the geometry test holds all rows equal) */
+tr.sec-cap td { height: var(--row-h); padding-top: 8px; padding-bottom: 2px; border-bottom: 1px solid var(--rule); vertical-align: bottom; }
+.sec-name { color: var(--ink); font-weight: 600; }
+.sec-hint { color: var(--ink-3); font-size: 12px; margin-left: 2ch; }
+td.program .t-why { color: var(--ink-2); font-family: var(--sans); font-size: 13.5px; }
+td.program .t-dept { color: var(--ink-3); }
+.status-ctl .act.stage { padding: 0 0.75ch; }
+td.date.target { color: var(--ink); }
+tr.todo-empty td { color: var(--ink-3); }
+tr.is-done > td, tr.is-done td .cycle-value { color: var(--ink-3); }
+tr.is-done td.program { text-decoration: line-through; text-decoration-color: var(--faint); }
+.kit-q p { margin: 0 0 6px; line-height: 1.55; }
+.kit-q .kit-head { color: var(--ink); font-weight: 600; margin-top: 10px; }
+.kit-q .kit-note { color: var(--ink-3); }
+.kit-q .kit-l1 { padding-left: 2ch; }
+.kit-q .kit-l2, .kit-q .kit-l3 { padding-left: 4ch; }
+.kit-limit { display: block; color: var(--ink-3); font-size: 12px; }
+.kit-need .kit-done { color: var(--ink-3); }
+.no-drafts { margin-top: 16px; }

@@ -69,6 +69,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from atelier.calendar_feed import CALENDAR_PATH, build_calendar
 from atelier.inbox import MAX_UPLOAD, Inbox, UnsupportedType, UploadError
 from atelier.kits import KitError, load_kit
+from atelier.refresh_health import REFRESH_FILE, summarize
 from atelier.smart_filters import MAX_INTEREST, MAX_TERM_CHARS, MAX_TERMS, Busy, RateLimited
 from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.status import empty_status, load_status
@@ -131,6 +132,13 @@ STATIC = {
 }
 API_STATE = "/api/state"
 API_STATUS = "/api/status"
+
+
+def local_now() -> datetime:
+    """The clock for the refresh health line (tests replace it)."""
+    return datetime.now().astimezone()
+
+
 API_INBOX = "/api/inbox"
 API_KIT = "/api/kit"
 API_EXPAND = "/api/expand"
@@ -898,6 +906,8 @@ class _Handler(BaseHTTPRequestHandler):
         """``local/status.json`` as the page shows it (atelier.status), read on every request."""
         path = self.server.status_path
         out = load_status(path) if path is not None else empty_status("missing")
+        if path is not None:
+            out["refresh"] = summarize(path.parent / REFRESH_FILE, local_now())
         self._json(HTTPStatus.OK, out)
 
     def _get_kit(self) -> None:

@@ -18,6 +18,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -63,6 +64,24 @@ def make_client() -> httpx.Client:
         verify=ssl_context(),
         transport=pinned_transport(verify=ssl_context()),
     )
+
+
+class HttpFailure(SourceFailure):
+    """The server answered with an error status (``status``); lets a caller tell a dead page
+    (404, 410) from a blocked or flaky one."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class FetchedPage:
+    """A page read by ``Fetcher.page``: the URL it finally came from (after redirects) and its
+    text (the HTML)."""
+
+    url: str
+    text: str
 
 
 class RobotsDisallowed(SourceFailure):
@@ -231,18 +250,26 @@ class Fetcher:
         browser step, which must honour robots.txt too unless a source overrides it."""
         return self._allowed(name, url)
 
+    def page(
+        self, name: str, url: str, *, allow: Callable[[str], bool] | None = None
+    ) -> FetchedPage:
+        """Like ``text`` but also gives the final URL after redirects, and a failing HTTP
+        status raises ``HttpFailure`` (a ``SourceFailure``) carrying the status."""
+        try:
+            resp = self._fetch(name, url, check_robots=True, allow=allow)
+            resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            raise HttpFailure(f"HTTP {status} for {url}", status) from exc
+        except httpx.HTTPError as exc:
+            raise SourceFailure(f"request failed for {url}: {exc}") from exc
+        except (httpx.InvalidURL, ValueError) as exc:  # a malformed link on a page
+            raise SourceFailure(f"invalid URL {url!r}: {exc}") from exc
+        return FetchedPage(str(resp.request.url), resp.text)
+
     def text(self, name: str, url: str, *, allow: Callable[[str], bool] | None = None) -> str:
         """Page text after robots checks on every hop; raises SourceFailure (or its subclass
         RobotsDisallowed) instead of returning anything for blocked or failed requests and
         for malformed URLs (``httpx.InvalidURL`` is not an ``httpx.HTTPError``). ``allow``, when
         given, must accept the URL and every redirect hop, else nothing more is requested."""
-        try:
-            resp = self._fetch(name, url, check_robots=True, allow=allow)
-            resp.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            raise SourceFailure(f"HTTP {exc.response.status_code} for {url}") from exc
-        except httpx.HTTPError as exc:
-            raise SourceFailure(f"request failed for {url}: {exc}") from exc
-        except (httpx.InvalidURL, ValueError) as exc:  # a malformed link on a page
-            raise SourceFailure(f"invalid URL {url!r}: {exc}") from exc
-        return resp.text
+        return self.page(name, url, allow=allow).text

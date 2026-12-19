@@ -28,6 +28,7 @@
   --shadow: rgba(40, 36, 30, 0.10);   /* under a menu or the note editor */
   --shadow-2: rgba(40, 36, 30, 0.12); /* under a dialog */
   --row-h: 32px;
+  --ring: var(--ink-2); /* the keyboard focus ring: 8.9:1 on white, 7.0 on the cell fill; dark 9.5 / 7.2 */
   --side-w: 184px;     /*  the page sidebar (v8c) */
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
@@ -110,8 +111,16 @@ a:hover { text-decoration-color: var(--ink); }
 .domain { color: var(--ink-3); }
 .nolink { color: var(--ink); }
 
-:focus { outline: none; }
-:focus-visible { outline: none; box-shadow: var(--rule-under); }
+/* v6 focus (DESIGN.md "focus ring"): a real 2px outline in --ring on every keyboard focus,
+   on top of the older tint or underline. Outlines survive forced-colors mode (the browser
+   repaints them in a system colour); the old box-shadow cue did not. */
+:focus:not(:focus-visible) { outline: none; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; box-shadow: var(--rule-under); }
+@media (forced-colors: active) {
+  :focus-visible { outline: 2px solid Highlight; }
+}
+/* no ring for focus the page set itself on load, before any key was pressed (app.js sets data-input) */
+:root:not([data-input]) :focus-visible { outline: none; }
 
 /* ---- v8c: the page sidebar ---------------------------------------------------------- */
 .pages {
@@ -119,7 +128,7 @@ a:hover { text-decoration-color: var(--ink); }
   border-right: 1px solid var(--rule); background: var(--bg); min-height: 0; overflow: auto;
 }
 .side-head { display: flex; flex-direction: column; gap: 0; padding: 10px 14px 8px; }
-.brand { font-weight: 600; }
+.brand { font-weight: 600; font-size: inherit; line-height: inherit; margin: 0; display: inline; } /* an h1 that looks like the old span */
 .side-updated { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .jump-open {
   display: flex; align-items: center; justify-content: space-between; gap: 1ch;
@@ -153,7 +162,7 @@ a:hover { text-decoration-color: var(--ink); }
 .more { padding: 2px 6px; font-size: 15px; line-height: 1; color: var(--ink-2); }
 .search { display: inline-flex; align-items: baseline; gap: 1ch; flex: 0 0 auto; }
 .search input { width: 36ch; background: transparent; border: 0; border-bottom: 1px solid var(--faint); padding: 2px 2px; text-overflow: ellipsis; }
-.search input:focus { border-bottom-color: var(--ink-2); outline: none; }
+.search input:focus { border-bottom-color: var(--ink-2); outline-offset: 0; }
 .search input::placeholder { color: var(--ink-3); }
 
 /* ---- v8c: the message line, laid over the key line at the bottom, fading ------------- */
@@ -180,7 +189,7 @@ a:hover { text-decoration-color: var(--ink); }
   padding: 12px 16px; background: transparent; font-size: 14px;
 }
 #jump-input::placeholder { color: var(--ink-3); }
-#jump-input:focus { outline: none; box-shadow: none; }
+#jump-input:focus { box-shadow: none; outline-offset: -2px; }
 .jump-list { max-height: 50vh; overflow: auto; padding: 4px 0; }
 .jump-opt {
   display: flex; align-items: baseline; gap: 2ch; height: var(--row-h); padding: 0 16px;
@@ -197,7 +206,7 @@ a:hover { text-decoration-color: var(--ink); }
 .plain:hover, .toggle:hover, .menu-btn:hover { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
 /* v7b: toolbar focus is the tab underline: 2px ink-2 under the control, square; a chip also
    takes the tint. The search box already has its own bottom rule. */
-.top .tb:focus, .top .tb:focus-visible { outline: none; box-shadow: var(--rule-under); }
+.top .tb:focus-visible { outline-offset: -2px; box-shadow: var(--rule-under); }
 .top .chip.tb:focus, .top .chip.tb:focus-visible { background: var(--here); }
 .top #search:focus, .top #search:focus-visible { box-shadow: none; }
 
@@ -218,7 +227,7 @@ a:hover { text-decoration-color: var(--ink); }
 /* ---- main: table + detail panel side by side ---------------------------------------- */
 main { flex: 1 1 auto; min-height: 0; display: flex; }
 .views { flex: 1 1 auto; min-width: 0; overflow: auto; padding: 0 16px 24px; scrollbar-gutter: stable; }
-.panel { outline: none; }
+.panel:focus-visible, .detail:focus-visible { outline-offset: -2px; }
 .panel:focus-visible, .detail:focus-visible { box-shadow: none; } /* the row cursor or the rail shows where focus is */
 .keys {
   flex: 0 0 auto; padding: 5px 16px; border-top: 1px solid var(--rule); font-size: 12px;
@@ -339,7 +348,8 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 }
 .opt { padding: 2px 1.5ch; cursor: pointer; white-space: nowrap; }
 .opt.on::before { content: "\2713 "; }
-.opt:focus, .opt:hover { background: var(--here); outline: none; }
+.opt:focus, .opt:hover { background: var(--here); }
+.opt:focus-visible { outline-offset: -2px; }
 .opt:focus { box-shadow: var(--rule-left); }
 .note-editor {
   position: fixed; z-index: 20; width: 44ch; height: 7.5em; padding: 4px 6px; resize: both;
@@ -360,7 +370,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 .field { display: grid; grid-template-columns: 14ch 1fr; align-items: baseline; margin: 0 0 10px; border: 0; padding: 0; }
 .field > span, .field legend { color: var(--ink-3); }
 .field input[type="text"], .field textarea { border: 1px solid var(--rule); border-radius: 3px; background: var(--bg); padding: 3px 6px; width: 100%; }
-.field input[type="text"]:focus, .field textarea:focus { border-color: var(--ink-3); outline: none; }
+.field input[type="text"]:focus, .field textarea:focus { border-color: var(--ink-3); outline-offset: 0; }
 .kinds { display: flex; gap: 2ch; align-items: baseline; }
 .kinds legend { float: left; width: 14ch; padding: 0; }
 .entry-actions { display: flex; gap: 2ch; align-items: baseline; flex-wrap: wrap; margin: 8px 0 0; }
@@ -368,9 +378,9 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 .d-list.hits { list-style: none; padding-left: 0; }
 .d-p.dim { color: var(--ink-3); }
 .strip > .lens-topics:last-of-type { flex: 1 1 0; }
-#help-box:focus, #help-box:focus-visible { outline: none; }
+#help-box:focus-visible { outline-offset: -2px; }
 @media (max-width: 1199px) { #lens-strip .lens-topics { visibility: hidden; } }
-.grid .stop:focus-visible { outline: none; } /* the cell cursor already shows focus; a second ring made it heavy */
+.grid .stop:focus-visible { outline-offset: -2px; } /* the ring sits inside the cell, over the fill */
 
 /* REVISE (v6.1) */
 tr.pin-end > td { border-bottom: 1px solid var(--faint); }
@@ -438,7 +448,7 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
   border-bottom: 1px solid var(--rule); white-space: nowrap;
 }
 .st-meta { font-size: 12px; font-weight: 400; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
-.st-row { outline: none; }
+.st-row:focus-visible { outline-offset: -2px; }
 .st-col .st-row:focus { background: var(--here); box-shadow: var(--rule-left); }
 .st-empty { margin: 8px 10px; color: var(--ink-3); }
 
@@ -459,6 +469,7 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 }
 @keyframes landed-bar { 0%, 30% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
+  .rail-item { transition: none; }
   .st-sec.landed { animation: none; background-color: var(--here); }
   .st-sec.landed::before { animation: none; }
 }
@@ -611,9 +622,9 @@ td.fit.fit-off-topic { font-style: italic; }
 .term-btn .term-x { color: var(--ink-3); }
 .term-btn:hover { border-color: var(--faint); }
 .term-btn:hover .term-x, .term-btn:focus .term-x { color: var(--ink); }
-.term-btn:focus, .term-btn:focus-visible { outline: none; box-shadow: none; border-color: var(--ink-2); background: var(--focus); }
+.term-btn:focus, .term-btn:focus-visible { box-shadow: none; border-color: var(--ink-2); background: var(--focus); }
 #lens-add { flex: 1 0 14ch; min-width: 14ch; border: 0; padding: 1px 2px; background: transparent; }
-#lens-add:focus { outline: none; box-shadow: none; }
+#lens-add:focus { box-shadow: none; }
 .lens-source { margin: 0 0 6px; }
 .lens-source:empty { display: none; }
 .lens-keys { font-size: 12px; }

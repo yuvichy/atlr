@@ -1850,6 +1850,9 @@ def run_one_liners(
     return index
 
 
+LABCRAWL_CHUNK = 60
+
+
 def run_labcrawl(
     paths: Paths,
     env: Env,
@@ -1881,18 +1884,19 @@ def run_labcrawl(
     def get(url: str) -> FetchedPage:
         return fetcher.page("lab-site", url, allow=public_url)
 
-    fresh = labcrawl.crawl_labs(
-        wanted,
-        get,
-        today,
-        gate=gate,
-        workers=workers,
-        ask=env.runner,
-        progress=lambda line: env.log(line),
-    )
-    cache = {**cache, **fresh}
-    done = len(fresh)
-    labcrawl.save_cache(paths.labcrawl, cache)
+    for start in range(0, len(wanted), LABCRAWL_CHUNK):  # saved per chunk: resumable
+        fresh = labcrawl.crawl_labs(
+            wanted[start : start + LABCRAWL_CHUNK],
+            get,
+            today,
+            gate=gate,
+            workers=workers,
+            ask=env.runner,
+            progress=lambda line: env.log(line),
+        )
+        cache = {**cache, **fresh}
+        done += len(fresh)
+        labcrawl.save_cache(paths.labcrawl, cache)
     items = labcrawl.attach(items, cache)
     env.log(f"save state ({done} labs read)")
     save_state(paths.state, items)

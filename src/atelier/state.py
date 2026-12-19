@@ -286,6 +286,9 @@ def contacts_from_json(raw: object) -> Contacts | None:
         raise TypeError("contacts page_read/research_text is not a boolean")
     checked = _opt_text(obj.get("checked"), "contacts checked")
     texts = {k: _opt_text(obj.get(k), f"contacts {k}") for k in _CONTACT_TEXT_FIELDS}
+    for k in ("email_url", "lab_url", "page_url"):  # only web links ever reach the page
+        if texts[k] is not None and urlsplit(texts[k] or "").scheme not in ("http", "https"):
+            texts[k] = None
     return Contacts(
         **texts,
         page_read=page_read,

@@ -61,6 +61,7 @@ from typing import Any, Literal, NamedTuple, Protocol, Self
 from urllib.parse import quote, urlsplit
 
 from atelier.challenge import CHALLENGE_MARK, challenge_page
+from atelier.collectors.programs import trusted
 from atelier.collectors.public import (
     LOGIN_SITES,
     ROBOTS_OVERRIDE_APPROVED,
@@ -251,9 +252,16 @@ def registry_urls(path: Path, *, contacts: Path | None = None) -> frozenset[str]
 CONTACTS_SOURCE = "Contacts"
 
 
+def _queueable(url: object) -> bool:
+    """A profile page the headed browser may open: plain https on uchicago.edu (the page
+    URL comes from scraped directories, so nothing else is ever opened)."""
+    return isinstance(url, str) and trusted(url, frozenset())
+
+
 def contact_pages(path: Path) -> frozenset[str]:
     """Profile pages the contacts cache (``data/contacts.json``) marks bot-walled: the only
-    profile pages the queue may hold. An unreadable cache gives none."""
+    profile pages the queue may hold (https on uchicago.edu only, ``_queueable``). An
+    unreadable cache gives none."""
     try:
         people = json.loads(path.read_text(encoding="utf-8"))["people"]
         urls = {
@@ -263,15 +271,14 @@ def contact_pages(path: Path) -> frozenset[str]:
         }
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return frozenset()
-    return frozenset(
-        u for u in urls if isinstance(u, str) and urlsplit(u).scheme in ("http", "https")
-    )
+    return frozenset(u for u in urls if _queueable(u))
 
 
 def queue_contact_pages(path: Path, urls: Iterable[str], today: date) -> None:
-    """Add bot-walled profile pages to the unblock queue (people-list priority); a page
-    already queued keeps its first_seen. Nothing is written when there are none."""
-    wanted = list(dict.fromkeys(urls))
+    """Add bot-walled profile pages to the unblock queue (people-list priority; only https
+    pages on uchicago.edu, ``_queueable``); a page already queued keeps its first_seen.
+    Nothing is written when there are none."""
+    wanted = [u for u in dict.fromkeys(urls) if _queueable(u)]
     if not wanted:
         return
     try:

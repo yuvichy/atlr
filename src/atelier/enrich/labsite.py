@@ -371,14 +371,19 @@ _ALUMNI = re.compile(
     r"\b(?:alumni|alumnae|former|past|previous|graduated|emeriti)\b", re.IGNORECASE
 )
 _MEMBER_HEAD = re.compile(
-    r"^(?:(?:current|lab|group|research)\s+)*(?:members?|people|team|personnel|"
+    r"^(?:(?:current|lab|group|research|past|former|previous)\s+)*(?:members?|people|team|personnel|"
     r"(?:graduate|grad|ph\.?d\.?|doctoral|masters?|master's|m\.?s\.?)\s+students?|"
     r"students?|postdocs?|post-?doctoral(?:\s+(?:fellows?|researchers?|scholars?))?|"
     r"post-?docs?|research\s+(?:scientists?|associates?|staff|assistants?|fellows?)|staff|"
     r"technicians?|lab\s+managers?|managers?|principal\s+investigators?|"
     r"interns?|researchers?|scientists?|engineers?|fellows?|trainees?|visitors?|"
     r"visiting\s+\w+|collaborators?|affiliates?|associates?|faculty|"
-    r"high\s+school\s+students?|junior\s+researchers?)(?:\s+and\s+\w+(?:\s+\w+)?)?$",
+    r"high\s+school\s+students?|junior\s+researchers?)(?:\s+and\s+\w+(?:\s+\w+){0,2})?$",
+    re.IGNORECASE,
+)
+_ALUMNI_HEAD = re.compile(
+    r"^(?:former|past|previous|alumni)\b[\w ,/&-]{0,70}\b(?:students?|members?|interns?|"
+    r"researchers?|fellows?|postdocs?|visitors?|alumni)$",
     re.IGNORECASE,
 )
 _NOT_CURRENT = re.compile(
@@ -389,6 +394,16 @@ _ROLE_UG = re.compile(
     r"intern)\b|\bcollege\s+student\b",
     re.IGNORECASE,
 )
+_ROLE_WORDS = (
+    r"(?i:undergrad(?:uate)?s?(?:\s+(?:student|researcher|research\s+assistant|intern|trainee))?"
+    r"|(?:B\.?[SA]\.?)\s+(?:student|candidate)|REU(?:\s+student)?|college\s+student)"
+)
+# "(UBC undergraduate)", "Undergraduate Student": the role right after the name, or alone
+_ROLE_AFTER = re.compile(rf"^(?:[A-Z][\w.&-]*\s+){{0,3}}?{_ROLE_WORDS}\b")
+_SINGULAR = re.compile(
+    r"(?i:undergrad(?:uate)?(?:\s+(?:student|researcher|intern|trainee))?)\s*[)\]]?$"
+)
+_ROLE_LABEL = re.compile(rf"^[(\[]?\s*(?:[A-Z][\w.&-]*\s+){{0,3}}?{_ROLE_WORDS}\s*[)\]]?$")
 _PARTICLES = frozenset({"van", "de", "der", "den", "von", "da", "di", "del", "bin", "al", "el"})
 _NOT_NAME = frozenset(
     {
@@ -490,6 +505,8 @@ def name_of(text: str) -> str | None:
             continue
         if low in _NOT_NAME or not _TOKEN.match(token) or any(ch.isdigit() for ch in token):
             return None
+        if token.isupper() and len(token) <= 3 and "." not in token:
+            return None  # "AM Quarry": a site title, not a person
     return " ".join(tokens)
 
 
@@ -518,6 +535,8 @@ def _clean_heading(text: str) -> str:
 
 def _is_heading_text(text: str) -> bool:
     clean = _clean_heading(text)
+    if clean and len(clean) <= 90 and _ALUMNI_HEAD.match(clean):
+        return True  # "Former MSc Students, Interns, Visiting and Undergraduate Students"
     if not clean or len(clean) > 45:
         return False
     return bool(_UG_HEAD.match(clean) or _MEMBER_HEAD.match(clean) or _ALUMNI.fullmatch(clean))
@@ -558,14 +577,14 @@ def _heading_rank(tag: str, text: str) -> int:
     ("Postdocs"), else 0."""
     if len(tag) == 2 and tag[0] == "h" and tag[1] in "123456":
         return int(tag[1])
-    return 7 if tag in _PSEUDO_TAGS and len(text) <= 45 and _is_heading_text(text) else 0
+    return 7 if tag in _PSEUDO_TAGS and len(text) <= 90 and _is_heading_text(text) else 0
 
 
 def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
     """Walk the page in order, tracking the stack of section headings, and collect the people
     listed under them (see ``MemberScan``)."""
     tree = LexborHTMLParser(html)
-    tree.strip_tags(["script", "style", "noscript", "template"], recursive=True)
+    tree.strip_tags(["script", "style", "noscript", "template", "nav", "footer"], recursive=True)
     scan = MemberScan()
     stack: list[tuple[int, str]] = []
     seen: dict[str, set[str]] = {"ug": set(), "alumni": set(), "members": set()}
@@ -573,40 +592,29 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
     shown_alumni: list[str] = []
     last_pseudo = ""
     raw_heading = ""
-    body = tree.body
-    nodes = body.traverse(include_text=False) if body is not None else ()
-    for node in nodes:
-        text = " ".join(node.text(deep=True, separator=" ").split())
-        rank = _heading_rank(node.tag or "", text) if text else 0
-        name = name_of(text) if text else None
-        if rank and not (rank < 7 and name is not None and not _is_heading_text(text)):
-            if rank == 7 and text == last_pseudo:
-                continue  # <p><b>Postdocs</b></p>: the same heading seen twice
-            last_pseudo = text if rank == 7 else ""
-            while stack and (stack[-1][0] >= rank or (rank == 7 and _is_section(stack[-1][1]))):
-                stack.pop()
-            stack.append((rank, _clean_heading(text)))
-            scan.has_member_heading = scan.has_member_heading or _is_heading_text(text)
-            if _UG_HEAD.match(_clean_heading(text)) and not _ALUMNI.search(text):
-                raw_heading = text if not raw_heading or scan.heading is None else raw_heading
-            continue
-        if name is None or not stack or not (rank or _is_item_node(node)):
-            continue
-        heads = [h for _, h in stack]
-        ug_context = any(_UG_HEAD.match(h) for h in heads)
-        member_context = ug_context or any(_MEMBER_HEAD.match(h) for h in heads)
-        alumni = alumni_page or any(_ALUMNI.search(h) for h in heads)
-        role = _ROLE_UG.match(text[len(name) :].lstrip(" ,;:(-\u2013\u2014")) is not None
+    prev: str | None = None
+
+    def record(
+        name: str,
+        text: str,
+        ug_context: bool,
+        alumni: bool,
+        role: bool,
+        *,
+        member_context: bool = True,
+        heads: list[str] | None = None,
+    ) -> None:
         if ug_context or (member_context and role):
             kind = "alumni" if alumni else "ug"
             if name not in seen[kind]:
                 seen[kind].add(name)
                 (scan.undergrad_alumni if alumni else scan.undergrads).append(name)
                 if not alumni and ug_context and scan.heading is None:
-                    scan.heading = raw_heading or next(h for h in heads if _UG_HEAD.match(h))
+                    found = next((h for h in heads or [] if _UG_HEAD.match(h)), None)
+                    scan.heading = raw_heading or found
                 if not alumni and scan.ug_first is None:
                     scan.ug_first = text
-                if not alumni and scan.heading is not None and len(shown) < 6:
+                if not alumni and scan.heading is not None and len(shown) < 1:
                     shown.append(text)
                 if alumni and len(shown_alumni) < 4:
                     shown_alumni.append(text)
@@ -615,17 +623,99 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
         if (
             member_context
             and not alumni
-            and not any(_NOT_CURRENT.search(h) for h in heads)
+            and not any(_NOT_CURRENT.search(h) for h in heads or [])
             and name not in seen["members"]
         ):
             seen["members"].add(name)
             scan.members.append(name)
+
+    body = tree.body
+    nodes = list(body.traverse(include_text=False)) if body is not None else []
+    # a singular "Undergraduate Student" repeated under each name is a role label; once, it is
+    # a section heading
+    singles = sum(
+        1
+        for n in nodes
+        if (t := " ".join(n.text(deep=True, separator=" ").split()))
+        and len(t) <= 40
+        and _ROLE_LABEL.match(t)
+        and _SINGULAR.search(t)
+        and n.tag in _PSEUDO_TAGS | {"li", "td"}
+    )
+    for node in nodes:
+        text = " ".join(node.text(deep=True, separator=" ").split())
+        label = (
+            prev is not None
+            and len(text) <= 40
+            and _ROLE_LABEL.match(text) is not None
+            and (
+                text.startswith(("(", "[")) or (_SINGULAR.search(text) is not None and singles >= 2)
+            )
+        )
+        rank = 0 if label or not text else _heading_rank(node.tag or "", text)
+        name = None if label else (name_of(text) if text else None)
+        if rank and not (rank < 7 and name is not None and not _is_heading_text(text)):
+            if rank == 7 and text == last_pseudo:
+                continue  # <p><b>Postdocs</b></p>: the same heading seen twice
+            last_pseudo = text if rank == 7 else ""
+            while stack and (stack[-1][0] >= rank or (rank == 7 and _is_section(stack[-1][1]))):
+                stack.pop()
+            stack.append((rank, _clean_heading(text)))
+            prev = None
+            scan.has_member_heading = scan.has_member_heading or _is_heading_text(text)
+            if _UG_HEAD.match(_clean_heading(text)) and not _ALUMNI.search(text):
+                raw_heading = text if not raw_heading or scan.heading is None else raw_heading
+            continue
+        if not stack or not (rank or _is_item_node(node)):
+            continue
+        heads = [h for _, h in stack]
+        ug_context = any(_UG_HEAD.match(h) for h in heads)
+        member_context = ug_context or any(_MEMBER_HEAD.match(h) for h in heads)
+        alumni = alumni_page or any(_ALUMNI.search(h) for h in heads)
+        if name is None:
+            # "Ann Lee" in one block and "Undergraduate Student" / "(Undergraduate)" in the next
+            if label and member_context and prev is not None:
+                record(prev, f"{prev} {text}", ug_context, alumni, True)
+            continue
+        prev = name
+        role = _ROLE_AFTER.match(text[len(name) :].lstrip(" ,;:(-\u2013\u2014")) is not None
+        record(name, text, ug_context, alumni, role, member_context=member_context, heads=heads)
     if scan.heading is not None:
         scan.evidence = " ".join([scan.heading, *shown])
     if shown_alumni:
         scan.alumni_evidence = " ".join(shown_alumni)
         scan.alumni_first = shown_alumni[0]
     return scan
+
+
+_DATED = re.compile(
+    r"(?P<name>(?:[A-Z][\w'\u2019-]+|[A-Z]\.)(?: (?:[A-Z][\w'\u2019-]+|[A-Z]\.)){1,3}),\s+(?:[A-Z][\w.&-]*\s+){0,2}"
+    r"(?i:undergrad(?:uate)?|REU(?:\s+student)?)(?:\s+student)?\s+(?P<y1>20\d\d)"
+    r"(?:\s*[-\u2013]\s*(?P<y2>20\d\d|[Pp]resent))?"
+)
+
+
+def has_role(text: str) -> bool:
+    """Whether ``text`` (a list item) names the person's role as undergraduate."""
+    name = name_of(text)
+    return (
+        name is not None
+        and _ROLE_AFTER.match(text[len(name) :].lstrip(" ,;:(-\u2013\u2014")) is not None
+    )
+
+
+def dated_roles(blocks: Iterable[str], *, year: int | None = None) -> list[tuple[bool, str, str]]:
+    """``(current, name, piece)`` for roster pieces like "Pell Quarry, Undergraduate 2018-2021":
+    current when the years run to this year or "present". ``piece`` is verbatim from the
+    block. Only dated pieces are read, so an undated name is left to ``scan_members``."""
+    this_year = year if year is not None else date.today().year
+    out: list[tuple[bool, str, str]] = []
+    for text in blocks:
+        for m in _DATED.finditer(text):
+            end = m.group("y2") or m.group("y1")
+            current = end.lower() == "present" or int(end) >= this_year
+            out.append((current, m.group("name"), m.group(0)))
+    return out
 
 
 # ---- the lab's own words -----------------------------------------------------------------

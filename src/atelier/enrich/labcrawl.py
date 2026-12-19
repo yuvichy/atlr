@@ -54,7 +54,12 @@ from atelier.state import (
 
 MAX_PAGES = 8
 MAX_AGE_DAYS = 30
-MIN_TEXT = 200  # a home page with less visible text than this is a script-only shell
+MIN_TEXT = 500  # no page with more visible text than this: a script-only shell, not read
+_CHALLENGE = re.compile(
+    r"one moment|just a moment|attention required|access denied|checking your browser|"
+    r"are you a human|verify you are|security check|robot",
+    re.IGNORECASE,
+)
 PageGetter = Callable[[str], FetchedPage]
 LabCache = dict[str, LabCrawl]
 
@@ -118,6 +123,9 @@ class Page:
     blocks: tuple[str, ...]
     scan: labsite.MemberScan
     past: bool = False  # an alumni / former-members page: nothing on it is current
+    dated: tuple[
+        tuple[bool, str, str], ...
+    ] = ()  # (current, name, piece) like "Ann, Undergraduate 2025-"
 
 
 @dataclass
@@ -154,13 +162,16 @@ PROBES = (
 
 def _page(fetched: FetchedPage) -> Page:
     past = bool(_PAST_URL.search(urlsplit(fetched.url).path))
+    blocks = tuple(labsite.segments(fetched.text))
+    dated = tuple((c and not past, n, q) for c, n, q in labsite.dated_roles(blocks))
     return Page(
         fetched.url,
         fetched.text,
         labsite.text_of(fetched.text),
-        tuple(labsite.segments(fetched.text)),
+        blocks,
         labsite.scan_members(fetched.text, alumni_page=past),
         past,
+        dated,
     )
 
 
@@ -183,6 +194,8 @@ def crawl_site(get: PageGetter, url: str, *, max_pages: int = MAX_PAGES) -> Site
         home = _page(get(url))
     except SourceFailure as exc:
         return _home_failure(url, exc)
+    if _CHALLENGE.search(labsite.title_of(home.html) or "") and len(home.text) < MIN_TEXT:
+        return Site(url, "blocked", "the site answered with a bot check, not its page")
     scope = labsite.lab_scope(home.url)
     if not labsite.in_scope(scope, home.url):
         return Site(url, "unreachable", "the lab link redirects to an address we do not read")
@@ -225,9 +238,9 @@ def crawl_site(get: PageGetter, url: str, *, max_pages: int = MAX_PAGES) -> Site
         if labsite.in_scope(scope, page.url):
             site.pages.append(page)
             enqueue(page)
-    if len(home.text) < MIN_TEXT and len(site.pages) == 1:
+    if max(len(p.text) for p in site.pages) < MIN_TEXT:
         site.status = "empty"
-        site.error = "the home page has no readable text (a script-only site?)"
+        site.error = "no page has readable text (a script-only site?)"
     return site
 
 
@@ -408,25 +421,41 @@ class _Verdict:
     flags: tuple[str, ...] = ()
 
 
+def _name_quote(first: str | None, heading: str | None) -> str | None:
+    """A name alone says nothing: add the role it was listed under."""
+    if first is None:
+        return None
+    if labsite.has_role(first) or not heading:
+        return first
+    return f"Listed under “{heading}”: {first}"
+
+
 def _listing(pages: Sequence[Page]) -> tuple[int, int, Page | None, str | None]:
     """(current undergraduates listed by name, former ones, first page with a current list,
-    its quote). A heading with nobody named under it is not evidence."""
+    its quote). A heading with nobody named under it is not evidence; a bare name gets its
+    role."""
     now: set[str] = set()
     before: set[str] = set()
     first: Page | None = None
     quote: str | None = None
     for page in pages:
-        now |= set(page.scan.undergrads)
-        before |= set(page.scan.undergrad_alumni)
+        now |= set(page.scan.undergrads) | {n for c, n, _ in page.dated if c}
+        before |= set(page.scan.undergrad_alumni) | {n for c, n, _ in page.dated if not c}
         if first is None and page.scan.evidence and page.scan.undergrads:
             first = page
             quote = _verbatim(page.scan.evidence[: labsite.QUOTE_MAX], page)
-            quote = quote or _verbatim(page.scan.ug_first, page)
+            quote = quote or _name_quote(page.scan.ug_first, page.scan.heading)
+        elif first is None and any(c for c, _, _ in page.dated):
+            first = page
+            quote = next(q for c, _, q in page.dated if c)
     return len(now), len(before), first, quote
 
 
 def _alumni_quote(pages: Sequence[Page]) -> tuple[Page, str | None] | None:
     for page in pages:
+        piece = next((q for c, _, q in page.dated if not c), None)
+        if piece and not page.scan.undergrad_alumni:
+            return page, piece
         if page.scan.undergrad_alumni:
             text = (page.scan.alumni_evidence or "")[: labsite.QUOTE_MAX]
             return page, _verbatim(text, page) or _verbatim(page.scan.alumni_first, page)
@@ -544,10 +573,6 @@ def accuracy_flags(site: Site, person: Person, check: str = "unverified") -> lis
     if site.final_url and registrable_changed(site):
         host = urlsplit(site.final_url).hostname or ""
         flags.append(f"the lab link now redirects to {host}")
-    parts = surnames(person.name)
-    surname = parts[0] if parts else None
-    if surname and not any(x in folded for x in parts) and site.status != "empty":
-        flags.append(f"the lab site never mentions “{surname.title()}”: may be the wrong person")
     host = (urlsplit(site.final_url or site.url).hostname or "").lower()
     if (
         "chicago" not in folded
@@ -626,8 +651,11 @@ def check_lab(site: Site, person: Person, lab_name: str | None) -> str:
         return "unverified"
     home = site.pages[0]
     top = _fold(" ".join(filter(None, (labsite.title_of(home.html), lab_name))))
+    host = (urlsplit(site.final_url or site.url).hostname or "").lower()
+    seen = " ".join(p.text + " " + (labsite.title_of(p.html) or "") for p in site.pages)
+    in_chicago = "chicago" in _fold(seen) or host.endswith("uchicago.edu")
     if any(x in top for x in parts):
-        return "verified"
+        return "verified" if in_chicago else "unverified"
     for page in site.pages:
         for block in page.blocks:
             folded = _fold(block)
@@ -635,10 +663,10 @@ def check_lab(site: Site, person: Person, lab_name: str | None) -> str:
                 at = folded.find(surname)
                 while at >= 0:
                     if _PI_ROLE.search(block[max(0, at - 80) : at + len(surname) + 80]):
-                        return "verified"
+                        return "verified" if in_chicago else "unverified"
                     at = folded.find(surname, at + 1)
     if not any(x in _fold(" ".join(p.text for p in site.pages)) for x in parts):
-        return "mismatch"
+        return "unverified"  # nothing names the person: analyze() withholds the pages
     title = labsite.title_of(home.html) or ""
     if _DEPT.match(title.strip()):
         return "mismatch"
@@ -670,6 +698,20 @@ def analyze(site: Site, person: Person, today: date, *, ask: Runner | None = Non
             lab_check="dead" if site.status == "dead" else "unverified",
         )
     pages = site.pages
+    parts = surnames(person.name)
+    if parts and not any(x in _fold(" ".join(p.text for p in pages)) for x in parts):
+        # the pages never name this person: whatever they say is about someone else's lab
+        why = f"the lab site never names “{parts[0].title()}”: its pages were not used"
+        return LabCrawl(
+            lab_url=site.url,
+            checked=today,
+            status=site.status,
+            signal="unread",
+            pages=len(pages),
+            read=tuple(p.url for p in pages),
+            title=labsite.title_of(pages[0].html),
+            flags=(f"{why} (this may be someone else's lab)",),
+        )
     verdict = _verdict(pages)
     by = "code"
     if verdict.signal == "none found" and ask is not None:

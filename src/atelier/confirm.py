@@ -331,7 +331,9 @@ _BOTH = re.compile(
     r"non-?\s*U\.?S\.?[^.]{0,40}\b(?:are\s+)?(?:eligible|welcome)\b(?![^.]{0,20}\bnot\b)",
     re.IGNORECASE,
 )
-_NEGATED = re.compile(r"\b(?:not|n't|no|never|except|other\s+than)\b", re.IGNORECASE)
+_NEGATED = re.compile(
+    r"\b(?:not|n't|no|never|except|other\s+than|cannot|ineligible|excluded)\b", re.IGNORECASE
+)
 _YEARS_TAG_ALL = "1st–4th years"
 
 
@@ -765,19 +767,33 @@ def apply_readings(
 # ---- the step -----------------------------------------------------------------------------
 
 
+def _hosts_of(urls: Iterable[str]) -> frozenset[str]:
+    found: set[str] = set()
+    for url in urls:
+        with contextlib.suppress(ValueError):  # a malformed URL is never read anyway
+            found.add((urlsplit(url).hostname or "").lower())
+    return frozenset(h for h in found if h)
+
+
 def _page_urls(
     item: Opportunity,
     listing: set[str],
     blocked: frozenset[str],
-    hosts: frozenset[str],
+    source_hosts: frozenset[str],
     curated: Mapping[str, tuple[str, ...]],
 ) -> list[str]:
     """Up to two pages of ``item`` that may be read. A catalogue item is read only at the pages
-    its curated entry lists (``curated``: the entry's url, also_urls and a page-found apply_url):
-    the URLs a merge folded into it from listings, feeds or mail are never fetched. Any other
-    item is read at its own pages. Either way a page is plain https on uchicago.edu or a trusted
-    host (``trusted``), not a listing and not on a blocked host."""
-    candidates = curated.get(item.id, (*item.source_urls, item.apply_url))
+    its curated entry lists (``curated``: the entry's url, also_urls and a page-found apply_url),
+    and only on the hosts of those pages: the URLs a merge folded into it from listings, feeds
+    or mail are never fetched. Any other item is read at its own pages on ``trusted`` hosts only
+    (uchicago.edu or a registry host; a shared publishing host such as docs.google.com is not
+    trusted because a curated apply_url uses it). A page is plain https, not a listing and not on
+    a blocked host."""
+    candidates: tuple[str | None, ...]
+    if item.id in curated:
+        candidates, hosts = curated[item.id], _hosts_of(curated[item.id])
+    else:
+        candidates, hosts = (*item.source_urls, item.apply_url), source_hosts
     urls: list[str] = []
     for url in candidates:
         if not url or url in urls:
@@ -792,17 +808,6 @@ def _page_urls(
             continue
         urls.append(url)
     return urls[:2]
-
-
-def _hosts(curated: Mapping[str, tuple[str, ...]], source_hosts: frozenset[str]) -> frozenset[str]:
-    """The hosts pages may be read from: the registry's, plus those of the curated catalogue
-    entries' own pages (``opportunities.toml``) and nothing found in scraped data."""
-    found: set[str] = set(source_hosts)
-    for urls in curated.values():
-        for url in urls:
-            with contextlib.suppress(ValueError):  # a malformed URL is never read anyway
-                found.add((urlsplit(url).hostname or "").lower())
-    return frozenset(h for h in found if h)
 
 
 def due_for_reading(
@@ -864,7 +869,6 @@ def confirm_pages(
         raise ValueError("budget and max_age cannot be negative")
     listing = {canonical_url(u) for u in listing_urls}
     pages = curated or {}
-    hosts = _hosts(pages, source_hosts)
     ids = {i.id for i in items}
     readings = {k: v for k, v in readings.items() if k in ids}  # no reading of a gone item
     out = dict(readings)
@@ -876,7 +880,7 @@ def confirm_pages(
             timed_out = True
             break
         best: PageReading | None = None
-        for url in _page_urls(item, listing, blocked_hosts, hosts, pages):
+        for url in _page_urls(item, listing, blocked_hosts, source_hosts, pages):
             try:
                 html = fetch(url)
             except SourceFailure:

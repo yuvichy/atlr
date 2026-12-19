@@ -10,7 +10,7 @@ Kits are Markdown files written while preparing applications. They share these h
 Nothing here drafts an answer: the page shows the questions, and the user writes every answer.
 
 Safety: a kit name is one plain ``.md`` file name. It has no slash, no ``..`` and no leading
-dot, and is at most 120 characters. The file is opened with ``O_NOFOLLOW`` and must be a regular
+dot, and is at most 120 characters. The file is opened with ``O_NOFOLLOW | O_NONBLOCK`` and must be a regular
 file of at most ``MAX_KIT_BYTES``. Control and format characters are removed from every string,
 and lists and lines are capped.
 """
@@ -82,7 +82,9 @@ def valid_name(name: str) -> bool:
 
 
 def _read(folder: Path, name: str) -> str:
-    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0)
+    # O_NONBLOCK: a named pipe opens at once (and fails the regular-file check) instead of
+    # blocking a server thread; it changes nothing for a regular file.
+    flags = os.O_RDONLY | os.O_NONBLOCK | getattr(os, "O_NOFOLLOW", 0)
     try:
         fd = os.open(folder / name, flags)
     except FileNotFoundError:

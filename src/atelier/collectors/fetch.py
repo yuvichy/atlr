@@ -155,7 +155,7 @@ class Fetcher:
         for _ in range(MAX_REDIRECTS + 1):
             if allow is not None and not allow(url):
                 raise SourceFailure(f"untrusted page {url} (not fetched)")
-            if check_robots and not self._allowed(name, url):
+            if check_robots and not self._allowed(name, url, allow):
                 raise RobotsDisallowed(f"robots.txt disallows {url}")
             resp = self._get(url)
             if not resp.is_redirect:
@@ -163,13 +163,13 @@ class Fetcher:
             url = urljoin(url, resp.headers["location"])
         raise SourceFailure(f"too many redirects for {url}")
 
-    def _rules(self, url: str) -> tuple[_Robots, bool]:
+    def _rules(self, url: str, allow: Callable[[str], bool] | None = None) -> tuple[_Robots, bool]:
         parts = urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
         if origin not in self._robots:
             try:
                 resp: httpx.Response | None = self._fetch(
-                    origin, f"{origin}/robots.txt", check_robots=False
+                    origin, f"{origin}/robots.txt", check_robots=False, allow=allow
                 )
             except (httpx.HTTPError, SourceFailure):
                 resp = None
@@ -182,8 +182,8 @@ class Fetcher:
             self._robots[origin] = entry
         return self._robots[origin]
 
-    def _allowed(self, name: str, url: str) -> bool:
-        rules, available = self._rules(url)
+    def _allowed(self, name: str, url: str, allow: Callable[[str], bool] | None = None) -> bool:
+        rules, available = self._rules(url, allow)
         parts = urlsplit(url)
         target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
         if rules.allows(target):

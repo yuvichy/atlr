@@ -54,7 +54,11 @@ from atelier.normalize import RECENT_WORKS_CAP
 # ---- names -------------------------------------------------------------------------------
 
 _TITLES = frozenset({"prof", "professor", "dr", "mr", "mrs", "ms"})
-_SUFFIXES = frozenset({"jr", "sr", "phd", "md"})
+# Trailing suffixes and degrees (medical directories list "Name, MD PhD" or "Name, MBBS").
+# Ambiguous ones that are also surnames ("Do", "Ms") are left alone.
+_SUFFIXES = frozenset(
+    {"jr", "sr", "phd", "md", "mbbs", "mph", "msc", "dds", "dmd", "mbchb", "facp", "frcp"}
+)
 
 
 def normalized_name(name: str) -> str:
@@ -65,8 +69,8 @@ def normalized_name(name: str) -> str:
        ("ø", "ł") and non-Latin scripts are kept as they are;
     3. every run of non-word characters (punctuation, hyphens, underscores) becomes one space
        (Unicode-aware, so "王伟" keeps a real key);
-    4. drop leading titles (prof, professor, dr, mr, mrs, ms) and trailing suffixes
-       (jr, sr, phd, md);
+    4. drop leading titles (prof, professor, dr, mr, mrs, ms) and trailing suffixes and degrees
+       (jr, sr, phd, md, mbbs, mph, msc, dds, dmd, mbchb, facp, frcp);
     5. drop single-letter tokens except the first and last (middle initials).
 
     Matching on this key is exact; there is no fuzzy matching, so nicknames ("Ed" vs "Edward")

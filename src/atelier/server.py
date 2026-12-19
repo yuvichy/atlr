@@ -59,13 +59,14 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import UTC, date, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from atelier.calendar_feed import CALENDAR_PATH, build_calendar
 from atelier.inbox import MAX_UPLOAD, Inbox, UnsupportedType, UploadError
 from atelier.kits import KitError, load_kit
 from atelier.smart_filters import MAX_INTEREST, MAX_TERM_CHARS, MAX_TERMS, Busy, RateLimited
@@ -121,6 +122,7 @@ _ISO = re.compile(
 STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
+    "/smart.js": ("smart.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/data.js": ("data.js", "text/javascript; charset=utf-8"),
@@ -132,6 +134,7 @@ API_INBOX = "/api/inbox"
 API_KIT = "/api/kit"
 API_EXPAND = "/api/expand"
 API_SMART = "/api/smart_filters"
+CALENDAR = CALENDAR_PATH
 MAX_EXPAND_BODY = 1024
 EXPAND_BODY_DEADLINE = 10.0  # seconds for the small JSON body
 BUSY_RETRY = 5  # seconds the page waits after a 429 for an expansion already running
@@ -548,6 +551,20 @@ class TrackingStore:
                 p.unlink()
 
 
+def feed_text(data_json: Path, store: TrackingStore, *, now: datetime | None = None) -> str:
+    """The calendar feed for the site data at ``data_json`` (none yet: no events) and the
+    stored tracking state; OSError or ValueError when either file cannot be read."""
+    items: list[dict[str, Any]] = []
+    if data_json.is_file():
+        payload = json.loads(data_json.read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            raise ValueError("data.json is not an object")
+        raw = payload.get("items", [])
+        items = [i for i in raw if isinstance(i, dict)] if isinstance(raw, list) else []
+    text, _ = build_calendar(items, store.read(), now=now or datetime.now(UTC))
+    return text
+
+
 # ---- HTTP ---------------------------------------------------------------------------------------
 
 
@@ -671,6 +688,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == API_SMART:
             self._get_smart()
             return
+        if path == CALENDAR:
+            self._get_calendar()
+            return
         entry = STATIC.get(path)
         file = self.server.site_dir / entry[0] if entry else None
         if entry is None or file is None or not file.is_file():
@@ -679,6 +699,17 @@ class _Handler(BaseHTTPRequestHandler):
         self._send(HTTPStatus.OK, file.read_bytes(), entry[1])
 
     do_HEAD = do_GET
+
+    def _get_calendar(self) -> None:
+        """``GET /calendar.ics``: the deadline feed (``atelier.calendar_feed``), built fresh from
+        ``data.json`` and the tracking file; the same host check as every route."""
+        try:
+            text = feed_text(self.server.site_dir / "data.json", self.server.store)
+        except (OSError, ValueError) as exc:
+            print(f"atelier serve: calendar unavailable: {exc}", file=sys.stderr)
+            self._send(HTTPStatus.INTERNAL_SERVER_ERROR, b"calendar unavailable\n")
+            return
+        self._send(HTTPStatus.OK, text.encode("utf-8"), "text/calendar; charset=utf-8")
 
     def _get_state(self) -> None:
         try:

@@ -22,6 +22,7 @@ from typing import Any
 
 from atelier.appointments import group
 from atelier.models import Coverage, Enrichment, Opportunity
+from atelier.search_index import build_blob
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
 STATIC_FILES = ("index.html", "app.js", "style.css")
@@ -79,6 +80,7 @@ def _item_json(item: Opportunity) -> dict[str, Any]:
     out: dict[str, Any] = _plain(item)
     out["extras"] = extras_json(item.extras)
     out["link_status"] = dict(item.link_status)
+    out["search_blob"] = build_blob(item)
     return out
 
 
@@ -162,7 +164,8 @@ def write_site(
     the UI decides where each one appears. Each item carries its ``departments`` and deep
     ``profile`` (or null) and its ``extras`` (prestige, grants, connections, digest; or null,
     see ``extras_json``) and its ``link_status`` (``{url: status}`` for links the link check
-    found broken, wrong-landing or bot-blocked; ``{}`` otherwise); ``coverage`` lists every
+    found broken, wrong-landing or bot-blocked; ``{}`` otherwise) and its ``search_blob`` (the
+    smart-filter index, ``atelier.search_index.build_blob``); ``coverage`` lists every
     unit swept; ``health`` holds feed-health items such as "N pages need a human click".
     Output is deterministic apart
     from ``generated_at``: keys are sorted, items are ordered by ``_sort_key`` and coverage rows

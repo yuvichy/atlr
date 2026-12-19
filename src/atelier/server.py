@@ -32,6 +32,13 @@ Origin header must be present and ours, ``Sec-Fetch-Site`` (when sent) must be s
 token must match (constant-time), the body must be ``application/octet-stream`` with the name
 in ``X-Atelier-Filename``, and bodies over ``MAX_UPLOAD`` are refused unread.
 
+Smart filters (docs/smart-filters-api.md): ``GET /api/smart_filters`` returns the per-process
+expand token, the cached expansions and the limits; ``POST /api/expand`` takes
+``{"interest": "..."}`` and returns ``{interest, terms, cached, source, note}``. The POST has
+the inbox's checks (Origin present and ours, Sec-Fetch-Site, constant-time token) plus
+``application/json`` only and a ``MAX_EXPAND_BODY`` byte limit; one expansion runs at a time and
+runner calls are rate-limited (both 429 with ``Retry-After``).
+
 The /api/state contract (Task 10e, revisions from the final review I4): GET returns 200 with
 the v2 state, or 204 when there is none yet, and always an ``ETag`` naming the stored revision
 (a hash of the file, so it survives restarts and notices edits by hand). PUT takes the full v2
@@ -46,6 +53,7 @@ import hashlib
 import hmac
 import json
 import re
+import secrets
 import shutil
 import sys
 import threading
@@ -55,13 +63,17 @@ from datetime import date, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
 from atelier.inbox import MAX_UPLOAD, Inbox, UnsupportedType, UploadError
 from atelier.kits import KitError, load_kit
+from atelier.smart_filters import MAX_INTEREST, MAX_TERM_CHARS, MAX_TERMS, Busy, RateLimited
 from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.status import empty_status, load_status
+
+if TYPE_CHECKING:  # pragma: no cover - types only
+    from atelier.smart_filters import SmartFilters
 
 DEFAULT_PORT = 8765
 MAX_BODY = 5 * 1024 * 1024
@@ -90,7 +102,7 @@ RECORD_KEYS = frozenset(
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 MANUAL_KEYS = frozenset({"id", "title", "kind", "url", "added"})
 STATE_KEYS = frozenset({"version", "items", "manual", "lenses"})
-LENS_KEYS = frozenset({"id", "name", "topics"})
+LENS_KEYS = frozenset({"id", "name", "topics", "interest"})
 LENS_LIMITS = {"lenses": 30, "name": 40, "topics": 40, "topic": 60}
 _ISO = re.compile(
     r"\d{4}-\d{2}-\d{2}(T\d{2}:\d{2}(:\d{2}(\.\d{1,6})?)?(Z|[+-]\d{2}:?(?P<off_min>\d{2}))?)?"
@@ -108,6 +120,11 @@ API_STATE = "/api/state"
 API_STATUS = "/api/status"
 API_INBOX = "/api/inbox"
 API_KIT = "/api/kit"
+API_EXPAND = "/api/expand"
+API_SMART = "/api/smart_filters"
+MAX_EXPAND_BODY = 1024
+EXPAND_BODY_DEADLINE = 10.0  # seconds for the small JSON body
+BUSY_RETRY = 5  # seconds the page waits after a 429 for an expansion already running
 _URI_COMPONENT = re.compile(r"(?:[A-Za-z0-9\-_.!~*'()]|%[0-9A-Fa-f]{2}){1,3000}")
 # A Content-Length the server will read: ASCII digits only (str.isdigit also takes "²", and
 # int() refuses more than 4300 digits), at most 9 of them; anything else is a 411.
@@ -255,7 +272,8 @@ def _manual(raw: object) -> str:
 
 def _lenses(raw: object) -> None:
     """The page's lenses (validateLenses in site/app.js): a short list of {id, name, topics}
-    with unique ids, a non-blank name and short text topics."""
+    with unique ids, a non-blank name and short text topics. A smart filter also carries
+    ``interest`` (short text, what the user typed); its ``topics`` are the expanded terms."""
     if not isinstance(raw, list) or len(raw) > LENS_LIMITS["lenses"]:
         raise ValueError("lenses must be a short list")
     ids: set[str] = set()
@@ -274,6 +292,8 @@ def _lenses(raw: object) -> None:
             raise ValueError("lens topics must be a short list")
         for topic in topics:
             _text(topic, LENS_LIMITS["topic"], "topic")
+        if "interest" in lens:
+            _text(lens["interest"], LENS_LIMITS["topic"], "lens interest")
 
 
 def validate_state(raw: object) -> dict[str, Any]:
@@ -491,13 +511,17 @@ class AtelierServer(ThreadingHTTPServer):
         status_path: Path | None = None,
         inbox: Inbox | None = None,
         kits_dir: Path | None = None,
+        smart: "SmartFilters | None" = None,
     ) -> None:
         self.site_dir = site_dir
         self.store = store
         self.status_path = status_path
         self.inbox = inbox
         self.kits_dir = kits_dir
+        self.smart = smart
+        self.smart_token = secrets.token_urlsafe(32)
         self.upload_deadline = UPLOAD_DEADLINE
+        self.expand_deadline = EXPAND_BODY_DEADLINE
         super().__init__(("127.0.0.1", port), _Handler)
 
 
@@ -592,6 +616,9 @@ class _Handler(BaseHTTPRequestHandler):
                 return
             self._json(HTTPStatus.OK, self.server.inbox.listing())
             return
+        if path == API_SMART:
+            self._get_smart()
+            return
         entry = STATIC.get(path)
         file = self.server.site_dir / entry[0] if entry else None
         if entry is None or file is None or not file.is_file():
@@ -637,6 +664,9 @@ class _Handler(BaseHTTPRequestHandler):
         per process and only readable same-origin, and the custom headers and content type
         force a CORS preflight that this server never answers."""
         if not self._guard():
+            return
+        if self._path() == API_EXPAND:
+            self._post_expand()
             return
         if self._path() != API_INBOX:
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
@@ -697,6 +727,88 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"not saved: {exc}"})
             return
         self._json(HTTPStatus.CREATED, result)
+
+    def _get_smart(self) -> None:
+        """``GET /api/smart_filters``: the per-process expand token, the cached expansions and
+        the limits (docs/smart-filters-api.md). Readable same-origin only (no CORS)."""
+        smart = self.server.smart
+        if smart is None:
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+        limits = {"interest": MAX_INTEREST, "terms": MAX_TERMS, "term": MAX_TERM_CHARS}
+        self._json(
+            HTTPStatus.OK,
+            {"token": self.server.smart_token, "expansions": smart.cached(), "limits": limits},
+        )
+
+    def _too_many(self, retry_after: int, message: str) -> None:
+        body = json.dumps({"error": message}, sort_keys=True).encode()
+        self.send_response(HTTPStatus.TOO_MANY_REQUESTS)
+        self.send_header("Retry-After", str(retry_after))
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _post_expand(self) -> None:
+        """``POST /api/expand`` with ``{"interest": "..."}``: the inbox's checks (Origin
+        present and ours, Sec-Fetch-Site same-origin when sent, the per-process token from
+        ``GET /api/smart_filters``), ``application/json`` only, at most ``MAX_EXPAND_BODY``
+        bytes read within ``EXPAND_BODY_DEADLINE``. One expansion at a time and a rate limit
+        (429 with Retry-After); the runner call itself has a hard timeout."""
+        smart = self.server.smart
+        if smart is None:
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+        if not self._same_origin(required=True):
+            self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden origin"})
+            return
+        if not hmac.compare_digest(
+            (self.headers.get("X-Atelier-Token") or "").encode(), self.server.smart_token.encode()
+        ):
+            self._json(HTTPStatus.FORBIDDEN, {"error": "missing or stale token; reload"})
+            return
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "expected application/json"})
+            return
+        length = content_length(self.headers.get("Content-Length"))
+        if length is None:
+            self._send(HTTPStatus.LENGTH_REQUIRED, b"content length required\n")
+            return
+        if length > MAX_EXPAND_BODY:
+            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "body too large"})
+            return
+        data = self._read_body(length, self.server.expand_deadline)
+        try:
+            if data is None or len(data) < length:
+                self.close_connection = True
+                raise ValueError("the body arrived incomplete")
+            body = parse_json(data)
+            if not isinstance(body, dict) or set(body) != {"interest"}:
+                raise ValueError('expected {"interest": "..."}')
+            result = smart.expand(body["interest"])
+        except (ValueError, UnicodeDecodeError) as exc:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        except Busy as exc:
+            self._too_many(BUSY_RETRY, str(exc))
+            return
+        except RateLimited as exc:
+            self._too_many(exc.retry_after, str(exc))
+            return
+        self._json(
+            HTTPStatus.OK,
+            {
+                "interest": result.interest,
+                "terms": result.terms,
+                "cached": result.cached,
+                "source": result.source,
+                "note": result.note,
+            },
+        )
 
     def _get_status(self) -> None:
         """``local/status.json`` as the page shows it (atelier.status), read on every request."""
@@ -783,10 +895,18 @@ def make_server(
     status_path: Path | None = None,
     inbox: Inbox | None = None,
     kits_dir: Path | None = None,
+    smart: "SmartFilters | None" = None,
 ) -> AtelierServer:
     """A server bound to 127.0.0.1:``port`` (0 picks a free port); ``status_path`` is the
     ``local/status.json`` that ``GET /api/status`` reads; ``kits_dir`` the
-    ``local/applications`` folder that ``GET /api/kit`` reads."""
+    ``local/applications`` folder that ``GET /api/kit`` reads; ``smart`` serves the
+    smart-filter routes (``/api/expand``, ``/api/smart_filters``; 404 without it)."""
     return AtelierServer(
-        port, site_dir, store, status_path=status_path, inbox=inbox, kits_dir=kits_dir
+        port,
+        site_dir,
+        store,
+        status_path=status_path,
+        inbox=inbox,
+        kits_dir=kits_dir,
+        smart=smart,
     )

@@ -495,6 +495,8 @@ def _verdict(pages: Sequence[Page]) -> _Verdict:
         page, said = invites[0]
         if refusals:
             flags.append(f"mixed: the lab site also says “{refusals[0][1].quote}”")
+        if listed is not None and listing_quote:  # a named undergraduate beats an open invitation
+            return _Verdict("has undergrads", listing_quote, listed.url, tuple(flags))
         return _Verdict("welcomes", said.quote, page.url, tuple(flags))
     if refusals:
         page, said = refusals[0]
@@ -584,6 +586,12 @@ def _parse_answer(text: str, page: Page) -> _Verdict | None:
     if signal == "has undergrads":  # only a members page can show who is in the lab now
         if page.past or labsite.in_past_section(page.blocks, shown) or _PAST_TENSE.search(shown):
             signal = "past undergrads"
+        elif not (
+            labsite.name_of(shown)
+            or labsite.has_role(shown)
+            or labsite.in_member_list(page.blocks, shown)
+        ):
+            return None  # a sentence about students in general (a study "may guide undergraduates")
         elif not _PEOPLE_URL.search(urlsplit(page.url).path):
             return None
     elif page.past:
@@ -688,6 +696,8 @@ def check_lab(site: Site, person: Person, lab_name: str | None) -> str:
     if any(mentions(top, x) for x in parts):
         return "verified" if sure else "unverified"
     for page in site.pages:
+        if labsite.listed_as_lead(page.blocks, lambda b: full_name_on(_fold(b), person.name)):
+            return "verified" if in_chicago else "unverified"
         for block in page.blocks:
             folded = _fold(block)
             for surname in parts:

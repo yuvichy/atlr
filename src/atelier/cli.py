@@ -6,7 +6,7 @@ check coverage, and install the background jobs.
     atelier browser-login SITE
     atelier unblock [--list] [--json]
     atelier ingest [DIR] [--json]
-    atelier serve [--port N]
+    atelier serve [--port N] [--no-ai] [--claude PATH]
     atelier profile [--budget N]
     atelier dismiss [--undo] ID
     atelier check [--known PATH]
@@ -51,7 +51,7 @@ from atelier.collectors.browser import (
     registry_urls,
     unblock,
 )
-from atelier.collectors.discovery import default_runner
+from atelier.collectors.discovery import Runner, default_runner
 from atelier.collectors.fetch import USER_AGENT
 from atelier.collectors.openalex import load_api_key
 from atelier.collectors.openalex import make_client as openalex_client
@@ -77,6 +77,7 @@ from atelier.pipeline import (
     run_profiles,
 )
 from atelier.server import DEFAULT_PORT, AtelierServer, TrackingStore, make_server
+from atelier.smart_filters import EXPAND_TIMEOUT, SmartFilters
 from atelier.state import load_dismissed, load_state, save_dismissed, save_state
 from atelier.tls import ssl_context
 
@@ -400,9 +401,22 @@ def _inbox_ingest(paths: Paths) -> Callable[[], dict[str, Any]]:
     return run
 
 
+def _expand_runner(args: argparse.Namespace, hooks: Hooks) -> Runner | None:
+    """The sandboxed ``claude`` runner for smart-filter expansion, with no tools and its own
+    short hard timeout; None (built-in fallback only) with ``--no-ai`` or when ``claude`` is not found."""
+    if args.no_ai:
+        return None
+    executable = args.claude or hooks.which("claude")
+    if executable is None:
+        return None
+    # No tools at all: expansion needs no browsing (--tools "", web tools also denied).
+    return partial(default_runner, executable=executable, timeout=EXPAND_TIMEOUT, tools=())
+
+
 def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
     paths = _paths(args)
     store = TrackingStore(paths.tracking, backups=paths.tracking.parent / "backups")
+    smart = SmartFilters(paths.tracking.parent / "smart_filters.json", _expand_runner(args, hooks))
     try:
         srv = make_server(
             paths.site,
@@ -410,6 +424,7 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
             port=args.port,
             status_path=paths.tracking.parent / "status.json",
             inbox=Inbox(paths.inbox, ingest=_inbox_ingest(paths)),
+            smart=smart,
         )
     except OSError as exc:
         return _err(f"could not listen on 127.0.0.1:{args.port}: {exc}")
@@ -599,6 +614,10 @@ def build_parser() -> argparse.ArgumentParser:
 
     serve = sub.add_parser("serve", help="serve the site on 127.0.0.1 with saved tracking")
     serve.add_argument("--port", type=int, default=DEFAULT_PORT)
+    serve.add_argument(
+        "--no-ai", action="store_true", help="smart filters use the built-in synonyms only"
+    )
+    serve.add_argument("--claude", help="path to the claude CLI for smart-filter expansion")
     serve.set_defaults(func=cmd_serve)
 
     inst = sub.add_parser("install", help="launchd jobs (server, daily refresh) and a shortcut")

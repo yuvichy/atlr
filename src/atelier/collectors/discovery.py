@@ -102,20 +102,25 @@ def runner_env() -> dict[str, str]:
     return {k: os.environ[k] for k in ENV_ALLOWLIST if k in os.environ}
 
 
-def runner_command(executable: str = "claude") -> list[str]:
+def runner_command(
+    executable: str = "claude", *, tools: tuple[str, ...] = ALLOWED_TOOLS
+) -> list[str]:
     """argv for one sandboxed print-mode call; the prompt is sent on stdin (it never shows in
-    the process list)."""
+    the process list). ``tools`` are the built-in tools offered at all; ``()`` gives
+    ``--tools ""`` (none, per ``claude --help``), no ``--allowedTools``, and the web tools
+    joined to ``--disallowedTools`` as a second layer."""
+    allow = ["--allowedTools", ",".join(tools)] if tools else []
+    deny = [*DISALLOWED_TOOLS, *(t for t in ALLOWED_TOOLS if t not in tools)]
     return [
         executable,
         "-p",
         "--output-format",
         "json",
         "--tools",
-        ",".join(ALLOWED_TOOLS),
-        "--allowedTools",
-        ",".join(ALLOWED_TOOLS),
+        ",".join(tools),
+        *allow,
         "--disallowedTools",
-        ",".join(DISALLOWED_TOOLS),
+        ",".join(deny),
         "--permission-mode",
         "dontAsk",
         "--permission-prompts",
@@ -168,7 +173,11 @@ def unwrap_envelope(stdout: str) -> str:
 
 
 def default_runner(
-    prompt: str, *, timeout: float = DEFAULT_TIMEOUT, executable: str = "claude"
+    prompt: str,
+    *,
+    timeout: float = DEFAULT_TIMEOUT,
+    executable: str = "claude",
+    tools: tuple[str, ...] = ALLOWED_TOOLS,
 ) -> str:
     """Run the local ``claude`` CLI (the user's subscription; no API key) on ``prompt`` with
     only WebSearch and WebFetch, in a fresh empty temporary directory, with a hard timeout.
@@ -177,7 +186,7 @@ def default_runner(
     with tempfile.TemporaryDirectory(prefix="atelier-ai-", ignore_cleanup_errors=True) as cwd:
         try:
             code, stdout = _run(
-                runner_command(executable),
+                runner_command(executable, tools=tools),
                 cwd=cwd,
                 input=prompt,
                 timeout=timeout,

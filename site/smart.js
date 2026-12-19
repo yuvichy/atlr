@@ -73,21 +73,48 @@
   // Each term with its padded needles, built once per filter (a filter is matched against
   // every row, so this saves recomputing the plural forms 1,700 times).
   function compile(terms) {
-    return uniqueTerms(terms).map((term) => ({
-      term,
-      needles: variants(term).map((f) => " " + f + " "),
-    }));
+    return uniqueTerms(terms).map((term) => {
+      const forms = variants(term);
+      return {
+        term,
+        needles: forms.map((f) => " " + f + " "),
+        // the words each needle needs: a cheap test before the substring search
+        words: forms.map((f) => f.split(" ")),
+      };
+    });
   }
 
+  // The padded texts of a blob and the set of its words, built once per blob object (a blob is
+  // matched against every term of every lens). Blobs are not changed after they are built.
+  const paddedOf = new WeakMap();
+  function padded(blob) {
+    if (!blob || typeof blob !== "object") return { texts: [], words: new Set() };
+    let p = paddedOf.get(blob);
+    if (!p) {
+      p = { texts: [], words: new Set() };
+      for (const key of SOURCES)
+        if (Object.prototype.hasOwnProperty.call(blob, key)) {
+          const text = " " + blob[key] + " ";
+          p.texts.push([key, text]);
+          for (const w of text.split(" ")) p.words.add(w);
+        }
+      paddedOf.set(blob, p);
+    }
+    return p;
+  }
+
+  // A needle can only be in a text if each of its words is a word of the blob, so most needles
+  // are ruled out by set lookups; the ones left get the same substring test as always.
   function matchCompiled(compiledTerms, blob) {
-    const padded = [];
-    for (const key of SOURCES)
-      if (blob && Object.prototype.hasOwnProperty.call(blob, key))
-        padded.push([key, " " + blob[key] + " "]);
+    const { texts, words } = padded(blob);
     const hits = [];
-    for (const { term, needles } of compiledTerms) {
-      const where = padded
-        .filter(([, text]) => needles.some((n) => text.includes(n)))
+    for (const { term, needles, words: need } of compiledTerms) {
+      const live = [];
+      for (let i = 0; i < needles.length; i++)
+        if (need[i].every((w) => words.has(w))) live.push(needles[i]);
+      if (!live.length) continue;
+      const where = texts
+        .filter(([, text]) => live.some((n) => text.includes(n)))
         .map(([key]) => key);
       if (where.length) hits.push({ term, where });
     }

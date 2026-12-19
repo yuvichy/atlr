@@ -736,13 +736,13 @@ td.rating { white-space: nowrap; }
 .td-check:hover { background: var(--focus); }
 .td-check.on { background: var(--ink-3); border-color: var(--ink-3); color: var(--bg); }
 /* today and tomorrow are loud: a tint, bigger type, the countdown in bold, always in words */
-.td-row.lv-t0 { background: var(--red-bg); min-height: 48px; box-shadow: inset 4px 0 0 var(--red); }
-.td-row.lv-t0 .td-name { font-size: 15px; font-weight: 600; }
-.td-row.lv-t0 .td-left { color: var(--red); font-weight: 700; font-size: 14px; }
-.td-row.lv-t1 { background: var(--yellow-bg); min-height: 44px; box-shadow: inset 4px 0 0 var(--yellow); }
-.td-row.lv-t1 .td-name { font-size: 14.5px; font-weight: 600; }
-.td-row.lv-t1 .td-left { color: var(--yellow); font-weight: 700; }
-.td-row.lv-t0:focus-visible, .td-row.lv-t1:focus-visible { box-shadow: inset 4px 0 0 var(--ink); }
+.td-row.lv-urgent { background: var(--red-bg); min-height: 48px; box-shadow: inset 4px 0 0 var(--red); }
+.td-row.lv-urgent .td-name { font-size: 15px; font-weight: 600; }
+.td-row.lv-urgent .td-left { color: var(--red); font-weight: 700; font-size: 14px; }
+.td-row.lv-tomorrow { background: var(--yellow-bg); min-height: 44px; box-shadow: inset 4px 0 0 var(--yellow); }
+.td-row.lv-tomorrow .td-name { font-size: 14.5px; font-weight: 600; }
+.td-row.lv-tomorrow .td-left { color: var(--yellow); font-weight: 700; }
+.td-row.lv-urgent:focus-visible, .td-row.lv-tomorrow:focus-visible { box-shadow: inset 4px 0 0 var(--ink); }
 /* done: struck through and grey, never lighter than --ink-3 (5.7:1 light, 6.4:1 dark; WCAG asks 3:1) */
 .td-row.is-done .td-name, .kit-title.is-done { text-decoration: line-through; color: var(--ink-3); }
 .td-row.is-done .td-left, .td-row.is-done .td-date { color: var(--ink-3); }
@@ -759,8 +759,8 @@ td.rating { white-space: nowrap; }
 .kit-top { display: flex; align-items: center; gap: 12px; margin-top: 6px; }
 .kit-title { font-size: 20px; margin: 0; font-weight: 600; }
 .kit-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; margin: 4px 0 0 30px; }
-.kit-meta .lv-t0 { color: var(--red); font-weight: 700; }
-.kit-meta .lv-t1 { color: var(--yellow); font-weight: 700; }
+.kit-meta .lv-urgent { color: var(--red); font-weight: 700; }
+.kit-meta .lv-tomorrow { color: var(--yellow); font-weight: 700; }
 .kit-keys { margin: 6px 0 0 30px; font-size: 12px; }
 .kit-secs { padding-top: 6px; }
 .kit-sec { margin: 12px 0; padding: 10px 16px 12px; border: 1px solid var(--rule); border-radius: 4px; }

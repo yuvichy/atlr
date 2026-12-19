@@ -5,6 +5,7 @@ The optional ``[fit]`` table makes the fit score adjustable (see ``FitConfig`` a
 """
 
 import math
+import re
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -57,7 +58,27 @@ class FacultyCheck:
 
 
 def _default_outside() -> dict[str, str]:
-    return {"TTIC": "TTIC", "PME CASE members": "Argonne or a partner lab"}
+    return {"TTIC": "TTIC"}
+
+
+def _default_joint() -> dict[str, str]:
+    return {"PME CASE members": "Argonne or partner-lab"}
+
+
+# Places that are another institution when a profile names them as someone's primary home
+# (regular expressions, searched case-sensitively in the named place). UChicago units never
+# match: departments, schools (Booth, Pritzker/PME, Crown, Harris), institutes, UChicago
+# Medicine, MBL; Argonne and Fermilab are UChicago-operated (joint appointments, still core).
+DEFAULT_OTHER_INSTITUTIONS = (
+    r"\bUniversity of (?!Chicago\b)[A-Z]",
+    r"\b[A-Z][\w.&'-]*(?: State)? University\b",
+    r"\bInstitute of Technology\b",
+    r"\bToyota Technological Institute\b|\bTTIC\b",
+    r"\b[A-Z][\w'-]+ College\b",
+    r"\bNational Laborator(?:y|ies)\b",
+    r"\bETH\b|\bMax Planck\b|\bHoward Hughes\b|\bJanelia\b",
+    r"\b(?:Google|Microsoft|Amazon|Meta|IBM|Apple|NVIDIA|OpenAI|DeepMind)\b",
+)
 
 
 @dataclass(frozen=True)
@@ -68,12 +89,20 @@ class FacultyStatus:
       visiting (they sort in a group below core faculty); false marks only "unverified";
     * ``outside_directories``: directory (source) name -> institution, for directories of
       people whose primary appointment is outside UChicago; someone listed only on such
-      directories is marked "elsewhere" (default: TTIC; PME CASE members, Argonne or a partner
-      lab).
+      directories is marked "elsewhere" (default: TTIC);
+    * ``joint_directories``: directory name -> lab, for directories of joint appointees of a
+      UChicago-operated lab; they stay core with a note "<lab> joint appointment" (default:
+      PME CASE members, "Argonne or partner-lab");
+    * ``other_institutions``: regular expressions for another institution; a profile naming
+      a primary home ("primary appointment is at ...") gives "elsewhere" only when the place
+      matches one (default ``DEFAULT_OTHER_INSTITUTIONS``). Any other place (a UChicago unit,
+      an unknown name) never does.
     """
 
     enabled: bool = True
     outside_directories: dict[str, str] = field(default_factory=_default_outside)
+    joint_directories: dict[str, str] = field(default_factory=_default_joint)
+    other_institutions: tuple[str, ...] = DEFAULT_OTHER_INSTITUTIONS
 
 
 @dataclass
@@ -190,14 +219,38 @@ def _faculty_status(value: object) -> FacultyStatus:
     enabled = value.get("enabled", True)
     if not isinstance(enabled, bool):
         raise ValueError("[faculty_status] enabled must be true or false")  # noqa: TRY004
-    outside = value.get("outside_directories", _default_outside())
-    if not isinstance(outside, dict) or not all(
-        isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in outside.items()
-    ):
+    outside = _directory_table(value, "outside_directories", _default_outside(), "institution")
+    joint = _directory_table(value, "joint_directories", _default_joint(), "lab")
+    other = value.get("other_institutions", list(DEFAULT_OTHER_INSTITUTIONS))
+    if not isinstance(other, list) or not all(isinstance(p, str) and _compiles(p) for p in other):
         raise ValueError(
-            "[faculty_status] outside_directories must be a table of directory = institution"
+            "[faculty_status] other_institutions must be a list of regular expressions"
         )
-    return FacultyStatus(enabled=enabled, outside_directories=dict(outside))
+    return FacultyStatus(
+        enabled=enabled,
+        outside_directories=outside,
+        joint_directories=joint,
+        other_institutions=tuple(other),
+    )
+
+
+def _directory_table(
+    value: dict[str, Any], key: str, default: dict[str, str], what: str
+) -> dict[str, str]:
+    table = value.get(key, default)
+    if not isinstance(table, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in table.items()
+    ):
+        raise ValueError(f"[faculty_status] {key} must be a table of directory = {what}")
+    return dict(table)
+
+
+def _compiles(pattern: str) -> bool:
+    try:
+        re.compile(pattern)
+    except re.error:
+        return False
+    return True
 
 
 def load_profile(path: Path) -> Profile:

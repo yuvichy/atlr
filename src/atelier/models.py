@@ -184,9 +184,10 @@ class Opportunity:
     shown: "listed" (name on a UChicago people page), "affiliation" (OpenAlex says UChicago,
     unverified) or "tracked" (kept for the user's tracking, unverified). None for everyone else.
     ``faculty_status`` (people only; ``atelier.appointments``): "core", "elsewhere", "adjunct",
-    "emeritus", "visiting" or "unverified"; non-core people carry a short ``faculty_note``
-    ("primary appointment elsewhere: Westbrook University"). The site pins non-core people
-    in a separate group at the bottom.
+    "emeritus", "visiting", "non_tenure_line" or "unverified"; non-core people carry a short
+    ``faculty_note`` ("primary appointment elsewhere: Westbrook University"), as do core
+    joint appointees ("Argonne joint appointment"). The site pins non-core people in a
+    separate group at the bottom.
     """
 
     id: str

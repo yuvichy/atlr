@@ -78,8 +78,8 @@ func siteColor(light: UInt32, dark: UInt32) -> NSColor {
     }
 }
 
-let paper = siteColor(light: 0xffffff, dark: 0x1e2023)
-let ink = siteColor(light: 0x2b2b2b, dark: 0xe3e5e8)
+let paper = siteColor(light: 0xffffff, dark: 0x202020)
+let ink = siteColor(light: 0x2b2b2b, dark: 0xe5e5e5)
 let ink3 = siteColor(light: 0x666666, dark: 0xa8a398)
 
 /// A calm built-in notice shown when the server cannot be reached. Native views, so it needs

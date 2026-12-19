@@ -145,7 +145,8 @@ class Contacts:
     their name; it is never guessed. ``lab_url`` is their lab or personal site, with
     ``lab_status`` ``LAB_FROM_PAGE`` or ``LAB_FROM_SEARCH``. ``page_url`` is the profile page
     read, ``page_read`` whether it was read successfully (so "nothing found" is real), ``title``
-    their academic title as printed there, ``checked`` the day it was read."""
+    their academic title as printed there, ``research_text`` whether the page describes
+    their research ("research interests", "her lab studies"), ``checked`` the day it was read."""
 
     email: str | None = None
     email_url: str | None = None
@@ -154,6 +155,7 @@ class Contacts:
     page_url: str | None = None
     title: str | None = None
     page_read: bool = False
+    research_text: bool = False
     checked: date | None = None
 
 

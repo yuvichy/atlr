@@ -281,14 +281,15 @@ def contacts_from_json(raw: object) -> Contacts | None:
     if raw is None:
         return None
     obj = _obj(raw, "contacts")
-    page_read = obj.get("page_read", False)
-    if not isinstance(page_read, bool):
-        raise TypeError("contacts page_read is not a boolean")
+    page_read, research = obj.get("page_read", False), obj.get("research_text", False)
+    if not isinstance(page_read, bool) or not isinstance(research, bool):
+        raise TypeError("contacts page_read/research_text is not a boolean")
     checked = _opt_text(obj.get("checked"), "contacts checked")
     texts = {k: _opt_text(obj.get(k), f"contacts {k}") for k in _CONTACT_TEXT_FIELDS}
     return Contacts(
         **texts,
         page_read=page_read,
+        research_text=research,
         checked=None if checked is None else date.fromisoformat(checked),
     )
 

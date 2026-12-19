@@ -186,7 +186,22 @@ def _add(people: dict[int, _Person], raw: object) -> bool:
     return True
 
 
-def _opportunity(person: _Person, today: date) -> Opportunity:
+COMMON_SHARE = 0.05  # a term on more than this share of people is boilerplate ("Address")
+MIN_PEOPLE_FOR_COMMON = 50
+
+
+def _top_terms(person: _Person, frequency: Counter[str], total: int) -> tuple[str, ...]:
+    """The person's most telling terms: boilerplate on more than ``COMMON_SHARE`` of all people
+    is dropped (once there are enough people to tell), then most repeated across their own
+    projects, then rarest overall."""
+    terms = person.terms
+    if total >= MIN_PEOPLE_FOR_COMMON:
+        terms = Counter({t: n for t, n in terms.items() if frequency[t] <= COMMON_SHARE * total})
+    ranked = sorted(terms, key=lambda t: (-terms[t], frequency[t], t))
+    return tuple(ranked[:MAX_TERMS])
+
+
+def _opportunity(person: _Person, today: date, frequency: Counter[str], total: int) -> Opportunity:
     projects = sorted(person.projects.values(), key=lambda p: (-p[0], p[1]))
     depts = tuple(d for d, _ in person.departments.most_common(1))
     item = make_opportunity(
@@ -195,7 +210,7 @@ def _opportunity(person: _Person, today: date) -> Opportunity:
         today=today,
         id=make_id("", key_url=f"https://reporter.nih.gov/person/{person.profile_id}"),
         source_urls=tuple(dict.fromkeys(p[2] for p in projects[:MAX_TITLES])),
-        fields=tuple(t for t, _ in person.terms.most_common(MAX_TERMS)),
+        fields=_top_terms(person, frequency, total),
         recent_works=tuple(dict.fromkeys(p[1] for p in projects))[:MAX_TITLES],
         sources=(SOURCE,),
         origin="reporter",
@@ -245,10 +260,9 @@ def collect_reporter(
         warnings.append(f"{SOURCE}: truncated at {MAX_PAGES * PAGE} of {total} projects")
     if bad:
         warnings.append(f"{SOURCE}: skipped {bad} unusable project record{'s' if bad > 1 else ''}")
-    return [
-        _opportunity(p, today)
-        for p in sorted(people.values(), key=lambda p: normalized_name(p.name))
-    ]
+    ordered = sorted(people.values(), key=lambda p: normalized_name(p.name))
+    frequency = Counter(t for p in ordered for t in p.terms)
+    return [_opportunity(p, today, frequency, len(ordered)) for p in ordered]
 
 
 def by_department(items: Sequence[Opportunity]) -> Counter[str]:

@@ -32,6 +32,9 @@ _NUMERIC_TLD = re.compile(r"\d+|0x[0-9a-f]*")
 _LOCAL_HOSTS = re.compile(r"(?:^|\.)(?:localhost|local|internal|lan|home|arpa)$")
 _NAT64 = ipaddress.ip_network("64:ff9b::/96")  # RFC 6052: the IPv4 address is the last 32 bits
 
+# ::/96 (IPv4-compatible, deprecated: ::127.0.0.1) and 64:ff9b:1::/48 (RFC 8215 local-use NAT64)
+_IPV6_REFUSED = (ipaddress.ip_network("::/96"), ipaddress.ip_network("64:ff9b:1::/48"))
+
 Addresses = Callable[[str], list[str]]
 
 
@@ -40,9 +43,11 @@ def _public_ip(address: str) -> bool:
     (NAT64 64:ff9b::/96, 6to4 2002::/16) is public only when the IPv4 address inside is: the
     wrapped address is what a NAT64 gateway or 6to4 relay connects to. Raises ValueError."""
     ip = ipaddress.ip_address(address)
-    if not ip.is_global:
+    if not ip.is_global or ip.is_multicast:
         return False
     if isinstance(ip, ipaddress.IPv6Address):
+        if any(ip in net for net in _IPV6_REFUSED):
+            return False
         wrapped = ip.sixtofour
         if wrapped is None and ip in _NAT64:
             wrapped = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
@@ -174,6 +179,7 @@ def pinned_transport(**kwargs: typing.Any) -> httpx.HTTPTransport:
     a test fails if a future httpx moves it."""
     transport = httpx.HTTPTransport(**kwargs)
     pool = transport._pool
-    assert isinstance(pool, httpcore.ConnectionPool)
+    if not isinstance(pool, httpcore.ConnectionPool):
+        raise RuntimeError("httpx no longer exposes its httpcore connection pool; cannot pin")  # noqa: TRY004
     pool._network_backend = PinnedBackend()
     return transport

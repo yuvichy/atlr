@@ -13,11 +13,13 @@ size cap, UTF-8 only. A kit that fails any check is left out of the list, never 
 sections and lines are capped here as well.
 """
 
+import json
 import os
 import re
-from datetime import date
+from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from atelier.kits import (
     _CHECK,
@@ -35,7 +37,9 @@ MAX_KITS = 60
 MAX_SECTIONS = 40
 MAX_BLOCKS = 300
 MAX_TEXT = 2000
+MAX_TOTAL_BYTES = 4_000_000
 
+_DUE = re.compile(r"^\s*[-*+]\s+\*\*due:?\*\*:?\s*(.*)$", re.IGNORECASE)
 _DATED = re.compile(r"^(\d{4})-(\d{2})-(\d{2})-")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _ESCAPED = re.compile(r"\\([\\*_`#\[\]()!|-])")
@@ -149,6 +153,38 @@ def _deadline(name: str) -> str | None:
         return None
 
 
+def _chicago() -> tzinfo:
+    try:
+        return ZoneInfo("America/Chicago")
+    except ZoneInfoNotFoundError:
+        return timezone(timedelta(hours=-6))
+
+
+def _due(name: str, glance: list[str]) -> tuple[str | None, bool]:
+    """The instant the kit is due, as ISO 8601 with an offset, and whether the kit said so.
+
+    ``- **Due:** 2026-12-19T18:00-06:00`` in "At a glance" is exact; only its first token is read
+    (text after it is for you). Without a usable one (no line, no offset, not ISO) the filename's
+    day ends at 23:59 Chicago time. No filename date either: no due instant.
+    """
+    for line in glance:
+        m = _DUE.match(line)
+        words = plain(m.group(1)).split() if m else []
+        if not words:
+            continue
+        try:
+            at = datetime.fromisoformat(words[0])
+        except ValueError:
+            continue
+        if at.tzinfo is not None:
+            return at.isoformat(), True
+    day = _deadline(name)
+    if day is None:
+        return None, False
+    d = date.fromisoformat(day)
+    return datetime(d.year, d.month, d.day, 23, 59, tzinfo=_chicago()).isoformat(), False
+
+
 def _note(lines: list[str]) -> str:
     for line in lines:
         m = re.match(r"^\s*[-*+]\s+\*\*deadline:?\*\*:?\s*(.*)$", line, re.IGNORECASE)
@@ -164,11 +200,14 @@ def parse_kit(name: str, text: str) -> dict[str, Any]:
         keyed.setdefault(sec_title.lower(), lines)
     slug = name.removesuffix(".md")
     glance = _find(keyed, "at a glance")
+    due, exact = _due(name, glance)
     return {
         "slug": slug,
         "name": name,
         "title": title or slug,
         "deadline": _deadline(name),
+        "due": due,
+        "due_exact": exact,
         "deadline_note": _note(glance),
         "form_url": _first_url(_find(keyed, "submit steps"))
         or _first_url([ln for ln in glance if "link:" in ln.lower()]),
@@ -179,19 +218,42 @@ def parse_kit(name: str, text: str) -> dict[str, Any]:
     }
 
 
+def _by_name(name: str) -> tuple[bool, str, str]:
+    day = _deadline(name)
+    return (day is None, day or "", name)
+
+
+def _by_due(kit: dict[str, Any]) -> tuple[bool, datetime, str]:
+    due = kit["due"]
+    return (
+        due is None,
+        datetime.fromisoformat(due) if due else datetime.max.replace(tzinfo=UTC),
+        kit["slug"],
+    )
+
+
 def list_kits(folder: Path) -> list[dict[str, Any]]:
-    """Every readable kit in ``folder``, soonest deadline first (undated last)."""
+    """Kits from ``folder``, soonest due first (undated last).
+
+    Which files are read is decided from the names alone (date prefix, then slug), so a folder
+    full of files costs at most ``MAX_KITS`` reads; the whole answer stays under
+    ``MAX_TOTAL_BYTES``.
+    """
     try:
-        names = sorted(os.listdir(folder))
+        names = os.listdir(folder)
     except OSError:
         return []
+    names = sorted((n for n in names if n.lower() != "readme.md" and valid_name(n)), key=_by_name)
     kits: list[dict[str, Any]] = []
-    for name in names:
-        if name.lower() == "readme.md" or not valid_name(name):
-            continue
+    total = 0
+    for name in names[:MAX_KITS]:
         try:
-            kits.append(parse_kit(name, _read(folder, name)))
+            kit = parse_kit(name, _read(folder, name))
         except KitError:
             continue
-    kits.sort(key=lambda k: (k["deadline"] is None, k["deadline"] or "", k["slug"]))
-    return kits[:MAX_KITS]
+        total += len(json.dumps(kit))
+        if total > MAX_TOTAL_BYTES:
+            break
+        kits.append(kit)
+    kits.sort(key=_by_due)
+    return kits

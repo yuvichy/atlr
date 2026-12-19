@@ -94,7 +94,8 @@ def _read(folder: Path, name: str) -> str:
         raise KitError(f"{name} is not a plain file (symbolic links are not followed)") from None
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
+        # one name, ours: a hard link to a file elsewhere or a file another user planted is not a kit
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
             raise KitError(f"{name} is not a plain file (symbolic links are not followed)")
         if info.st_size > MAX_KIT_BYTES:
             raise KitError(f"{name} is too large (over {MAX_KIT_BYTES // 1024} KB)")

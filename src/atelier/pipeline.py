@@ -397,15 +397,30 @@ class GuardedRunner:
 _DROP_HEADERS = ("content-encoding", "content-length", "transfer-encoding")
 
 
-def _read_capped(response: httpx.Response) -> bytes:
-    """The decoded body, read in chunks and refused past MAX_BYTES. It must cap here: this
-    transport reads the body before the Fetcher's own size check ever sees it."""
+# Wall-clock seconds for one response body. httpx's read timeout is per chunk, so a server that
+# trickles bytes never trips it; this total deadline does.
+REQUEST_DEADLINE = 30.0
+
+
+def _read_capped(
+    response: httpx.Response,
+    *,
+    clock: Callable[[], float] = time.monotonic,
+    deadline: float = REQUEST_DEADLINE,
+) -> bytes:
+    """The decoded body, read in chunks and refused past MAX_BYTES or ``deadline`` seconds. It
+    must cap here: this transport reads the body before the Fetcher's own size check ever sees
+    it."""
+    stop = clock() + deadline
     body = bytearray()
     for chunk in response.iter_bytes():
         body += chunk
         if len(body) > MAX_BYTES:
             response.close()
             raise httpx.ReadError(f"response larger than {MAX_BYTES} bytes")
+        if clock() > stop:
+            response.close()
+            raise httpx.ReadTimeout(f"response body took longer than {deadline:.0f} s")
     return bytes(body)
 
 
@@ -413,8 +428,9 @@ class CachingTransport(httpx.BaseTransport):
     """Serves repeated GETs of the same URL from memory for one run (200 responses only), so
     the contact lookup and the profile step do not fetch directory and faculty pages twice."""
 
-    def __init__(self, inner: httpx.BaseTransport) -> None:
+    def __init__(self, inner: httpx.BaseTransport, *, clock: Callable[[], float] = time.monotonic):
         self._inner = inner
+        self._clock = clock
         self._cache: dict[str, tuple[int, list[tuple[str, str]], bytes]] = {}
 
     def handle_request(self, request: httpx.Request) -> httpx.Response:
@@ -423,10 +439,14 @@ class CachingTransport(httpx.BaseTransport):
             status, headers, content = self._cache[key]
             return httpx.Response(status, headers=headers, content=content, request=request)
         response = self._inner.handle_request(request)
-        if request.method != "GET" or response.status_code != 200:
-            return response
-        content = _read_capped(response)
+        # Every body is read under the deadline, including redirects and errors: httpx would
+        # otherwise read those with only its per-chunk timeout.
+        content = _read_capped(response, clock=self._clock)
         headers = [(k, v) for k, v in response.headers.items() if k.lower() not in _DROP_HEADERS]
+        if request.method != "GET" or response.status_code != 200:
+            return httpx.Response(
+                response.status_code, headers=headers, content=content, request=request
+            )
         self._cache[key] = (response.status_code, headers, content)
         return httpx.Response(
             response.status_code, headers=headers, content=content, request=request

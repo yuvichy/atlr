@@ -21,8 +21,25 @@ RESOLVE_TIMEOUT = 5.0
 _getaddrinfo = socket.getaddrinfo  # module-level so tests can stub DNS
 _NUMERIC_TLD = re.compile(r"\d+|0x[0-9a-f]*")
 _LOCAL_HOSTS = re.compile(r"(?:^|\.)(?:localhost|local|internal|lan|home|arpa)$")
+_NAT64 = ipaddress.ip_network("64:ff9b::/96")  # RFC 6052: the IPv4 address is the last 32 bits
 
 Addresses = Callable[[str], list[str]]
+
+
+def _public_ip(address: str) -> bool:
+    """Whether an IP address is on the public internet. An IPv6 address that wraps an IPv4 one
+    (NAT64 64:ff9b::/96, 6to4 2002::/16) is public only when the IPv4 address inside is: the
+    wrapped address is what a NAT64 gateway or 6to4 relay connects to. Raises ValueError."""
+    ip = ipaddress.ip_address(address)
+    if not ip.is_global:
+        return False
+    if isinstance(ip, ipaddress.IPv6Address):
+        wrapped = ip.sixtofour
+        if wrapped is None and ip in _NAT64:
+            wrapped = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
+        if wrapped is not None:
+            return wrapped.is_global
+    return True
 
 
 def public_url(url: str, *, https_only: bool = False, any_port: bool = False) -> bool:
@@ -36,14 +53,14 @@ def public_url(url: str, *, https_only: bool = False, any_port: bool = False) ->
         return False
     host = (parts.hostname or "").lower().rstrip(".")
     schemes = ("https",) if https_only else ("http", "https")
-    if parts.scheme not in schemes or not host or parts.username:
+    if parts.scheme not in schemes or not host or "@" in parts.netloc:  # any userinfo
         return False
     if port is not None and not any_port:
         return False
     if _LOCAL_HOSTS.search(host):
         return False
     try:
-        return ipaddress.ip_address(host).is_global
+        return _public_ip(host)
     except ValueError:
         # A numeric last label is a short IP form the resolver still accepts (127.1).
         return "." in host and not _NUMERIC_TLD.fullmatch(host.rsplit(".", 1)[-1])
@@ -75,7 +92,7 @@ def resolves_public(host: str, *, addresses: Addresses | None = None) -> bool:
         return False
     for raw in found:
         try:
-            if not ipaddress.ip_address(raw.split("%", 1)[0]).is_global:
+            if not _public_ip(raw.split("%", 1)[0]):
                 return False
         except ValueError:
             return False

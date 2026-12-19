@@ -254,7 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func showWindowAction(_ sender: Any?) { showWindow() }
 
-    /// View > People … You (⌘1–⌘7): the page is the site URL's fragment; the site switches
+    /// View > People … You (⌘1–⌘8): the page is the site URL's fragment; the site switches
     /// tabs on hashchange (or reads the fragment when it loads), so no JavaScript bridge.
     @objc func showPage(_ sender: NSMenuItem) {
         guard let page = sender.representedObject as? String,
@@ -611,7 +611,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             item("Delete", #selector(NSText.delete(_:)), ""),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
         ]))
-        let pages = [("People", "people"), ("To do", "deadlines"), ("Starred", "starred"), ("Status", "status"), ("New", "new"), ("Coverage", "coverage"), ("You", "you")]
+        let pages = [("People", "people"), ("To do", "todo"), ("Opportunities", "deadlines"), ("Starred", "starred"), ("Status", "status"), ("New", "new"), ("Coverage", "coverage"), ("You", "you")]
         let pageItems: [NSMenuItem] = pages.enumerated().map { i, page in
             let (title, fragment) = page
             let it = item(title, #selector(showPage(_:)), "\(i + 1)", target: self)

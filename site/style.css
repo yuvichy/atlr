@@ -669,7 +669,7 @@ td.matches .hit-src { flex: 0 0 auto; color: var(--ink-2); white-space: nowrap; 
 .me-src { font-family: var(--mono); font-size: 12px; color: var(--ink-3); white-space: nowrap; }
 .me-acts { display: flex; gap: 1ch; flex: 0 0 auto; }
 .me-acts .copy { font-size: 12px; line-height: 18px; }
-.me-profile { margin: 6px 10px 8px; max-width: 70ch; color: var(--ink); line-height: 1.6; }
+.me-profile { margin: 6px 10px 8px; color: var(--ink); font-family: var(--sans); font-weight: 400; line-height: 1.6; }
 .me-bar { display: flex; align-items: center; gap: 1ch; font-variant-numeric: tabular-nums; }
 .me-bar progress { appearance: none; -webkit-appearance: none; width: 180px; height: 4px; border: 0; background: var(--rule); color: var(--ink-2); }
 .me-bar progress::-webkit-progress-bar { background: var(--rule); }
@@ -678,6 +678,15 @@ td.matches .hit-src { flex: 0 0 auto; color: var(--ink-2); white-space: nowrap; 
 .me-dots { margin-left: 0.5ch; color: var(--ink-3); animation: me-pulse 1.4s ease-in-out infinite; }
 @keyframes me-pulse { 50% { opacity: 0.3; } }
 .me-after b { font-weight: 600; color: var(--ink); }
-td.rating { color: var(--ink); white-space: nowrap; letter-spacing: 0.08em; }
-td.rating.low { color: var(--ink-3); }
+td.rating { white-space: nowrap; }
+/* v13b: three drawn circles, 1.5px ink-2 stroke (8.9:1 light, 9.5 dark; 3:1 needed for a graphic);
+   the weak scores use ink-3 (5.7 light, 6.4 dark). The page's ink tone, never black. */
+.dots { display: inline-flex; gap: 4px; vertical-align: middle; }
+.dot { box-sizing: border-box; width: 10px; height: 10px; border: 1.5px solid var(--ink-2); border-radius: 50%; }
+.dot.on { background: var(--ink-2); }
+.low .dot { border-color: var(--ink-3); }
+.low .dot.on { background: var(--ink-3); }
+.rating-head .dots { margin-right: 0.5ch; }
+.d-p.why { color: var(--ink-2); }
+.you-col .first, .you-col .st-hint, .me-profile { max-width: 72ch; }
 @media (prefers-reduced-motion: reduce) { .me-dots { animation: none; } }

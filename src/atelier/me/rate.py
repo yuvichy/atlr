@@ -30,7 +30,6 @@ from atelier.fit import FitConfig
 from atelier.me.ratings import Busy, Rating, RatingStore
 from atelier.me.text import redact, squash
 from atelier.models import Opportunity, OppType
-from atelier.pipeline import GuardedRunner
 
 RATE_VERSION = 1  # bump when the prompt or scale changes: everyone is rated again
 CHUNK = 10
@@ -278,13 +277,13 @@ def run_rating(
     if not todo:
         log("nothing to rate: every person is up to date")
         return report
-    guards: dict[str, GuardedRunner] = {}
+    runners: dict[str, Runner] = {}
     pending: dict[str, Rating] = {}
 
-    def runner(model: str) -> GuardedRunner:
-        if model not in guards:
-            guards[model] = GuardedRunner(make_runner(model))
-        return guards[model]
+    def runner(model: str) -> Runner:
+        if model not in runners:  # one per model, so a wrapper's failure count is shared
+            runners[model] = make_runner(model)
+        return runners[model]
 
     def work(model: str, chunk: Sequence[Person]) -> dict[str, tuple[int, str]]:
         return rate_chunk(runner(model), profile, fit, chunk)

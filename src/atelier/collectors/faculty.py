@@ -568,12 +568,16 @@ def _is_initials(key: str) -> bool:
     return _initial_signature(key) is not None and len(key.split()[0]) == 1
 
 
+MIN_SHARED_COAUTHORS = 2
+
+
 def _related(
     one: Opportunity, others: list[Opportunity], coauthors: Mapping[str, Collection[str]]
 ) -> bool:
     """Evidence that an initials record ("M. Li") is the same person as ``others`` ("Melisende
-    Li"): a shared work title (OpenAlex often splits one work into versions) or a shared
-    coauthor. Two records listed together on one work are two people: never related."""
+    Li"): a shared work title (OpenAlex often splits one work into versions) or at least
+    ``MIN_SHARED_COAUTHORS`` shared coauthors (one is weak: a big lab's PI co-authors with
+    many people). Two records listed together on one work are two people: never related."""
     mine = set(one.source_urls)
     theirs = {u for o in others for u in o.source_urls}
     if any(t in coauthors.get(m, ()) for m in mine for t in theirs):
@@ -582,7 +586,8 @@ def _related(
     if titles & {" ".join(w.casefold().split()) for o in others for w in o.recent_works}:
         return True
     near = {c for m in mine for c in coauthors.get(m, ())} - mine - theirs
-    return bool(near & {c for t in theirs for c in coauthors.get(t, ())})
+    shared = near & {c for t in theirs for c in coauthors.get(t, ())}
+    return len(shared) >= MIN_SHARED_COAUTHORS
 
 
 def _fold(group: list[Opportunity], previous_ids: Collection[str] = ()) -> Opportunity:

@@ -1897,6 +1897,7 @@ def run_labcrawl(
         cache = {**cache, **fresh}
         done += len(fresh)
         labcrawl.save_cache(paths.labcrawl, cache)
+    labcrawl.save_cache(paths.labcrawl, cache)
     items = labcrawl.attach(items, cache)
     env.log(f"save state ({done} labs read)")
     save_state(paths.state, items)

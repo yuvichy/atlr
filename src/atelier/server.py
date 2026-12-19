@@ -79,7 +79,15 @@ if TYPE_CHECKING:  # pragma: no cover - types only
 DEFAULT_PORT = 8765
 MAX_BODY = 5 * 1024 * 1024
 STATE_VERSION = 2
-LIMITS = {"id": 200, "note": 5000, "title": 300, "url": 2000, "items": 20000, "manual": 500}
+LIMITS = {
+    "id": 200,
+    "note": 5000,
+    "title": 300,
+    "url": 2000,
+    "items": 20000,
+    "manual": 500,
+    "moved": 16,
+}
 LEVELS = ("interested", "emailed", "replied")
 APPS = ("planning", "applied", "interview", "decision")
 KINDS = ("person", "position", "funding", "event", "other")
@@ -98,6 +106,7 @@ RECORD_KEYS = frozenset(
         "done",
         "done_at",
         "due",
+        "moved_from",
     }
 )
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -243,6 +252,12 @@ def _record(raw: object, item_id: str) -> dict[str, Any]:
         _iso(raw["done_at"], "date")
     if "due" in raw and raw["due"] != "":
         _day(raw["due"], "target date")
+    if "moved_from" in raw:
+        moved = raw["moved_from"]
+        if not isinstance(moved, list) or len(moved) > LIMITS["moved"]:
+            raise ValueError("moved_from is not a short list")
+        for old in moved:
+            _key(old, "moved_from id")
     if "dates" in raw:
         dates = raw["dates"]
         if not isinstance(dates, dict):

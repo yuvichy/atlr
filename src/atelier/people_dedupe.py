@@ -12,14 +12,16 @@ Matching (never on a name alone):
   middle initials ignored) with a leading initial dropped when a full given name follows
   ("A. Name Redacted (Quarry)" -> "Name Redacted"). Only records with the same non-empty key are
   compared; "J. Smith" never matches "John Smith".
-* two same-key records are the same person only with *corroboration*: the same email (or the
+* two same-key records are the same person only with a *strong signal*: the same email (or the
   same local part on two uchicago.edu addresses, as departments alias one address), the same
-  canonical profile, lab or contact page, a shared source URL (an OpenAlex author URL), a shared
-  work title, or at least ``MIN_SHARED_FIELDS`` shared topics that are not broad ("machine
-  learning", "statistics", ...).
-* a *conflict* vetoes the merge: emails that do not match, or one directory listing the name
-  with two different links (two people). A group whose members would be joined through a third
-  record but conflict with each other is not merged at all.
+  per-person profile, lab or contact page (a directory's listing page never counts: a name-only
+  entry gets it as its source URL), a shared OpenAlex author URL, or a shared work title.
+  Shared topics alone never merge two records; they are only noted in the report
+  (``MIN_SHARED_FIELDS`` topics that are not broad: "machine learning", "statistics", ...).
+* a *conflict* vetoes the merge: emails that do not match, or both records listed on one
+  directory (the same source) unless they carry the same profile link (a directory listing the
+  name twice means two people). A group whose members would be joined through a third record
+  but conflict with each other is not merged at all.
 
 Pairs with the same key that are not merged are returned as ``ambiguous`` in the report
 (``data/people_ambiguous.json``) so they can be checked by hand.
@@ -32,7 +34,7 @@ become the survivor's ``merged_ids``, so stars, notes and statuses saved under t
 (a not-for-me on a merged id never hides the person: see ``Opportunity.merged_ids``).
 """
 
-from collections.abc import Collection, Iterable
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
@@ -117,11 +119,18 @@ def _same_email(a: str, b: str) -> bool:
     return la == lb and all(d == _UCHICAGO or d.endswith("." + _UCHICAGO) for d in (da, db))
 
 
-def _pages(item: Opportunity) -> set[str]:
-    urls = {item.contact_url, *item.source_urls}
+def _pages(item: Opportunity, listings: Collection[str] = ()) -> set[str]:
+    """The item's own profile, contact and lab pages and OpenAlex author URLs. A directory
+    entry without a profile link has the directory's listing page as its source URL, and
+    ``listings`` names the configured ones: neither is a page of one person."""
+    urls: set[str | None] = {item.contact_url}
+    for u in item.source_urls:
+        if item.contact_url or not item.in_directory or "openalex.org" in u:
+            urls.add(u)
     if item.contacts:
         urls |= {item.contacts.lab_url, item.contacts.page_url}
-    return {canonical_url(u) for u in urls if u}
+    keys = {canonical_url(u) for u in urls if u}
+    return keys - set(listings)
 
 
 def _titles(item: Opportunity) -> set[str]:
@@ -132,29 +141,29 @@ def _topics(item: Opportunity) -> set[str]:
     return {f.casefold().strip() for f in item.fields} - GENERIC_FIELDS
 
 
-def _evidence(a: Opportunity, b: Opportunity) -> str | None:
+def _evidence(a: Opportunity, b: Opportunity, listings: Collection[str] = ()) -> str | None:
+    """The strong signal that two same-key records are one person, if any."""
     if any(_same_email(x, y) for x in _emails(a) for y in _emails(b)):
         return "email"
-    if _pages(a) & _pages(b):
+    if _pages(a, listings) & _pages(b, listings):
         return "page"
     if _titles(a) & _titles(b):
         return "work"
-    if len(_topics(a) & _topics(b)) >= MIN_SHARED_FIELDS:
-        return "topics"
     return None
+
+
+def _same_topics(a: Opportunity, b: Opportunity) -> bool:
+    return len(_topics(a) & _topics(b)) >= MIN_SHARED_FIELDS
 
 
 def _conflict(a: Opportunity, b: Opportunity) -> str | None:
     ea, eb = _emails(a), _emails(b)
     if ea and eb and not any(_same_email(x, y) for x in ea for y in eb):
         return "different emails"
-    if (
-        set(a.sources) & set(b.sources)
-        and a.contact_url
-        and b.contact_url
-        and canonical_url(a.contact_url) != canonical_url(b.contact_url)
-    ):
-        return "one directory lists the name with two different links"
+    if a.in_directory and b.in_directory and set(a.sources) & set(b.sources):
+        ua, ub = a.contact_url, b.contact_url
+        if not (ua and ub and canonical_url(ua) == canonical_url(ub)):
+            return "one directory lists the name twice"
     return None
 
 
@@ -236,7 +245,7 @@ def _fold(group: list[Opportunity], survivor: int) -> Opportunity:
 
 
 def _components(
-    bucket: list[tuple[int, Opportunity]],
+    bucket: list[tuple[int, Opportunity]], listings: Collection[str], apart: Collection[str]
 ) -> tuple[list[list[int]], list[Ambiguous]]:
     """Groups of positions in ``bucket`` that are one person, and the unmerged pairs."""
     parent = list(range(len(bucket)))
@@ -252,11 +261,17 @@ def _components(
         for j in range(i + 1, len(bucket)):
             b = bucket[j][1]
             veto = _conflict(a, b)
-            proof = None if veto else _evidence(a, b)
+            if a.id in apart and b.id in apart:
+                veto = "split after the contacts step read a different email"
+            proof = None if veto else _evidence(a, b, listings)
             if proof:
                 parent[max(find(i), find(j))] = min(find(i), find(j))
             else:
-                reasons[(i, j)] = veto or "same name, no corroboration"
+                reasons[(i, j)] = veto or (
+                    "same name, only topics overlap"
+                    if _same_topics(a, b)
+                    else "same name, no corroboration"
+                )
     groups: dict[int, list[int]] = {}
     for i in range(len(bucket)):
         groups.setdefault(find(i), []).append(i)
@@ -289,10 +304,16 @@ def _components(
 
 
 def dedupe_people(
-    items: list[Opportunity], *, previous_ids: Collection[str] = ()
+    items: list[Opportunity],
+    *,
+    previous_ids: Collection[str] = (),
+    listing_urls: Iterable[str] = (),
+    apart: Collection[str] = (),
 ) -> tuple[list[Opportunity], PeopleReport]:
     """Fold records of one person into one (see the module docstring). Other items and people
-    with an empty name key pass through; a merged person sits where their first record was."""
+    with an empty name key pass through; records whose ids are in ``apart`` (a merge undone by
+    ``split_conflicts``) are never merged with each other; a merged person sits where their first record was."""
+    listings = {canonical_url(u) for u in listing_urls}
     buckets: dict[str, list[tuple[int, Opportunity]]] = {}
     for n, item in enumerate(items):
         key = person_key(item.contact_name or item.title) if item.type is OppType.LAB else ""
@@ -305,7 +326,7 @@ def dedupe_people(
     for bucket in buckets.values():
         if len(bucket) < 2:
             continue
-        groups, unmerged = _components(bucket)
+        groups, unmerged = _components(bucket, listings, apart)
         ambiguous += unmerged
         for members in groups:
             group = [bucket[m] for m in members]
@@ -349,3 +370,49 @@ def save_report(
             ],
         },
     )
+
+
+def split_conflicts(
+    items: list[Opportunity], folded: Mapping[str, list[Opportunity]]
+) -> tuple[list[Opportunity], set[str]]:
+    """Undo merges that later data contradicts. ``folded`` maps a survivor's id to the records
+    folded into it. When the email the contacts step read for the survivor matches none of the
+    addresses another folded record had, the originals come back; the survivor's own original takes
+    the survivor's contacts, research signal and enrichment. Returns the items and the
+    survivors' ids that were split."""
+    split: set[str] = set()
+    out: list[Opportunity] = []
+    for item in items:
+        originals = folded.get(item.id)
+        if originals is None:
+            out.append(item)
+            continue
+        mine = next((o for o in originals if o.id == item.id), None)
+        read = {e for e in (item.contacts.email,) if e} if item.contacts else set()
+        read = {e.strip().casefold() for e in read}
+        # the survivor's own directory address may differ from its page's (an alias): only the
+        # other records' addresses can contradict what the survivor's page says
+        clash = any(
+            (theirs := _emails(o)) and not any(_same_email(r, t) for r in read for t in theirs)
+            for o in originals
+            if o is not mine and read
+        )
+        if not clash:
+            out.append(item)
+            continue
+        split.add(item.id)
+        out += [
+            replace(
+                o,
+                contacts=item.contacts,
+                extras=item.extras,
+                profile=item.profile,
+                research_active=item.research_active,
+                research_evidence=item.research_evidence,
+                faculty_check=item.faculty_check or o.faculty_check,
+            )
+            if o.id == item.id
+            else o
+            for o in originals
+        ]
+    return out, split

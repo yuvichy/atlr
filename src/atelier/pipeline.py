@@ -165,7 +165,13 @@ from atelier.models import (
     from_snapshot,
 )
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
-from atelier.people_dedupe import Merge, PeopleReport, dedupe_people, save_report
+from atelier.people_dedupe import (
+    Merge,
+    PeopleReport,
+    dedupe_people,
+    save_report,
+    split_conflicts,
+)
 from atelier.profile import Profile, Researchers, load_profile
 from atelier.rank import rank, unverified
 from atelier.recommend import LABEL as RECOMMEND_LABEL
@@ -778,6 +784,7 @@ class _Run:
     rate_limited: bool = False
     browser: BrowserPages | None = None
     people_merges: list[Merge] = field(default_factory=list)  # ``dedupe_people`` this run
+    people_groups: dict[str, list[Opportunity]] = field(default_factory=dict)  # survivor: originals
 
     def step(self, name: str) -> None:
         self.env.log(name)
@@ -1204,18 +1211,30 @@ def _check_faculty(run: _Run, previous: list[Opportunity]) -> None:
 def _dedupe_people(run: _Run, previous: list[Opportunity], *, last: bool = False) -> None:
     """Fold records of one cross-listed person into one (``atelier.people_dedupe``). Runs after
     the faculty check (directory data) and again after the contacts step (emails and lab pages,
-    ``last``), which also writes ``data/people_dedupe.json`` and the coverage row."""
-    known = {p.id for p in previous}
+    ``last``): merges the new emails contradict are undone first (``split_conflicts``), then
+    the report (``data/people_dedupe.json``) and the coverage row are written."""
+    known = {i for p in previous for i in (p.id, *p.former_ids)}
+    listings = _listing_urls(run.sources)
+    apart: set[str] = set()
+    if last:
+        run.items, split = split_conflicts(run.items, run.people_groups)
+        apart = {o.id for s in split for o in run.people_groups[s]}
+        run.people_merges = [m for m in run.people_merges if m.survivor not in split]
     items = run.items
+    before = {i.id: i for i in items}
     empty = PeopleReport((), ())
     (run.items, report), _ = _guard(
         "People dedupe",
-        lambda: dedupe_people(items, previous_ids=known),
+        lambda: dedupe_people(items, previous_ids=known, listing_urls=listings, apart=apart),
         (items, empty),
         run.failed,
         run.warnings,
     )
     run.people_merges += report.merges
+    for m in report.merges:
+        run.people_groups[m.survivor] = [
+            o for i in m.ids for o in run.people_groups.get(i, [before[i]])
+        ]
     if not last:
         return
     _guard(

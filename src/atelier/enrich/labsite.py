@@ -418,7 +418,7 @@ _ALUMNI = re.compile(
 )
 _UG_ANY = re.compile(r"undergrad", re.IGNORECASE)
 _MEMBER_HEAD = re.compile(
-    r"^(?:(?:current|lab|group|research|past|former|previous|recent)\s+)*(?:members?|people|team|personnel|"
+    r"^(?:(?:current|lab|group|research|past|former|previous|recent|summer)\s+)*(?:members?|people|team|personnel|"
     r"(?:graduate|grad|ph\.?d\.?|doctoral|masters?|master's|m\.?s\.?)\s+students?|"
     r"students?|postdocs?|post-?doctoral(?:\s+(?:fellows?|researchers?|scholars?))?|"
     r"post-?docs?|research\s+(?:scientists?|associates?|staff|assistants?|fellows?)|staff|"
@@ -644,26 +644,36 @@ _INLINE = re.compile(
 
 
 def _inline_list(html: str, scan: MemberScan) -> None:
-    """ "UNDERGRADUATES Jory Redacted" in one block (a bold label then plain text):
-    the names with their label, unless an alumni heading came earlier."""
-    for block in segments(html):
+    """Undergraduates named outside list items: "UNDERGRADUATES Jory Redacted" in one
+    block (a bold label then plain text), or the label in a block of its own followed by one
+    block per name. Stops at an alumni heading, so nobody from there is counted."""
+    blocks = segments(html)
+    for i, block in enumerate(blocks):
         if len(block.split()) <= 4 and _ALUMNI.search(block):
             return
         m = _INLINE.match(block)
-        if m is None:
+        if m is not None:
+            words = m.group("names").split()
+            names = [" ".join(words[j : j + 2]) for j in range(0, len(words), 2)]
+            if len(words) % 2:
+                names = [" ".join(words)]
+            head = m.group("head")
+        elif _UG_HEAD.match(block):
+            names = []
+            for after in blocks[i + 1 : i + 7]:
+                if name_of(after) != after:
+                    break
+                names.append(after)
+            head = block
+        else:
             continue
-        words = m.group("names").split()
-        if not all(w[0].isupper() for w in words):
+        if not names or any(name_of(n) != n for n in names):
             continue
-        names = [" ".join(words[i : i + 2]) for i in range(0, len(words), 2)]
-        if len(words) % 2:
-            names = [" ".join(words)]
         scan.undergrads.extend(names)
-        scan.ug_first = f"{m.group('head')} {names[0]}"
-        scan.heading = m.group("head")
-        scan.evidence = (
-            block[: QUOTE_MAX + 1].rsplit(" ", 1)[0] if len(block) > QUOTE_MAX else block
-        )
+        scan.ug_first = f"{head} {names[0]}"
+        scan.heading = head
+        shown = " ".join([head, *names])
+        scan.evidence = shown if len(shown) <= QUOTE_MAX else shown[:QUOTE_MAX].rsplit(" ", 1)[0]
         return
 
 
@@ -794,7 +804,7 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
     if scan.heading is not None:
         scan.evidence = " ".join([scan.heading, *shown])
     if not scan.undergrads and not alumni_page:
-        _inline_list(html, scan)
+        _inline_list(tree.html or "", scan)
     if shown_alumni:
         scan.alumni_evidence = " ".join(shown_alumni)
         scan.alumni_first = shown_alumni[0]

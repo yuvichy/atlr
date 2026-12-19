@@ -133,6 +133,13 @@ from atelier.collectors.public import (
     enrich_contacts,
     load_sources,
 )
+from atelier.confirm import (
+    DEFAULT_BUDGET as CONFIRM_BUDGET,
+)
+from atelier.confirm import (
+    DEFAULT_MAX_AGE as CONFIRM_MAX_AGE,
+)
+from atelier.confirm import apply_readings, confirm_pages, load_readings, save_readings
 from atelier.dedupe import fold_cycles, fold_into_catalogue
 from atelier.enrich.connections import apply_connections
 from atelier.enrich.contacts import CONTACTS_FILE, load_contacts, read_contacts, save_contacts
@@ -159,11 +166,13 @@ from atelier.models import (
     LabProfile,
     Opportunity,
     OppType,
+    PageReading,
     SourceFailure,
     Status,
     canonical_url,
     from_snapshot,
 )
+from atelier.netguard import safe_url
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
 from atelier.profile import Profile, Researchers, load_profile
 from atelier.rank import rank, unverified
@@ -300,6 +309,7 @@ class Paths:
     recommend: Path
     fit: Path
     page_checks: Path
+    readings: Path
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -327,6 +337,7 @@ class Paths:
             recommend=root / "recommend.toml",
             fit=root / "fit.toml",
             page_checks=root / "data" / "page_checks.json",
+            readings=root / "data" / "readings.json",
         )
 
 
@@ -685,10 +696,16 @@ def _site_items(
     )
     catalogue = load_opportunities(paths, [], []) if paths.opportunities.exists() else None
     types = catalogue.opp_types if catalogue is not None else DEFAULT_OPP_TYPES
-    linked = _researchers_only(
-        paths, typed(apply_links(items, cache), types), today, failed, warnings
+    no_readings: dict[str, PageReading] = {}
+    readings, _ = _guard(
+        "Page readings",
+        lambda: load_readings(paths.readings, today=today, warnings=warnings),
+        no_readings,
+        failed,
+        warnings,
     )
-    return linked
+    read = apply_readings(apply_links(items, cache), readings, today)
+    return _researchers_only(paths, typed(read, types), today, failed, warnings)
 
 
 def _recommended(
@@ -1837,6 +1854,51 @@ def run_one_liners(
     with run_lock(paths.lock, holder="one-liners"):
         state = load_state(paths.state, today=today, warnings=[])
         index, _ = regenerate_site(paths, state, [], today=today, now=env.now)
+    return index
+
+
+def run_confirm(
+    paths: Paths,
+    env: Env,
+    *,
+    budget: int = CONFIRM_BUDGET,
+    max_age: int = CONFIRM_MAX_AGE,
+    only: str | None = None,
+) -> Path:
+    """``atelier confirm``: re-read the own page of every program (polite fetcher, robots.txt,
+    address guard on every hop), confirm its deadline and who can apply from the page text (code
+    first, then the AI on haiku for what code leaves open; every claim keeps a verbatim quote),
+    cache the readings and regenerate the site. Readings younger than ``max_age`` days are
+    kept; at most ``budget`` pages are read."""
+    warnings: list[str] = []
+    today = env.today
+    items = load_state(paths.state, today=today, warnings=warnings)
+    sources = load_sources(paths.sources)
+    readings = load_readings(paths.readings, today=today, warnings=warnings)
+    ai = GuardedRunner(env.runner)
+    fetcher = Fetcher(env.client, env.delay, sleep=env.sleep)
+    env.log("page re-read")
+    readings = confirm_pages(
+        items,
+        readings,
+        lambda url: fetcher.text("page re-read", url, allow=safe_url),
+        ai if ai.enabled else None,
+        today,
+        listing_urls=_listing_urls(sources),
+        blocked_hosts=blocked_hosts(sources),
+        budget=budget,
+        max_age=max_age,
+        only=only,
+        warnings=warnings,
+        log=env.log,
+        checkpoint=lambda part: save_readings(paths.readings, part),
+    )
+    save_readings(paths.readings, readings)
+    for w in warnings:
+        env.log(f"warning: {w}")
+    env.log("write site")
+    with run_lock(paths.lock, holder="confirm"):
+        index, _ = regenerate_site(paths, items, [], today=today, now=env.now)
     return index
 
 

@@ -59,6 +59,8 @@ from atelier.collectors.openalex import load_api_key
 from atelier.collectors.openalex import make_client as openalex_client
 from atelier.collectors.public import load_sources
 from atelier.collectors.saved import IngestSummary, ingest
+from atelier.confirm import DEFAULT_BUDGET as CONFIRM_BUDGET
+from atelier.confirm import DEFAULT_MAX_AGE as CONFIRM_MAX_AGE
 from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
@@ -74,6 +76,7 @@ from atelier.pipeline import (
     is_due,
     load_last_run,
     regenerate_site,
+    run_confirm,
     run_contacts,
     run_full,
     run_light,
@@ -340,6 +343,29 @@ def cmd_one_liners(args: argparse.Namespace, hooks: Hooks) -> int:
     except ValueError as exc:
         return _err(str(exc))
     print(f"site written: {index}" if index else "nothing to write")
+    return 0
+
+
+def cmd_confirm(args: argparse.Namespace, hooks: Hooks) -> int:
+    """Re-read each program's own page to confirm deadlines and who can apply, then rewrite
+    the site (no other collection)."""
+    paths = _paths(args)
+    try:
+        if not paths.state.exists():
+            return _err("no results yet; run `atelier run` first")
+        env = _env(args, hooks)
+        try:
+            index = run_confirm(
+                paths, env, budget=args.budget, max_age=args.max_age, only=args.only
+            )
+        finally:
+            env.client.close()
+            env.openalex.close()
+    except LockBusy as exc:
+        return _err(f"skipped: {exc}")
+    except ValueError as exc:
+        return _err(str(exc))
+    print(f"site written: {index}")
     return 0
 
 
@@ -703,6 +729,25 @@ def build_parser() -> argparse.ArgumentParser:
     ol.add_argument("--chunk", type=int, default=60, help="people per save")
     ol.add_argument("--limit", type=int, help="stop after about this many new lines")
     ol.set_defaults(func=cmd_one_liners, no_tools=True)
+
+    confirm = sub.add_parser(
+        "confirm",
+        help="re-read each program's page to confirm its deadline and who can apply",
+    )
+    confirm.add_argument("--no-ai", action="store_true", help="code only, no claude step")
+    confirm.add_argument(
+        "--model",
+        type=_model_name,
+        default="haiku",
+        help="claude model alias for the cases code cannot settle (default: %(default)s)",
+    )
+    confirm.add_argument("--claude", help="absolute path of the claude CLI")
+    confirm.add_argument("--budget", type=int, default=CONFIRM_BUDGET, help="pages read this time")
+    confirm.add_argument(
+        "--max-age", type=int, default=CONFIRM_MAX_AGE, help="days before a page is read again"
+    )
+    confirm.add_argument("--only", help="read only the item with this id")
+    confirm.set_defaults(func=cmd_confirm, no_tools=True)
 
     contacts = sub.add_parser(
         "contacts", help="read profile pages for emails and lab links, then rewrite the site"

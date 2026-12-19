@@ -140,9 +140,14 @@ def _window(text: str, span: tuple[int, int], a: int, b: int, limit: int = 300) 
     return text[start:end].strip()
 
 
-def _sentence_at(text: str, a: int, b: int, spans: list[tuple[int, int]]) -> str:
+def _sentence_at(
+    text: str, a: int, b: int, spans: list[tuple[int, int]], *, start: int | None = None
+) -> str:
+    """The sentence holding ``text[a:b]``, beginning at ``start`` when that is inside it."""
     for span in spans:
         if span[0] <= a < span[1]:
+            if start is not None and span[0] < start < span[1]:
+                span = (start, span[1])
             return _window(text, span, a, min(b, span[1]))
     return text[a:b]  # pragma: no cover - the spans tile the text
 
@@ -263,7 +268,10 @@ def scan_deadlines(text: str, today: date) -> Scan:
             if _NOT_DEADLINE.search(around):
                 scan.maybe = True
             else:
-                scan.strong.setdefault(day, _sentence_at(text, start, end, spans))
+                # from the cue on: a heading before it has no sentence end of its own
+                scan.strong.setdefault(
+                    day, _sentence_at(text, cue.start(), end, spans, start=cue.start())
+                )
             break
     for start, end, _ in dates:
         sentence = _sentence_at(text, start, end, spans)
@@ -723,11 +731,14 @@ def confirm_pages(
     only: str | None = None,
     warnings: list[str],
     log: Callable[[str], None] = lambda _m: None,
+    checkpoint: Callable[[dict[str, PageReading]], None] | None = None,
+    checkpoint_every: int = 10,
 ) -> dict[str, PageReading]:
     """``readings`` plus a fresh reading of each due item's own page (at most ``budget``
     items). ``fetch`` returns a page's HTML (and raises ``SourceFailure`` for a page it must not
     or cannot read). The first page that names the item and gives a deadline or an eligibility
-    fact is the reading; items off-topic for their page are skipped."""
+    fact is the reading; items off-topic for their page are skipped. ``checkpoint`` gets the
+    readings so far after every ``checkpoint_every`` new ones (an interruption loses little)."""
     listing = {canonical_url(u) for u in listing_urls}
     out = dict(readings)
     failed = 0
@@ -751,6 +762,8 @@ def confirm_pages(
         if best is not None:
             out[item.id] = best
             log(f"read {item.title[:60]}")
+            if checkpoint is not None and (len(out) - len(readings)) % checkpoint_every == 0:
+                checkpoint(out)
     if failed:
         warnings.append(f"Page re-read: {failed} page{'s' if failed > 1 else ''} could not be read")
     if len(due) > budget:

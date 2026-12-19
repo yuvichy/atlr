@@ -24,7 +24,8 @@ Values (``STATUSES``), decided from data only, first match wins:
   in the same sentence is ignored;
 * "non_tenure_line": the primary role is a lecturer, instructor, research associate,
   clinical, staff scientist or research professional title (often Harris and Medicine
-  directory people who may not run a lab);
+  directory people who may not run a lab), unless the person also holds a plain
+  professorship ("Assistant Professor and Clinical Example Lead");
 * "core": everyone else. A core person with a joint appointment at a UChicago-operated lab
   (Argonne, Fermilab: named as the primary home, in a directory department such as
   "Chicago Quantum Exchange (Argonne)", or on a ``FacultyStatus.joint_directories``
@@ -150,11 +151,13 @@ def _title_status(title: str) -> str | None:
     if not roles:
         return None
     primary = _primary_role(roles)
+    # every plain professorship held: other roles, or "Assistant Professor and Clinical ..."
+    professor = any(_plain_professor(r) for r in [*roles, *re.split(r"\band\b|&", primary)])
     for status, rule in _TITLE_RULES:
         if not rule.search(primary):
             continue
         affiliate = status == ADJUNCT and _AFFILIATE_ONLY.search(primary)
-        if affiliate and any(_plain_professor(r) for r in roles):
+        if (affiliate or status == NON_TENURE_LINE) and professor:
             return None
         return status
     return None

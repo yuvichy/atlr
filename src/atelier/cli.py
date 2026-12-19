@@ -618,6 +618,16 @@ def _ranged(low: int, high: int) -> Callable[[str], int]:
     return parse
 
 
+_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]:-]*")
+
+
+def _model_name(value: str) -> str:
+    """A claude model alias or id; anything else (a leading dash would read as a flag) is refused."""
+    if not _MODEL.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"not a model alias or id: {value!r}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="atelier", description=__doc__.split("\n\n")[0])
     parser.add_argument(
@@ -678,7 +688,11 @@ def build_parser() -> argparse.ArgumentParser:
     profile.set_defaults(func=cmd_profile)
 
     ol = sub.add_parser("one-liners", help="fill missing one-liners only, saving as it goes")
-    ol.add_argument("--model", help="claude model alias for this step (default: the CLI default)")
+    ol.add_argument(
+        "--model",
+        type=_model_name,
+        help="claude model alias for this step (default: the CLI default)",
+    )
     ol.add_argument("--claude", help="absolute path of the claude CLI")
     ol.add_argument(
         "--thin-min-works",

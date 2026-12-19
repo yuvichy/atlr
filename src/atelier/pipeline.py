@@ -156,6 +156,7 @@ from atelier.fit import annotate as annotate_fit
 from atelier.links import LinkCache, apply_links, check_links, load_links, save_links
 from atelier.models import (
     Coverage,
+    LabProfile,
     Opportunity,
     OppType,
     SourceFailure,
@@ -1779,20 +1780,32 @@ def run_one_liners(
             ai, part, cache, budget=chunk, thin_min_works=thin_min_works, warnings=warnings
         )
         changed = {pid: p for pid, p in new.items() if cache.get(pid) != p}
+        loaded = cache
         cache = new
         if not changed:
             continue
         done += len(changed)
         changed_any = True
         with run_lock(paths.lock, holder="one-liners"):
+            # A concurrent run may have written fresher profiles since ours were loaded: add
+            # only the one-liner fields to the on-disk profile, and skip anyone whose
+            # on-disk profile is no longer the one the line was written from.
             disk = load_profiles(paths.profiles, warnings=[], today=today)
-            disk.update(changed)
+            merged: dict[str, LabProfile] = {}
+            for pid, mine in changed.items():
+                theirs = disk.get(pid)
+                if theirs != loaded.get(pid):
+                    continue
+                merged[pid] = (
+                    mine
+                    if theirs is None
+                    else replace(theirs, one_liner=mine.one_liner, one_liner_key=mine.one_liner_key)
+                )
+            disk.update(merged)
             save_profiles(paths.profiles, disk)
             state = load_state(paths.state, today=today, warnings=[])
             state = [
-                replace(i, profile=changed[i.id])
-                if i.type is OppType.LAB and i.id in changed
-                else i
+                replace(i, profile=merged[i.id]) if i.type is OppType.LAB and i.id in merged else i
                 for i in state
             ]
             save_state(paths.state, state)

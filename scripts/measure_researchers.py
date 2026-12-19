@@ -77,14 +77,24 @@ def main() -> int:
 
     cache = load_contacts(args.out, today=today, warnings=warnings)
     fetcher = Fetcher(make_client(), args.delay)
+    # Saved every 25 pages and every 50 OpenAlex lookups: an interrupted run loses little,
+    # and a re-run skips what is already fresh in the cache.
     found, cache, blocked = read_contacts(
-        fetcher, people, cache, today, config=config, warnings=warnings
+        fetcher,
+        people,
+        cache,
+        today,
+        config=config,
+        warnings=warnings,
+        checkpoint=lambda partial: save_contacts(args.out, partial),
     )
     save_contacts(args.out, cache)
     key = load_api_key(args.main / "local" / "openalex_key", warnings=warnings)
     with openalex_client(key) as client:
-        cache = lookup_works(client, found, cache, config, today, warnings=warnings)
-    save_contacts(args.out, cache)
+        for start in range(0, len(found), 50):
+            chunk = found[start : start + 50]
+            cache = lookup_works(client, chunk, cache, config, today, warnings=warnings)
+            save_contacts(args.out, cache)
     marked = mark_research(found, cache, config, today)
     tracked = tracked_ids(args.main / "local" / "tracking.json", warnings)
     kept, moved = researchers_only(marked, tracked, config, warnings)
@@ -143,4 +153,3 @@ def main() -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
-

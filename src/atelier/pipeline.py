@@ -98,7 +98,7 @@ from atelier.collectors.discovery import (
     extract_from_page,
 )
 from atelier.collectors.faculty import collect_faculty, link_publications
-from atelier.collectors.fetch import DEFAULT_DELAY, Fetcher, page_text
+from atelier.collectors.fetch import DEFAULT_DELAY, MAX_BYTES, Fetcher, page_text
 from atelier.collectors.inbox import InboxMessage, inbox_source, mark_seen, read_inbox
 from atelier.collectors.listings import attach_listed_people
 from atelier.collectors.openalex import (
@@ -396,6 +396,18 @@ class GuardedRunner:
 _DROP_HEADERS = ("content-encoding", "content-length", "transfer-encoding")
 
 
+def _read_capped(response: httpx.Response) -> bytes:
+    """The decoded body, read in chunks and refused past MAX_BYTES. It must cap here: this
+    transport reads the body before the Fetcher's own size check ever sees it."""
+    body = bytearray()
+    for chunk in response.iter_bytes():
+        body += chunk
+        if len(body) > MAX_BYTES:
+            response.close()
+            raise httpx.ReadError(f"response larger than {MAX_BYTES} bytes")
+    return bytes(body)
+
+
 class CachingTransport(httpx.BaseTransport):
     """Serves repeated GETs of the same URL from memory for one run (200 responses only), so
     the contact lookup and the profile step do not fetch directory and faculty pages twice."""
@@ -412,7 +424,7 @@ class CachingTransport(httpx.BaseTransport):
         response = self._inner.handle_request(request)
         if request.method != "GET" or response.status_code != 200:
             return response
-        content = response.read()
+        content = _read_capped(response)
         headers = [(k, v) for k, v in response.headers.items() if k.lower() not in _DROP_HEADERS]
         self._cache[key] = (response.status_code, headers, content)
         return httpx.Response(

@@ -24,6 +24,7 @@ import httpx
 from selectolax.lexbor import LexborHTMLParser
 
 from atelier.models import SourceFailure
+from atelier.netguard import public_url
 from atelier.tls import ssl_context
 
 USER_AGENT = "research-atelier/0.1"
@@ -119,6 +120,16 @@ def _compile(pattern: str) -> re.Pattern[str]:
     return re.compile(regex + (r"\Z" if anchored else ""))
 
 
+def _static_guard(url: str) -> bool:
+    """The static address guard for callers that pass no ``allow``. A malformed URL passes, so
+    ``_get`` reports it as an invalid URL (it is never sent)."""
+    try:
+        urlsplit(url)
+    except ValueError:
+        return True
+    return public_url(url)
+
+
 class Fetcher:
     """Polite fetching: per-host robots.txt cache, spacing between requests, generic UA.
 
@@ -171,10 +182,13 @@ class Fetcher:
         check_robots: bool,
         allow: Callable[[str], bool] | None = None,
     ) -> httpx.Response:
+        # Every hop is checked. Callers that pass no ``allow`` still get the static address
+        # guard (no loopback, link-local or private targets), so a redirect cannot reach them.
+        check = allow if allow is not None else _static_guard
         for _ in range(MAX_REDIRECTS + 1):
-            if allow is not None and not allow(url):
+            if not check(url):
                 raise SourceFailure(f"untrusted page {url} (not fetched)")
-            if check_robots and not self._allowed(name, url, allow):
+            if check_robots and not self._allowed(name, url, check):
                 raise RobotsDisallowed(f"robots.txt disallows {url}")
             resp = self._get(url)
             if not resp.is_redirect:

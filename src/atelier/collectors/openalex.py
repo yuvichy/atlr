@@ -664,8 +664,6 @@ def recent_work_counts(
         ]
         if mine:
             out[key] = sum(_recent(r, since_year) for r in mine)
-        elif not found:
-            out[key] = 0
     if errors:
         stop = "; stopped after the rate limit" if limited else ""
         warnings.append(

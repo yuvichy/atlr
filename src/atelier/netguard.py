@@ -4,9 +4,10 @@ machine and network (loopback, link-local such as cloud metadata, private LAN ra
 ``public_url`` is the static check (scheme, credentials, port, local names, IP literals and
 short IP forms). ``safe_url`` adds a DNS check: every address the host resolves to must be
 public, so a public-looking name pointing at 127.0.0.1 or 10.x is refused too. A name that does
-not resolve passes, and the request itself then reports the DNS failure. Limitation: the
-request resolves the name again, so a DNS-rebinding server could still answer differently the
-second time.
+not resolve (or whose lookup times out) is refused: a slow or failing first lookup must not let a
+second lookup answer with a private address. Limitation: the request resolves the name again, so
+a DNS-rebinding server could still answer differently the second time; pinning the connection to
+the checked address would close that gap.
 """
 
 import ipaddress
@@ -68,8 +69,11 @@ def host_addresses(host: str) -> list[str]:
 
 def resolves_public(host: str, *, addresses: Addresses | None = None) -> bool:
     """Whether every address of ``host`` is on the public internet (an unparsable one is not).
-    True when it does not resolve: the request then fails on its own."""
-    for raw in (addresses or host_addresses)(host):
+    False when nothing resolves: the request is refused rather than retried by the client."""
+    found = (addresses or host_addresses)(host)
+    if not found:
+        return False
+    for raw in found:
         try:
             if not ipaddress.ip_address(raw.split("%", 1)[0]).is_global:
                 return False

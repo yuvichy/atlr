@@ -41,8 +41,8 @@ from atelier.dedupe import (
     _hosts,
     _urls,
 )
-from atelier.models import DeadlineKind, Opportunity, OppType
-from atelier.normalize import merge_duplicates
+from atelier.models import DeadlineClaim, DeadlineKind, Opportunity, OppType
+from atelier.normalize import claims_of, merge_duplicates
 from atelier.state import atomic_write_json
 
 MERGED_CAP = 32
@@ -187,6 +187,29 @@ def _components(count: int, pairs: Iterable[tuple[int, int]]) -> list[list[int]]
     return [g for g in groups.values() if len(g) > 1]
 
 
+def _keep_deadlines(merged: Opportunity, group: list[Opportunity], today: date) -> Opportunity:
+    """``merged`` with every distinct dated deadline of the group kept as a claim, labelled by
+    the quote or else the title of the listing it came from (``merge_duplicates`` keeps one
+    claim per source page, so a page listing a priority and a final date would lose one). The
+    earliest upcoming date is shown, unconfirmed; one agreed date leaves no claims."""
+    found: dict[date, DeadlineClaim] = {}
+    for member in group:
+        for c in claims_of(member):
+            label = c.quote or member.title
+            found.setdefault(c.deadline, replace(c, quote=label))
+    if len(found) < 2:
+        return merged
+    ordered = tuple(found[d] for d in sorted(found))
+    shown = next((c for c in ordered if c.deadline >= today), ordered[0])
+    return replace(
+        merged,
+        deadline=shown.deadline,
+        deadline_kind=DeadlineKind.UNCONFIRMED,
+        evidence_quote=shown.quote,
+        deadline_claims=ordered,
+    )
+
+
 def _fold(group: list[Opportunity], today: date) -> tuple[Opportunity, ProgramMerge]:
     ordered = sorted(group, key=_trust)
     head, rest = ordered[0], ordered[1:]
@@ -194,6 +217,7 @@ def _fold(group: list[Opportunity], today: date) -> tuple[Opportunity, ProgramMe
     renamed = [replace(c, id=head.id, former_ids=(), merged_ids=()) for c in rest]
     (merged,) = merge_duplicates([head, *renamed], today=today)
     ids = tuple(dict.fromkeys((*merged.merged_ids, *copy_ids)))
+    merged = _keep_deadlines(merged, ordered, today)
     folded = replace(
         merged,
         former_ids=head.former_ids,

@@ -127,9 +127,16 @@
 
   // ---- search by meaning (atelier.meaning_search): weighted terms, scored --------------------
   //
-  // Not part of the shared vectors: ranking, not matching. Each term has a weight from the
-  // server (0.1-1); a hit in a source counts the source's own weight (a topic tag says more about
-  // what someone works on than a department does); a term counts once, at its best source.
+  // Not part of the shared vectors: ranking, not matching. A term counts once, at its best
+  // source, as weight x specificity x source weight:
+  //  * weight: the server's 0.1-1 (how central the term is to the request);
+  //  * specificity: a term found in many people ("interpretability", "reinforcement learning")
+  //    says less than a rare one ("sparse autoencoders"); weighDocs measures it on this page's
+  //    own people, so it needs no model and no network;
+  //  * source weight: a topic tag says more about what someone works on than a department does.
+  // A multi-word term is found as the exact phrase, or loosely (40% credit) when all its content
+  // words are in one source ("llm evaluation" in a summary that says "evaluating large language
+  // models"), so a different phrasing of the same idea still lands.
   const SOURCE_WEIGHT = Object.freeze({
     tag: 1,
     one_liner: 0.9,
@@ -139,31 +146,90 @@
     title: 0.5,
     department: 0.4,
   });
+  const LOOSE = 0.4;
+  const FILLER = new Set(
+    "a an and as at by for from in into of on or the to via with using people person who whom whose doing work works working study studies studying research researchers professor professors faculty that are is about".split(
+      " ",
+    ),
+  );
 
-  // [{term, weight}] -> compiled terms, each with its weight (the first of a repeat is kept).
+  // The words of a phrase that carry meaning, normalised, filler dropped.
+  function contentWords(text) {
+    return normalize(text)
+      .split(" ")
+      .filter((w) => w && !FILLER.has(w));
+  }
+
+  // [{term, weight}] -> compiled terms, each with its weight and (for two or more content words)
+  // the forms of each word; the first of a repeat is kept.
   function compileWeighted(entries) {
     const weights = new Map();
     for (const e of entries) {
       const n = normalize(e.term);
       if (n && !weights.has(n)) weights.set(n, Number(e.weight) > 0 ? Number(e.weight) : 0.1);
     }
-    return compile(Array.from(weights.keys())).map((c) => ({ ...c, weight: weights.get(c.term) }));
+    return compile(Array.from(weights.keys())).map((c) => {
+      const words = contentWords(c.term);
+      return {
+        ...c,
+        weight: weights.get(c.term),
+        factor: 1,
+        loose: words.length >= 2 ? words.map((w) => variants(w)) : null,
+      };
+    });
   }
 
-  // {score, hits: [{term, weight, where, value}]} with the best hits first; score 0, no hits
+  const sourceSets = new WeakMap();
+  function sets(blob) {
+    let s = sourceSets.get(blob);
+    if (!s) {
+      s = [];
+      for (const key of SOURCES)
+        if (blob && Object.prototype.hasOwnProperty.call(blob, key))
+          s.push([key, new Set(String(blob[key]).replace(/ \| /g, " ").split(" "))]);
+      sourceSets.set(blob, s);
+    }
+    return s;
+  }
+
+  // null, or {where, loose} for one compiled term in one blob.
+  function termHit(c, blob) {
+    const exact = matchCompiled([c], blob);
+    if (exact.length) return { where: exact[0].where, loose: false };
+    if (!c.loose || !blob || typeof blob !== "object") return null;
+    const where = sets(blob)
+      .filter(([, words]) => c.loose.every((forms) => forms.some((f) => words.has(f))))
+      .map(([key]) => key);
+    return where.length ? { where, loose: true } : null;
+  }
+
+  // The terms with a specificity factor from how many of these blobs each one hits: 1 for a term
+  // that hits almost no one, down to 0.15 for one that hits a third of them.
+  function weighDocs(compiledWeighted, blobs) {
+    const n = Math.max(1, blobs.length);
+    return compiledWeighted.map((c) => {
+      let df = 0;
+      for (const b of blobs) if (termHit(c, b)) df++;
+      const factor = Math.max(0.15, Math.min(1, Math.log((n + 1) / (df + 1)) / Math.log(n + 1) / 0.8));
+      return { ...c, factor };
+    });
+  }
+
+  // {score, hits: [{term, weight, where, value, loose}]}, best hits first; score 0 and no hits
   // when nothing matches.
   function score(compiledWeighted, blob) {
-    const hits = matchCompiled(compiledWeighted, blob);
-    const weightOf = new Map(compiledWeighted.map((c) => [c.term, c.weight]));
     let total = 0;
-    const out = hits.map((h) => {
-      const weight = weightOf.get(h.term);
-      const value = weight * Math.max(...h.where.map((w) => SOURCE_WEIGHT[w] || 0.3));
+    const hits = [];
+    for (const c of compiledWeighted) {
+      const h = termHit(c, blob);
+      if (!h) continue;
+      const best = Math.max(...h.where.map((w) => SOURCE_WEIGHT[w] || 0.3));
+      const value = c.weight * c.factor * best * (h.loose ? LOOSE : 1);
       total += value;
-      return { term: h.term, weight, where: h.where, value };
-    });
-    out.sort((a, b) => b.value - a.value);
-    return { score: total, hits: out };
+      hits.push({ term: c.term, weight: c.weight, where: h.where, value, loose: h.loose });
+    }
+    hits.sort((a, b) => b.value - a.value);
+    return { score: total, hits };
   }
 
   window.AtelierSmart = Object.freeze({
@@ -177,6 +243,8 @@
     match,
     SOURCE_WEIGHT,
     compileWeighted,
+    weighDocs,
+    contentWords,
     score,
   });
 })();

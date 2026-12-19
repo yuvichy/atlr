@@ -344,7 +344,7 @@ class SmartFilters:
             entries = data["expansions"]
             if not isinstance(entries, dict):
                 raise ValueError("expansions is not an object")  # noqa: TRY004
-        except (OSError, ValueError, KeyError):
+        except (OSError, ValueError, KeyError, RecursionError):
             back_up_corrupt(self.path, self._today(), self.notices)
             return {}
         out: dict[str, dict[str, Any]] = {}

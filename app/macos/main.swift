@@ -138,7 +138,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsMagnification = true
         webView.autoresizingMask = [.width, .height]
-        webView.underPageBackgroundColor = paper  // no white flash behind the page in dark mode
 
         offline = OfflineView(frame: .zero)
         offline.autoresizingMask = [.width, .height]

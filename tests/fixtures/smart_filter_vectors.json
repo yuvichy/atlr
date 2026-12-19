@@ -1,0 +1,128 @@
+{
+  "about": "Test vectors for the smart-filter matcher (atelier.search_index). The Python reference and the site's JS port must both pass every vector. See docs/smart-filters-api.md.",
+  "version": 1,
+  "normalize": [
+    ["Machine Learning", "machine learning"],
+    ["  AI  ", "ai"],
+    ["Schr\u00f6dinger's cat", "schrodinger s cat"],
+    ["Caf\u00e9 \u2013 r\u00e9sum\u00e9", "cafe resume"],
+    ["Deep-Learning/NLP", "deep learning nlp"],
+    ["fMRI (functional) & EEG", "fmri functional eeg"],
+    ["\u0130stanbul", "istanbul"],
+    ["\ufb01ber \u00b2", "fiber 2"],
+    ["\u212aelvin", "kelvin"],
+    ["Stra\u00dfe", "stra e"],
+    ["\u795e\u7ecf", ""],
+    ["a\u200bb", "a b"],
+    ["--", ""],
+    ["", ""],
+    ["GPT-4o", "gpt 4o"],
+    ["line\nbreak\ttab", "line break tab"]
+  ],
+  "variants": [
+    ["ai", ["ai"]],
+    ["ml", ["ml"]],
+    ["network", ["network", "networkes", "networks"]],
+    [
+      "neural networks",
+      ["neural network", "neural networks", "neural networkses", "neural networkss"]
+    ],
+    [
+      "neural network",
+      ["neural network", "neural networkes", "neural networks"]
+    ],
+    ["study", ["studies", "study", "studyes", "studys"]],
+    ["studies", ["studi", "studie", "studies", "studieses", "studiess", "study"]],
+    ["process", ["process", "processes", "processs"]],
+    ["processes", ["process", "processe", "processes", "processeses", "processess"]],
+    ["day", ["day", "dayes", "days"]],
+    ["llm", ["llm", "llmes", "llms"]],
+    ["gpt 4", ["gpt 4"]],
+    ["", []],
+    ["  Deep-Learning ", ["deep learning", "deep learninges", "deep learnings"]]
+  ],
+  "match": [
+    {
+      "name": "tag and summary hit, where in source order",
+      "terms": ["machine learning", "neural networks", "robotics"],
+      "blob": {
+        "tag": "machine learning | statistical mechanics",
+        "summary": "the group trains a neural network to steer machine learning models"
+      },
+      "hits": [
+        { "term": "machine learning", "where": ["tag", "summary"] },
+        { "term": "neural networks", "where": ["summary"] }
+      ]
+    },
+    {
+      "name": "whole words only: ai is not inside said or training",
+      "terms": ["ai"],
+      "blob": {
+        "summary": "she said the training of chains is hard",
+        "paper": "maintaining ai safety"
+      },
+      "hits": [{ "term": "ai", "where": ["paper"] }]
+    },
+    {
+      "name": "a phrase never spans two segments",
+      "terms": ["machine learning", "mechanics machine"],
+      "blob": {
+        "tag": "statistical mechanics | machine | learning theory"
+      },
+      "hits": []
+    },
+    {
+      "name": "plural both ways and ies/y",
+      "terms": ["Network", "theories", "body"],
+      "blob": {
+        "paper": "graph networks for theory | many bodies",
+        "lab_page": "a network of labs"
+      },
+      "hits": [
+        { "term": "network", "where": ["paper", "lab_page"] },
+        { "term": "theories", "where": ["paper"] },
+        { "term": "body", "where": ["paper"] }
+      ]
+    },
+    {
+      "name": "terms are normalised; duplicates and empties are dropped; order kept",
+      "terms": ["Deep-Learning", "deep learning", "--", "", "NLP"],
+      "blob": {
+        "one_liner": "deep learning for nlp",
+        "title": "professor of computer science",
+        "department": "computer science"
+      },
+      "hits": [
+        { "term": "deep learning", "where": ["one_liner"] },
+        { "term": "nlp", "where": ["one_liner"] }
+      ]
+    },
+    {
+      "name": "title and department are searched",
+      "terms": ["computer science", "statistics"],
+      "blob": {
+        "title": "professor of computer science and statistics",
+        "department": "computer science"
+      },
+      "hits": [
+        { "term": "computer science", "where": ["title", "department"] },
+        { "term": "statistics", "where": ["title"] }
+      ]
+    },
+    {
+      "name": "unknown blob keys are ignored, empty blob gives no hits",
+      "terms": ["ai"],
+      "blob": { "name": "ai", "fields": "ai" },
+      "hits": []
+    },
+    {
+      "name": "match at the very start and the very end of a field",
+      "terms": ["quantum", "sensing"],
+      "blob": { "summary": "quantum sensing" },
+      "hits": [
+        { "term": "quantum", "where": ["summary"] },
+        { "term": "sensing", "where": ["summary"] }
+      ]
+    }
+  ]
+}

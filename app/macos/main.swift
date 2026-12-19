@@ -408,7 +408,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             item("Delete", #selector(NSText.delete(_:)), ""),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
         ]))
-        let pages = [("People", "people"), ("Deadlines", "deadlines"), ("Starred", "starred"), ("Status", "status"), ("New", "new"), ("Coverage", "coverage")]
+        let pages = [("People", "people"), ("To do", "deadlines"), ("Starred", "starred"), ("Status", "status"), ("New", "new"), ("Coverage", "coverage")]
         let pageItems: [NSMenuItem] = pages.enumerated().map { i, page in
             let (title, fragment) = page
             let it = item(title, #selector(showPage(_:)), "\(i + 1)", target: self)

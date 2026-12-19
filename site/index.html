@@ -9,38 +9,38 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<header class="top">
-  <div class="headline" data-tb-row="0">
-    <span class="brand">atlr</span>
-    <span id="updated" class="dim"></span>
-    <span id="disk-note" class="disk-note" role="status" hidden></span>
-    <span id="msg" class="msg" role="status" aria-live="polite"></span>
-    <span class="head-tools">
-      <button id="unreadable-export" class="plain tb warn" type="button" hidden>export unreadable</button>
-      <button id="retry-sync" class="plain tb warn" type="button" hidden>retry server</button>
-      <button id="start-fresh" class="plain tb warn" type="button" hidden>start fresh</button>
-      <button id="issues" class="plain tb" type="button" hidden></button>
-      <button id="export" class="plain tb" type="button">export</button>
-      <button id="import" class="plain tb" type="button">import</button>
-      <input id="import-file" type="file" accept=".json,application/json" hidden>
-      <button id="add-entry" class="plain tb" type="button">+ add entry</button>
-      <button id="help-open" class="plain tb" type="button">? keys</button>
-    </span>
+<nav id="pages" class="pages" aria-label="Pages">
+  <div class="side-head"><span class="brand">atlr</span><span id="updated" class="dim side-updated"></span></div>
+  <button id="jump-open" class="jump-open" type="button" aria-keyshortcuts="Meta+K"><span>jump to…</span><kbd>⌘K</kbd></button>
+  <div class="tabs" role="tablist" aria-orientation="vertical" aria-label="Pages (number keys 1 to 6)">
+    <button id="tab-people" class="tab" role="tab" type="button" tabindex="-1" aria-selected="true" aria-controls="panel-people" aria-keyshortcuts="1"><span class="tab-k" aria-hidden="true">1</span><span class="tab-name">People</span><span class="tab-n" id="count-people"></span></button>
+    <button id="tab-deadlines" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-deadlines" aria-keyshortcuts="2"><span class="tab-k" aria-hidden="true">2</span><span class="tab-name">To do</span><span class="tab-n" id="count-deadlines"></span></button>
+    <button id="tab-starred" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-starred" aria-keyshortcuts="3"><span class="tab-k" aria-hidden="true">3</span><span class="tab-name">Starred</span><span class="tab-n" id="count-starred"></span></button>
+    <button id="tab-status" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-status" aria-keyshortcuts="4"><span class="tab-k" aria-hidden="true">4</span><span class="tab-name">Status</span><span class="tab-n" id="count-status"></span></button>
+    <span class="side-sep" aria-hidden="true"></span>
+    <button id="tab-new" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-new" aria-keyshortcuts="5"><span class="tab-k" aria-hidden="true">5</span><span class="tab-name">New</span><span class="tab-n" id="count-new"></span></button>
+    <button id="tab-coverage" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-coverage" aria-keyshortcuts="6"><span class="tab-k" aria-hidden="true">6</span><span class="tab-name">Coverage</span><span class="tab-n" id="issues" hidden></span></button>
   </div>
-  <div class="toolbar" id="toolbar" data-tb-row="1" role="toolbar" aria-label="Views and tools">
-    <div class="tabs" role="tablist" aria-label="Pages (number keys 1 to 6)">
-      <button id="tab-people" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="true" aria-controls="panel-people" aria-keyshortcuts="1"><span class="tab-k" aria-hidden="true">1</span> People <span class="tab-n" id="count-people"></span></button>
-      <button id="tab-deadlines" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-deadlines" aria-keyshortcuts="2"><span class="tab-k" aria-hidden="true">2</span> To do <span class="tab-n" id="count-deadlines"></span></button>
-      <button id="tab-starred" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-starred" aria-keyshortcuts="3"><span class="tab-k" aria-hidden="true">3</span> Starred <span class="tab-n" id="count-starred"></span></button>
-      <button id="tab-status" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-status" aria-keyshortcuts="4"><span class="tab-k" aria-hidden="true">4</span> Status <span class="tab-n" id="count-status"></span></button>
-      <span class="vsep" aria-hidden="true"></span>
-      <button id="tab-new" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-new" aria-keyshortcuts="5"><span class="tab-k" aria-hidden="true">5</span> New <span class="tab-n" id="count-new"></span></button>
-      <button id="tab-coverage" class="tab tb" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-coverage" aria-keyshortcuts="6"><span class="tab-k" aria-hidden="true">6</span> Coverage</button>
-    </div>
+  <div class="side-foot"><button id="help-open" class="plain" type="button">? keys</button></div>
+</nav>
+<div class="app">
+<header class="top">
+  <div class="toolbar" id="toolbar" data-tb-row="1" role="toolbar" aria-label="Search, sort and toggles">
     <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search names, topics, notes" aria-label="Search"></label>
     <button id="sort" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort">sort</button>
     <button id="pin" class="toggle tb" type="button" aria-pressed="true"></button>
     <button id="talks" class="toggle tb" type="button" aria-pressed="false" hidden></button>
+    <span class="bar-right">
+      <span id="disk-note" class="disk-note" role="status" hidden></span>
+      <button id="unreadable-export" class="plain tb warn" type="button" hidden>export unreadable</button>
+      <button id="retry-sync" class="plain tb warn" type="button" hidden>retry server</button>
+      <button id="start-fresh" class="plain tb warn" type="button" hidden>start fresh</button>
+      <button id="more" class="menu-btn tb more" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="More: export, import, add entry">⋯</button>
+      <button id="export" type="button" hidden>export</button>
+      <button id="import" type="button" hidden>import</button>
+      <input id="import-file" type="file" accept=".json,application/json" hidden>
+      <button id="add-entry" type="button" hidden>+ add entry</button>
+    </span>
   </div>
   <div class="strip" id="lens-strip" data-tb-row="2" role="toolbar" aria-label="Topic filters"></div>
 </header>
@@ -56,6 +56,15 @@
   <aside id="detail" class="detail" aria-label="Details of the current row" hidden></aside>
 </main>
 <footer class="keys" id="keys" aria-hidden="true"></footer>
+</div>
+<div id="msg" class="msg" role="status" aria-live="polite"></div>
+<div id="jump" class="overlay jump-overlay" role="dialog" aria-modal="true" aria-label="Jump to a page, person or program" hidden>
+  <div class="dialog-box jump-box">
+    <input id="jump-input" type="text" role="combobox" aria-expanded="true" aria-controls="jump-list" aria-autocomplete="list" autocomplete="off" spellcheck="false" placeholder="jump to a page, person or program" aria-label="Jump to">
+    <div id="jump-list" class="jump-list" role="listbox" aria-label="Matches"></div>
+    <p class="jump-foot dim">↑↓ choose · Enter go · Esc close</p>
+  </div>
+</div>
 <div id="sr-say" class="sr-only" aria-live="polite"></div>
 <div id="menu" class="menu" role="listbox" hidden></div>
 <div id="entry" class="overlay" role="dialog" aria-modal="true" aria-labelledby="entry-heading" hidden>
@@ -100,7 +109,9 @@
       <dt>o</dt><dd>sort by the column the cursor is in; again reverses. Clicking a header does the same.</dd>
       <dt>p</dt><dd>starred rows first (on) or sorted with the rest (off)</dd>
       <dt>[ ] · 0 · e</dt><dd>previous / next topic filter · all (no filter) · edit the current filter (or make one)</dd>
-      <dt>1 – 6 · Tab</dt><dd>the pages, numbered on their tabs: 1 People · 2 To do · 3 Starred · 4 Status · 5 New · 6 Coverage (⌘1–⌘6 in the Mac app) · Tab steps through them</dd>
+      <dt>1 – 6 · Tab</dt><dd>the pages, numbered in the sidebar: 1 People · 2 To do · 3 Starred · 4 Status · 5 New · 6 Coverage (⌘1–⌘6 in the Mac app) · Tab steps through them</dd>
+      <dt>⌘↑ ⌘↓</dt><dd>previous / next page in the sidebar, from anywhere but a text box</dd>
+      <dt>⌘K</dt><dd>jump to a page, a person or a program by typing part of its name (letters in order are enough: “okfr” finds Okafor) · ↑↓ choose · Enter goes there</dd>
       <dt>j k</dt><dd>on Status: j ↓ next section, k ↑ previous; the rail on the left marks where you are · c copies the path on the row</dd>
       <dt>s</dt><dd>advance the status (people: interested → emailed → replied; programs: planning → applied → interview → decision); in To do, applications move not started → working → submitted → result and professors drafted → sent → replied; the panel sets any stage directly</dd>
       <dt>t</dt><dd>in To do: also list talks on your topic filters (off by default)</dd>
@@ -113,7 +124,8 @@
       <dt>⌘Z ⇧⌘Z</dt><dd>undo / redo anything: stars, status, notes, sort, topic filter, search, imports</dd>
       <dt>⌘C</dt><dd>with no text selected: chosen rows copy as a list (name — department — email — faculty page, one line each) · on a link or email, that address · anywhere else, the name. Edit › Copy in the Mac app does the same.</dd>
       <dt>Home End</dt><dd>first / last row · PgUp PgDn jump 10 rows</dd>
-      <dt>Toolbar</dt><dd>← → between controls · ↑ ↓ between the toolbar rows · Enter activates · Esc back to the table</dd>
+      <dt>Toolbar</dt><dd>← → between controls (← from search reaches the sidebar) · ↑ ↓ between the toolbar rows · Enter activates · ⋯ holds export, import and + add entry · Esc back to the table</dd>
+      <dt>Sidebar</dt><dd>j k or ↑ ↓ change the page and stay in the sidebar · → the toolbar · Enter or Esc the table</dd>
       <dt>?</dt><dd>show or hide this sheet</dd>
     </dl>
     <p class="dim">Colour means one thing each, always with words: red “closing soon” is one of your To do or Applications items due within 14 days, or a strong pick closing that soon; red “follow-up due” is an email to follow up; yellow “worth a look” is one of Claude's picks; green with ✓ is good news (welcomes undergrads, replied, 1st-years eligible). Stars, statuses, notes and topic filters are saved only in this browser (or the local server's file when served by <code>atelier</code>). Export / import backs them up.</p>

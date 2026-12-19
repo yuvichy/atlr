@@ -31,6 +31,42 @@ KINDS = {"position": OppType.POSITION, "funding": OppType.FUNDING, "event": OppT
 DEADLINE_KINDS = {"real": DeadlineKind.REAL, "unconfirmed": DeadlineKind.UNCONFIRMED}
 UNVERIFIED = "unverified"
 _SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+_TYPE_SLUG = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*")
+
+
+@dataclass(frozen=True)
+class OppTypeDef:
+    """One opportunity type (``[opp_types.<slug>]``): its label for the page and the
+    whole-word title keywords that infer it for items from outside the catalogue (the first
+    type with a matching keyword wins, in file order)."""
+
+    slug: str
+    label: str
+    keywords: tuple[str, ...]
+
+
+DEFAULT_OPP_TYPES = (
+    OppTypeDef("hackathon", "Hackathon", ("hackathon", "hacks", "datathon")),
+    OppTypeDef("competition", "Competition", ("competition", "prize", "olympiad", "contest")),
+    OppTypeDef("bootcamp", "Training bootcamp", ("bootcamp", "intensive")),
+    OppTypeDef("course", "Course", ("course", "reading group", "academy", "summer school")),
+    OppTypeDef(
+        "first_year_program",
+        "First-year program / flyout",
+        ("first-year", "flyout", "insight", "discover", "launchpad", "futurefocus"),
+    ),
+    OppTypeDef("internship", "Internship", ("internship", "intern")),
+    OppTypeDef("research_program", "Research program", ("reu", "research program", "lab")),
+    OppTypeDef("scholarship", "Scholarship", ("scholarship", "scholars")),
+    OppTypeDef("fellowship", "Fellowship", ("fellowship", "fellows", "residency")),
+    OppTypeDef(
+        "conference_travel", "Conference / travel grant", ("conference", "travel", "summit")
+    ),
+    OppTypeDef("grant", "Grant / funding", ("grant", "stipend", "fund", "funding")),
+    OppTypeDef("credits_tools", "Credits / tools", ("credits", "compute", "student plan")),
+    OppTypeDef("other", "Other", ()),
+)
+FALLBACK_OPP_TYPE = "other"
 
 
 @dataclass(frozen=True)
@@ -67,12 +103,15 @@ class Entry:
     cadence: str | None
     paid: bool | None
     fields: tuple[str, ...]
+    opp_type: str | None = None
+    apply_url: str | None = None
 
 
 @dataclass(frozen=True)
 class Catalogue:
     entries: tuple[Entry, ...]
     page_check: PageCheckConfig
+    opp_types: tuple[OppTypeDef, ...] = DEFAULT_OPP_TYPES
 
 
 def entry_id(slug: str) -> str:
@@ -138,7 +177,7 @@ def _deadline(raw: dict[str, Any], label: str) -> tuple[date | None, DeadlineKin
     return value, DEADLINE_KINDS[str(kind)]
 
 
-def _entry(raw: object, n: int) -> Entry:
+def _entry(raw: object, n: int, types: tuple[OppTypeDef, ...] = DEFAULT_OPP_TYPES) -> Entry:
     label = f"opportunity {n}"
     if not isinstance(raw, dict):
         raise ValueError(f"{label}: each opportunity must be a table")  # noqa: TRY004
@@ -178,7 +217,34 @@ def _entry(raw: object, n: int) -> Entry:
         cadence=cadence.strip() if cadence is not None else None,
         paid=_flag(raw, "paid", label),
         fields=_strings(raw, "fields", label),
+        opp_type=(
+            _choice(raw, "opp_type", label, tuple(t.slug for t in types))
+            if "opp_type" in raw
+            else None
+        ),
+        apply_url=(
+            _url(raw["apply_url"], label, "apply_url", allow_http) if "apply_url" in raw else None
+        ),
     )
+
+
+def _opp_types(raw: object) -> tuple[OppTypeDef, ...]:
+    if raw is None:
+        return DEFAULT_OPP_TYPES
+    if not isinstance(raw, dict):
+        raise ValueError("opp_types must be a table of [opp_types.<slug>] tables")  # noqa: TRY004
+    out: list[OppTypeDef] = []
+    for slug, spec in raw.items():
+        what = f"opp_types.{slug}"
+        if not _TYPE_SLUG.fullmatch(slug) or not isinstance(spec, dict):
+            raise ValueError(f"{what}: needs a snake_case slug and a table")
+        label, keywords = spec.get("label"), spec.get("keywords", [])
+        if not isinstance(label, str) or not label.strip():
+            raise ValueError(f"{what}: label is required")
+        if not isinstance(keywords, list) or not all(isinstance(k, str) for k in keywords):
+            raise ValueError(f"{what}: keywords must be a list of strings")
+        out.append(OppTypeDef(slug, label.strip(), tuple(k.lower() for k in keywords)))
+    return tuple(out)
 
 
 def _page_check(raw: object) -> PageCheckConfig:
@@ -209,13 +275,14 @@ def load_catalogue(path: Path) -> Catalogue:
     listed = raw.get("opportunity", [])
     if not isinstance(listed, list):
         raise ValueError("opportunity must be an array of tables ([[opportunity]])")  # noqa: TRY004
-    entries = tuple(_entry(e, n) for n, e in enumerate(listed, 1))
+    types = _opp_types(raw.get("opp_types"))
+    entries = tuple(_entry(e, n, types) for n, e in enumerate(listed, 1))
     seen: set[str] = set()
     for e in entries:
         if e.id in seen:
             raise ValueError(f"duplicate id {e.id!r} in {path.name}")
         seen.add(e.id)
-    return Catalogue(entries, _page_check(raw.get("page_check")))
+    return Catalogue(entries, _page_check(raw.get("page_check")), types)
 
 
 def _after_verified(changed: date | None, verified: str) -> date | None:
@@ -258,6 +325,8 @@ def catalogue_items(
                 open_status=e.open_status,
                 cadence=e.cadence,
                 page_changed=_after_verified(seen_changed.get(e.url), e.verified),
+                opp_type=e.opp_type,
+                apply_url=e.apply_url,
             )
         )
     return items
@@ -284,4 +353,28 @@ def refresh_entry(item: Opportunity, again: Opportunity) -> Opportunity:
         open_status=again.open_status,
         cadence=again.cadence,
         page_changed=again.page_changed,
+        opp_type=again.opp_type,
+        apply_url=again.apply_url,
     )
+
+
+def infer_opp_type(item: Opportunity, types: tuple[OppTypeDef, ...]) -> str | None:
+    """``item``'s type: its own, else the first type with a whole-word keyword in its title,
+    else "grant" for funding and "other" for the rest. People (labs) have none."""
+    if item.type is OppType.LAB:
+        return None
+    if item.opp_type is not None:
+        return item.opp_type
+    title = item.title.lower()
+    for t in types:
+        if any(re.search(rf"\b{re.escape(k)}(?:s|es)?\b", title) for k in t.keywords):
+            return t.slug
+    slugs = {t.slug for t in types}
+    if item.type is OppType.FUNDING and "grant" in slugs:
+        return "grant"
+    return FALLBACK_OPP_TYPE
+
+
+def typed(items: list[Opportunity], types: tuple[OppTypeDef, ...]) -> list[Opportunity]:
+    """``items`` with every missing ``opp_type`` inferred (``infer_opp_type``)."""
+    return [replace(i, opp_type=infer_opp_type(i, types)) for i in items]

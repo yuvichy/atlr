@@ -62,6 +62,8 @@ _OPT_TEXT_FIELDS = frozenset(
         "rec_why",
         "stage",
         "kit",
+        "opp_type",
+        "apply_url",
     }
 )
 _ENUM_FIELDS: dict[str, type[Enum]] = {

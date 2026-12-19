@@ -197,7 +197,10 @@ class Opportunity:
     cycle?), ``verified`` (ISO date the official page was read, or "unverified"),
     ``open_status`` (one of ``catalogue.OPEN_STATUSES``; "next_year" is the watchlist),
     ``cadence`` (when an undated program recurs), ``page_changed`` (the date the page check saw
-    the official page change since it was last read: re-verify the date).
+    the official page change since it was last read: re-verify the date), ``opp_type`` (one of
+    the configured opportunity types, e.g. "hackathon"; ``catalogue.infer_opp_type`` fills it
+    for other items when the site data is written) and ``apply_url`` (the direct application
+    page, when known).
     Site-only fields, set when the site data is written (``atelier.recommend``) and never
     saved in the state: ``rec_level`` ("red": act this week, "yellow": worth a look, or None),
     ``rec_why`` (one-line reason), ``application`` (one of the user's chosen applications),
@@ -259,6 +262,8 @@ class Opportunity:
     application: bool = False
     stage: str | None = None
     kit: str | None = None
+    opp_type: str | None = None
+    apply_url: str | None = None
 
 
 def from_snapshot(

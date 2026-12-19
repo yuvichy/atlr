@@ -63,8 +63,15 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from atelier.catalogue import (
+    DEFAULT_OPP_TYPES,
+    Catalogue,
+    catalogue_items,
+    load_catalogue,
+    refresh_entry,
+    typed,
+)
 from atelier.catalogue import SOURCE_NAME as CATALOGUE_SOURCE
-from atelier.catalogue import Catalogue, catalogue_items, load_catalogue, refresh_entry
 from atelier.collectors.browser import (
     PAGES_FILE,
     QUEUE_FILE,
@@ -608,7 +615,9 @@ def _site_items(
     failed step "Link results" and the site is written without link results. Then the
     recommendations and chosen applications of ``recommend.toml`` (``atelier.recommend``;
     site-only fields, never saved in the state); a broken file is the failed step
-    "Recommendations" and the site is written without them."""
+    "Recommendations" and the site is written without them. Every opportunity without a type
+    gets one inferred from the catalogue's ``[opp_types]`` (``catalogue.typed``); a broken
+    catalogue (already reported by the run) falls back to the default types."""
     no_cache: LinkCache = {}
     cache, _ = _guard(
         "Link results",
@@ -617,7 +626,9 @@ def _site_items(
         failed,
         warnings,
     )
-    linked = apply_links(items, cache)
+    catalogue = load_opportunities(paths, [], []) if paths.opportunities.exists() else None
+    types = catalogue.opp_types if catalogue is not None else DEFAULT_OPP_TYPES
+    linked = typed(apply_links(items, cache), types)
     if not paths.recommend.exists():
         return linked
     rec, _ = _guard(

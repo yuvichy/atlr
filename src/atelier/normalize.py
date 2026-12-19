@@ -208,6 +208,8 @@ def _merge_pair(base: Opportunity, dup: Opportunity, today: date | None = None) 
         open_status=base.open_status or dup.open_status,
         cadence=base.cadence or dup.cadence,
         page_changed=base.page_changed or dup.page_changed,
+        opp_type=base.opp_type or dup.opp_type,
+        apply_url=base.apply_url or dup.apply_url,
     )
     return with_claims(merged, (*claims_of(base), *claims_of(dup)), today)
 

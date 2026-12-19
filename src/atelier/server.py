@@ -69,7 +69,13 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from atelier.calendar_feed import CALENDAR_PATH, build_calendar
 from atelier.inbox import MAX_UPLOAD, Inbox, UnsupportedType, UploadError
 from atelier.kits import KitError, load_kit
+<<<<<<< HEAD
 from atelier.refresh_health import REFRESH_FILE, summarize
+=======
+from atelier.me.materials import MAX_BYTES as ME_MAX_UPLOAD
+from atelier.me.materials import MaterialError, MissingMaterial, UnsupportedMaterial
+from atelier.me.service import MeService
+>>>>>>> feat/me-backend
 from atelier.smart_filters import MAX_INTEREST, MAX_TERM_CHARS, MAX_TERMS, Busy, RateLimited
 from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.status import empty_status, load_status
@@ -152,6 +158,9 @@ API_INBOX = "/api/inbox"
 API_KIT = "/api/kit"
 API_EXPAND = "/api/expand"
 API_SMART = "/api/smart_filters"
+API_ME = "/api/me"
+ME_MATERIALS = "/api/me/materials"
+ME_MAX_BODY = 64 * 1024
 CALENDAR = CALENDAR_PATH
 MAX_EXPAND_BODY = 1024
 EXPAND_BODY_DEADLINE = 10.0  # seconds for the small JSON body
@@ -605,7 +614,9 @@ class AtelierServer(ThreadingHTTPServer):
         inbox: Inbox | None = None,
         kits_dir: Path | None = None,
         smart: "SmartFilters | None" = None,
+        me: MeService | None = None,
     ) -> None:
+        self.me = me
         self.site_dir = site_dir
         self.store = store
         self.status_path = status_path
@@ -712,6 +723,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == API_SMART:
             self._get_smart()
             return
+        if path == API_ME:
+            self._get_me()
+            return
         if path == CALENDAR:
             self._get_calendar()
             return
@@ -774,6 +788,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if self._path() == API_EXPAND:
             self._post_expand()
+            return
+        if self._path().startswith(API_ME + "/"):
+            self._post_me(self._path())
             return
         if self._path() != API_INBOX:
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
@@ -989,11 +1006,144 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send(HTTPStatus.NO_CONTENT, etag=revision)
 
+    # -- /api/me: your materials, suggestions and ratings (atelier.me) --
+
+    def _me_service(self, *, write: bool) -> MeService | None:
+        """The service when the request passes the inbox's checks (None after sending the
+        refusal): ``me`` configured, Origin ours (present when writing), and, when writing, the
+        per-process token ``GET /api/me`` hands out (the inbox's token does not open it)."""
+        me = self.server.me
+        if me is None:
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return None
+        if not self._same_origin(required=write):
+            self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden origin"})
+            return None
+        if write:
+            sent = (self.headers.get("X-Atelier-Token") or "").encode()
+            if not hmac.compare_digest(sent, me.token.encode()):
+                self._json(HTTPStatus.FORBIDDEN, {"error": "missing or stale token; reload"})
+                return None
+        return me
+
+    def _get_me(self) -> None:
+        me = self._me_service(write=False)
+        if me is not None:
+            self._json(HTTPStatus.OK, me.state())
+
+    def _me_body(self, limit: int, deadline: float, ctype_want: str) -> bytes | None:
+        """The request body (None after sending the error): the right content type, a length,
+        at most ``limit`` bytes, arriving within ``deadline`` seconds."""
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != ctype_want:
+            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": f"expected {ctype_want}"})
+            return None
+        length = content_length(self.headers.get("Content-Length"))
+        if length is None:
+            self._send(HTTPStatus.LENGTH_REQUIRED, b"content length required\n")
+            return None
+        if length > limit:
+            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "body too large"})
+            return None
+        data = self._read_body(length, deadline)
+        if data is None or len(data) < length:
+            self.close_connection = True
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "the body arrived incomplete"})
+            return None
+        return data
+
+    def _post_me(self, path: str) -> None:
+        me = self._me_service(write=True)
+        if me is None:
+            return
+        if path == ME_MATERIALS:
+            self._post_material(me)
+            return
+        if path not in (f"{API_ME}/suggest", f"{API_ME}/rate", f"{API_ME}/suggestions/apply"):
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+        data = self._me_body(ME_MAX_BODY, self.server.expand_deadline, "application/json")
+        if data is None:
+            return
+        try:
+            body = parse_json(data) if data.strip() else {}
+            ids, action = (
+                (body.get("ids"), body.get("action")) if isinstance(body, dict) else (None, None)
+            )
+            if not isinstance(body, dict) or (
+                path.endswith("/apply") and not (isinstance(action, str) and isinstance(ids, list))
+            ):
+                raise ValueError('expected {"ids": [...], "action": "apply" or "dismiss"}')
+            if path.endswith("/apply"):
+                self._json(HTTPStatus.OK, me.apply(ids, action))  # type: ignore[arg-type]
+                return
+        except (ValueError, UnicodeDecodeError) as exc:  # MeError is a ValueError
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        started = me.start_suggest() if path.endswith("/suggest") else me.start_rate()
+        self._json(HTTPStatus.ACCEPTED, {"running": True, "started": started})
+
+    def _post_material(self, me: MeService) -> None:
+        """One file as the raw body (``application/octet-stream``) with ``X-Atelier-Filename``
+        (or ``X-Filename``; encodeURIComponent of its name) and ``X-Atelier-Kind`` (or
+        ``X-Kind``): resume, writing or other."""
+        raw_name = self.headers.get("X-Atelier-Filename") or self.headers.get("X-Filename") or ""
+        kind = self.headers.get("X-Atelier-Kind") or self.headers.get("X-Kind") or "other"
+        try:
+            if not _URI_COMPONENT.fullmatch(raw_name):
+                raise ValueError("bad name")
+            name = unquote(raw_name, errors="strict")
+        except ValueError:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "bad file name header"})
+            return
+        data = self._me_body(ME_MAX_UPLOAD, self.server.upload_deadline, "application/octet-stream")
+        if data is None:
+            return
+        try:
+            files = me.materials.add(name, kind, data)
+        except UnsupportedMaterial as exc:
+            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+            return
+        except MaterialError as exc:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        except OSError as exc:
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"not saved: {exc}"})
+            return
+        self._json(HTTPStatus.CREATED, {"materials": files})
+
+    def do_DELETE(self) -> None:
+        """``DELETE /api/me/materials/<name>`` (the name encodeURIComponent-ed)."""
+        if not self._guard():
+            return
+        path = self._path()
+        if not path.startswith(ME_MATERIALS + "/"):
+            self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
+            return
+        me = self._me_service(write=True)
+        if me is None:
+            return
+        raw = path[len(ME_MATERIALS) + 1 :]
+        try:
+            if not _URI_COMPONENT.fullmatch(raw):
+                raise ValueError("bad name")
+            files = me.materials.remove(unquote(raw, errors="strict"))
+        except MissingMaterial as exc:
+            self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+            return
+        except ValueError:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "bad file name"})
+            return
+        except OSError as exc:
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"not removed: {exc}"})
+            return
+        self._json(HTTPStatus.OK, {"materials": files})
+
     def _not_allowed(self) -> None:
         if self._guard():
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
 
-    do_DELETE = do_OPTIONS = do_PATCH = _not_allowed
+    do_OPTIONS = do_PATCH = _not_allowed
 
 
 def make_server(
@@ -1005,6 +1155,7 @@ def make_server(
     inbox: Inbox | None = None,
     kits_dir: Path | None = None,
     smart: "SmartFilters | None" = None,
+    me: MeService | None = None,
 ) -> AtelierServer:
     """A server bound to 127.0.0.1:``port`` (0 picks a free port); ``status_path`` is the
     ``local/status.json`` that ``GET /api/status`` reads; ``kits_dir`` the
@@ -1018,4 +1169,5 @@ def make_server(
         inbox=inbox,
         kits_dir=kits_dir,
         smart=smart,
+        me=me,
     )

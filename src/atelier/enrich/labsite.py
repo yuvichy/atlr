@@ -314,26 +314,17 @@ def statements(blocks: Iterable[str]) -> list[Statement]:
         for m in _PAST.finditer(text):
             hits.append((m.start(), "has undergrads", window(text, m.start(), m.end())))
         refused = {q for _, sig, q in hits if sig == "not taking"}
+        done = {
+            q for _, sig, q in hits if sig == "has undergrads"
+        }  # "has mentored": past, not an offer
         for _, signal, quote in sorted(hits):
             if quote in seen or (signal != "not taking" and quote in refused):
+                continue
+            if signal == "welcomes" and quote in done:
                 continue
             seen.add(quote)
             out.append(Statement(signal, quote))
     return out
-
-
-_ORDER = ("not taking", "welcomes", "has undergrads")
-
-
-def statement(blocks: Iterable[str]) -> Statement | None:
-    """The statement to show: a refusal if the pages say one, else an invitation, else a
-    mention of undergraduates the lab has worked with; None when there is none."""
-    found = statements(blocks)
-    for signal in _ORDER:
-        for item in found:
-            if item.signal == signal:
-                return item
-    return None
 
 
 _UG_SNIPPET = re.compile(r"undergrad|\bB\.?[SA]\.? students?\b|college students?", re.IGNORECASE)

@@ -80,7 +80,17 @@ def _url(value: object) -> str | None:
 
 
 def _first(value: object) -> str:
-    return str(value[0]) if isinstance(value, list) and value else ""
+    return _text(value[0]) if isinstance(value, list) and value else ""
+
+
+def _text(value: object) -> str:
+    """A feed field as trimmed text; anything not a string is empty, so a feed change never
+    saves a dict or a number where the state expects text (it would set the state aside)."""
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _texts(value: object) -> list[str]:
+    return [t for t in map(_text, value) if t] if isinstance(value, list) else []
 
 
 def _base(
@@ -107,7 +117,7 @@ def _base(
     return replace(
         item,
         category=CATEGORY,
-        description=str(rec.get("description") or "").strip() or None,
+        description=_text(rec.get("description")) or None,
         first_year="unclear",
         verified=UNVERIFIED,
         open_status=open_status,
@@ -118,7 +128,7 @@ def _base(
 def _status(rec: dict[str, Any], closed: str = "next_year") -> str:
     if rec.get("notYetOpen"):
         return "upcoming"
-    return {"Open": "open", "Closed": closed}.get(str(rec.get("applicationStatus")), "unknown")
+    return {"Open": "open", "Closed": closed}.get(_text(rec.get("applicationStatus")), "unknown")
 
 
 def _training(rec: dict[str, Any], today: date) -> Opportunity | None:
@@ -132,18 +142,18 @@ def _training(rec: dict[str, Any], today: date) -> Opportunity | None:
         open_status=_status(rec),
     )
     parts = [
-        f"Entry bar: {rec.get('entryBar') or 'not stated'}",
-        str(rec.get("mode") or ""),
-        str(rec.get("timeCommitment") or ""),
-        str(rec.get("location") or ""),
+        f"Entry bar: {_text(rec.get('entryBar')) or 'not stated'}",
+        _text(rec.get("mode")),
+        _text(rec.get("timeCommitment")),
+        _text(rec.get("location")),
     ]
-    length = rec.get("typicalLength")
+    length = _text(rec.get("typicalLength"))
     cadence = None
     if rec.get("recurring"):
         cadence = f"recurring (typically {length})" if length else "recurring"
     return replace(
         item,
-        paid=_PAID_STIPENDS.get(str(rec.get("stipend"))),
+        paid=_PAID_STIPENDS.get(_text(rec.get("stipend"))),
         eligibility="; ".join(p for p in parts if p),
         cadence=cadence,
     )
@@ -161,16 +171,17 @@ def _event(rec: dict[str, Any], today: date) -> Opportunity | None:
         opp_type=_EVENT_TYPES.get(_first(rec.get("type")), "other"),
         open_status=_status(rec, closed="closed"),
     )
-    where = ", ".join(p for p in (str(rec.get("mode") or ""), str(rec.get("location") or "")) if p)
-    return replace(item, organisation=rec.get("host") or None, eligibility=where or None)
+    where = ", ".join(p for p in (_text(rec.get("mode")), _text(rec.get("location"))) if p)
+    host = _text(rec.get("host")) or None
+    return replace(item, organisation=host, eligibility=where or None)
 
 
 def _funding(rec: dict[str, Any], today: date) -> Opportunity | None:
-    status = str(rec.get("applicationStatus") or "")
-    who = rec.get("whoCanApply") or []
+    status = _text(rec.get("applicationStatus"))
+    who = _texts(rec.get("whoCanApply"))
     if status.startswith("Invite") or "Individuals" not in who:
         return None
-    accepting = str(rec.get("acceptingApplications") or "")
+    accepting = _text(rec.get("acceptingApplications"))
     if status == "Applications open":
         open_status = "rolling" if "rolling" in accepting.lower() else "open"
     else:
@@ -184,15 +195,13 @@ def _funding(rec: dict[str, Any], today: date) -> Opportunity | None:
         opp_type="grant",
         open_status=open_status,
     )
-    size = rec.get("grantSize")
-    eligibility = f"Who can apply: {', '.join(map(str, who))}" + (
-        f"; grants {size}" if size else ""
-    )
+    size = _text(rec.get("grantSize"))
+    eligibility = f"Who can apply: {', '.join(who)}" + (f"; grants {size}" if size else "")
     return replace(item, paid=True, eligibility=eligibility, cadence=accepting or None)
 
 
 def _job(rec: dict[str, Any], today: date) -> Opportunity | None:
-    if "Internship" not in str(rec.get("roleType") or ""):
+    if "Internship" not in _text(rec.get("roleType")):
         return None
     item = _base(
         rec,
@@ -205,9 +214,9 @@ def _job(rec: dict[str, Any], today: date) -> Opportunity | None:
     )
     return replace(
         item,
-        organisation=str(rec.get("organization") or "") or None,
-        description=str(rec.get("summary") or "").strip() or item.description,
-        eligibility=f"{rec.get('minimumExperience') or ''}; {rec.get('location') or ''}".strip(
+        organisation=_text(rec.get("organization")) or None,
+        description=_text(rec.get("summary")) or item.description,
+        eligibility=f"{_text(rec.get('minimumExperience'))}; {_text(rec.get('location'))}".strip(
             "; "
         ),
         paid=True if rec.get("salary") else None,

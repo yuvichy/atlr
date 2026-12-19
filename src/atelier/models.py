@@ -107,7 +107,14 @@ class LabProfile:
     one_liner_key: str | None = None
 
 
-LAB_SIGNALS = ("has undergrads", "welcomes", "not taking", "none found")
+LAB_SIGNALS = (
+    "has undergrads",
+    "welcomes",
+    "not taking",
+    "past undergrads",
+    "none found",
+    "unread",
+)
 LAB_STATUSES = ("ok", "dead", "unreachable", "blocked", "empty")
 LAB_CHECKS = ("verified", "mismatch", "dead", "unverified")
 
@@ -118,8 +125,9 @@ class LabCrawl:
 
     ``signal`` is one of ``LAB_SIGNALS``: "welcomes" (the lab says it takes or welcomes
     undergraduates), "has undergrads" (undergraduates are listed as members or alumni, or the
-    lab says it has worked with them), "not taking" (it says it does not) or "none found" (the
-    pages read say nothing). ``evidence`` is a quote of at most 160 characters copied from the
+    lab says it has worked with them), "past undergrads" (only former undergraduates or old
+    news: the lab has taken them before), "not taking" (it says it does not), "none found" (the
+    pages read say nothing) or "unread" (no page could be read: see ``flags``). ``evidence`` is a quote of at most 160 characters copied from the
     page at ``source_url``. ``undergrads`` counts the current undergraduates listed,
     ``alumni_undergrads`` the former ones, ``members`` the current members listed (None: the
     pages have no member list we could read). ``pages`` is how many pages were read and

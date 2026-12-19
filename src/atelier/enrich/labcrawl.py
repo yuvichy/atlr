@@ -113,6 +113,7 @@ class Page:
     text: str
     blocks: tuple[str, ...]
     scan: labsite.MemberScan
+    past: bool = False  # an alumni / former-members page: nothing on it is current
 
 
 @dataclass
@@ -127,13 +128,35 @@ class Site:
     pages: list[Page] = field(default_factory=list)
 
 
+_PAST_URL = re.compile(
+    r"alumn|former|past[-_ ]?(?:members|students)|previous|emerit|history", re.IGNORECASE
+)
+_PEOPLE_URL = re.compile(r"people|member|team|group|student|staff|who|alumn", re.IGNORECASE)
+PROBES = (
+    "people",
+    "members",
+    "team",
+    "group",
+    "lab-members",
+    "positions",
+    "join",
+    "join-us",
+    "opportunities",
+    "openings",
+    "prospective-students",
+    "undergraduates",
+)
+
+
 def _page(fetched: FetchedPage) -> Page:
+    past = bool(_PAST_URL.search(urlsplit(fetched.url).path))
     return Page(
         fetched.url,
         fetched.text,
         labsite.text_of(fetched.text),
         tuple(labsite.segments(fetched.text)),
-        labsite.scan_members(fetched.text),
+        labsite.scan_members(fetched.text, alumni_page=past),
+        past,
     )
 
 
@@ -173,7 +196,14 @@ def crawl_site(get: PageGetter, url: str, *, max_pages: int = MAX_PAGES) -> Site
         queue.sort(key=lambda q: (-q[0], q[1]))
 
     enqueue(home)
-    while queue and len(site.pages) < max_pages:
+    root = f"{urlsplit(home.url).scheme}://{urlsplit(home.url).netloc}{scope.prefix or ''}/"
+    for name in PROBES:  # the usual pages, whether or not the home page links them
+        queue.append((60, counter, root + name))
+        counter += 1
+    queue.sort(key=lambda q: (-q[0], q[1]))
+    tries = 0
+    while queue and len(site.pages) < max_pages and tries < 3 * max_pages:
+        tries += 1
         _, _, link = queue.pop(0)
         key = canonical_url(link)
         if key in seen:
@@ -344,15 +374,22 @@ def last_name(name: str) -> str | None:
     return word if len(word) >= 3 else None
 
 
+def surnames(name: str) -> list[str]:
+    """The family name and its hyphen/space parts, diacritics folded ("Dunmul-Redacted" gives
+    "dunmul-Redacted", "dunmul", "Redacted"), each at least three letters."""
+    whole = last_name(name)
+    if whole is None:
+        return []
+    return [whole, *(p for p in re.split(r"[-' ]", whole) if len(p) >= 3 and p != whole)]
+
+
 def _statement_pairs(pages: Sequence[Page]) -> list[tuple[Page, labsite.Statement]]:
-    return [(p, s) for p in pages for s in labsite.statements(p.blocks)]
+    return [(p, s) for p in pages for s in labsite.statements(p.blocks, past_page=p.past)]
 
 
 def _verbatim(quote: str | None, page: Page) -> str | None:
     """``quote`` if it is on the page's text (as the page spells it), else None."""
-    if not quote:
-        return None
-    return match_quote(quote, page.text)
+    return match_quote(quote or "", page.text)
 
 
 @dataclass(frozen=True)
@@ -364,7 +401,8 @@ class _Verdict:
 
 
 def _listing(pages: Sequence[Page]) -> tuple[int, int, Page | None, str | None]:
-    """(current undergraduates listed, former ones, first page with a list, its quote)."""
+    """(current undergraduates listed by name, former ones, first page with a current list,
+    its quote). A heading with nobody named under it is not evidence."""
     now: set[str] = set()
     before: set[str] = set()
     first: Page | None = None
@@ -376,37 +414,22 @@ def _listing(pages: Sequence[Page]) -> tuple[int, int, Page | None, str | None]:
             first = page
             quote = _verbatim(page.scan.evidence[: labsite.QUOTE_MAX], page)
             quote = quote or _verbatim(page.scan.heading, page)
-    if first is None:
-        first = next((p for p in pages if p.scan.undergrad_alumni), None)
-        if first is not None:
-            quote = _verbatim(first.scan.heading, first)
-    if first is None:  # a section called Undergraduates with nobody we could read under it
-        for page in pages:
-            head = page.scan.ug_heading
-            if head and _filled(page, head):
-                return 0, 0, page, _verbatim(head, page)
     return len(now), len(before), first, quote
 
 
-_EMPTY_SECTION = re.compile(
-    r"^(?:none|no one|n/a|currently,? (?:none|no)|we (?:have|currently have) no)", re.IGNORECASE
-)
-
-
-def _filled(page: Page, heading: str) -> bool:
-    """Whether the block after the heading ``heading`` does not say the section is empty."""
-    blocks = list(page.blocks)
-    if heading not in blocks:
-        return False
-    after = blocks[blocks.index(heading) + 1 : blocks.index(heading) + 2]
-    return not (after and _EMPTY_SECTION.match(after[0]))
+def _alumni_quote(pages: Sequence[Page]) -> tuple[Page, str | None] | None:
+    for page in pages:
+        if page.scan.undergrad_alumni:
+            text = (page.scan.alumni_evidence or "")[: labsite.QUOTE_MAX]
+            return page, _verbatim(text, page)
+    return None
 
 
 def _verdict(pages: Sequence[Page]) -> _Verdict:
     pairs = _statement_pairs(pages)
     refusals = [(p, s) for p, s in pairs if s.signal == "not taking"]
     invites = [(p, s) for p, s in pairs if s.signal == "welcomes"]
-    past = [(p, s) for p, s in pairs if s.signal == "has undergrads"]
+    past = [(p, s) for p, s in pairs if s.signal == "past undergrads"]
     current, _, listed, listing_quote = _listing(pages)
     flags: list[str] = []
     if invites:
@@ -421,9 +444,12 @@ def _verdict(pages: Sequence[Page]) -> _Verdict:
         return _Verdict("not taking", said.quote, page.url, tuple(flags))
     if listed is not None:
         return _Verdict("has undergrads", listing_quote, listed.url)
+    old = _alumni_quote(pages)
+    if old is not None:
+        return _Verdict("past undergrads", old[1], old[0].url)
     if past:
         page, said = past[0]
-        return _Verdict("has undergrads", said.quote, page.url)
+        return _Verdict("past undergrads", said.quote, page.url)
     return _Verdict("none found", None, None)
 
 
@@ -487,6 +513,13 @@ def _parse_answer(text: str, page: Page) -> _Verdict | None:
     shown = _verbatim(quote[: labsite.QUOTE_MAX], page)
     if shown is None or len(shown) > labsite.QUOTE_MAX + 1:
         return None
+    if signal == "has undergrads":  # only a members page can show who is in the lab now
+        if page.past:
+            signal = "past undergrads"
+        elif not _PEOPLE_URL.search(urlsplit(page.url).path):
+            return None
+    elif page.past:
+        return None
     return _Verdict(str(signal), shown, page.url)
 
 
@@ -501,8 +534,9 @@ def accuracy_flags(site: Site, person: Person, check: str = "unverified") -> lis
     if site.final_url and registrable_changed(site):
         host = urlsplit(site.final_url).hostname or ""
         flags.append(f"the lab link now redirects to {host}")
-    surname = last_name(person.name)
-    if surname and surname not in folded and site.status != "empty":
+    parts = surnames(person.name)
+    surname = parts[0] if parts else None
+    if surname and not any(x in folded for x in parts) and site.status != "empty":
         flags.append(f"the lab site never mentions “{surname.title()}”: may be the wrong person")
     host = (urlsplit(site.final_url or site.url).hostname or "").lower()
     if (
@@ -577,22 +611,23 @@ def check_lab(site: Site, person: Person, lab_name: str | None) -> str:
     lab's title or heading, or beside PI / director / professor), "mismatch" when the family
     name is nowhere on the site, the title is a department page, or the lab is named for
     someone else and nothing ties the person to it, else "unverified"."""
-    surname = last_name(person.name)
-    if surname is None or not site.pages or site.status == "empty":
+    parts = surnames(person.name)
+    if not parts or not site.pages or site.status == "empty":
         return "unverified"
     home = site.pages[0]
     top = _fold(" ".join(filter(None, (labsite.title_of(home.html), lab_name))))
-    if surname in top:
+    if any(x in top for x in parts):
         return "verified"
     for page in site.pages:
         for block in page.blocks:
             folded = _fold(block)
-            at = folded.find(surname)
-            while at >= 0:
-                if _PI_ROLE.search(block[max(0, at - 80) : at + len(surname) + 80]):
-                    return "verified"
-                at = folded.find(surname, at + 1)
-    if surname not in _fold(" ".join(p.text for p in site.pages)):
+            for surname in parts:
+                at = folded.find(surname)
+                while at >= 0:
+                    if _PI_ROLE.search(block[max(0, at - 80) : at + len(surname) + 80]):
+                        return "verified"
+                    at = folded.find(surname, at + 1)
+    if not any(x in _fold(" ".join(p.text for p in site.pages)) for x in parts):
         return "mismatch"
     title = labsite.title_of(home.html) or ""
     if _DEPT.match(title.strip()):
@@ -607,19 +642,21 @@ _STATUS_FLAG = {
     "dead": "the lab link is dead ({why})",
     "unreachable": "the lab link did not load ({why})",
     "empty": "the lab site has no readable text ({why})",
+    "blocked": "the lab site was not read: blocked ({why})",
 }
 
 
 def analyze(site: Site, person: Person, today: date, *, ask: Runner | None = None) -> LabCrawl:
     """The ``LabCrawl`` for ``person`` from a read of their lab site."""
-    if site.status in ("dead", "unreachable", "blocked") or not site.pages:
-        flag = _STATUS_FLAG.get(site.status)
+    if site.status != "ok" or not site.pages:
+        why = site.error or "no page could be read"
+        flag = _STATUS_FLAG.get(site.status, "the lab site was not read ({why})")
         return LabCrawl(
             lab_url=site.url,
             checked=today,
             status=site.status,
-            signal="none found",
-            flags=(flag.format(why=site.error),) if flag else (),
+            signal="unread",
+            flags=(flag.format(why=why),),
             lab_check="dead" if site.status == "dead" else "unverified",
         )
     pages = site.pages
@@ -630,16 +667,21 @@ def analyze(site: Site, person: Person, today: date, *, ask: Runner | None = Non
         if asked is not None:
             verdict, by = asked, "ai"
     current, alumni, _, _ = _listing(pages)
-    members = {n for p in pages for n in p.scan.members}
-    has_list = any(p.scan.has_member_heading for p in pages)
     home = pages[0]
     name = lab_name_of(labsite.title_of(home.html), labsite.first_heading(home.html))
+    personal = name is None and not any(p.scan.has_member_heading for p in pages)
+    note: list[str] = []
+    if personal and verdict.signal in ("has undergrads", "past undergrads"):
+        # a personal page (a CV, a homepage) names undergraduates the person once supervised,
+        # which says nothing about a lab
+        verdict = _Verdict("none found", None, None)
+        note.append("looks like a personal page, not a lab site: no lab members listed")
+    members = {n for p in pages for n in p.scan.members}
+    has_list = any(p.scan.has_member_heading for p in pages)
     check = check_lab(site, person, name)
-    flags = [*verdict.flags, *accuracy_flags(site, person, check)]
+    flags = [*verdict.flags, *note, *accuracy_flags(site, person, check)]
     if check == "mismatch" and not any("never mentions “" in f for f in flags):
         flags.append("the lab site looks like someone else's lab or a department page")
-    if site.status == "empty":
-        flags.append(_STATUS_FLAG["empty"].format(why=site.error))
     return LabCrawl(
         lab_url=site.url,
         checked=today,
@@ -672,6 +714,7 @@ class Target:
     id: str
     url: str
     person: Person
+    alts: tuple[str, ...] = ()  # other pages of theirs to read when the lab link fails
 
 
 def targets(items: Iterable[Opportunity]) -> list[Target]:
@@ -687,11 +730,23 @@ def targets(items: Iterable[Opportunity]) -> list[Target]:
             *((profile.summary,) if profile and profile.summary else ()),
             *item.fields,
         )
+        alts = tuple(
+            dict.fromkeys(
+                u
+                for u in (
+                    item.contact_url,
+                    item.contacts.lab_url if item.contacts else None,
+                    profile.lab_url if profile else None,
+                )
+                if u and public_url(u) and canonical_url(u) != canonical_url(link)
+            )
+        )
         out.append(
             Target(
                 item.id,
                 link,
                 Person(item.contact_name or item.title, topics, item.departments),
+                alts,
             )
         )
     return sorted(out, key=lambda t: t.id)
@@ -734,7 +789,19 @@ def crawl_labs(
             site = crawl_site(gated, first.url, max_pages=max_pages)
         except Exception as exc:  # noqa: BLE001 - one broken site must not stop the run
             site = Site(first.url, "unreachable", f"crashed: {type(exc).__name__}")
-        out = {t.id: analyze(replace_url(site, t.url), t.person, today, ask=ask) for t in group}
+        used = site
+        if site.status in ("dead", "unreachable", "empty"):
+            for alt in first.alts:  # the person's own page stands in for a broken lab link
+                try:
+                    other = crawl_site(gated, alt, max_pages=max_pages)
+                except Exception:  # noqa: BLE001, S112 - one broken site must not stop the run
+                    continue
+                if other.status == "ok":
+                    used = other
+                    break
+        out = {t.id: analyze(replace_url(used, t.url), t.person, today, ask=ask) for t in group}
+        if used is not site:
+            out = {k: _stand_in(v, site, used) for k, v in out.items()}
         if progress is not None:
             progress(f"{first.url}: {site.status}, {len(site.pages)} pages")
         return out
@@ -744,6 +811,16 @@ def crawl_labs(
         for part in pool.map(one, list(groups.values())):
             result.update(part)
     return result
+
+
+def _stand_in(crawl: LabCrawl, lab: Site, page: Site) -> LabCrawl:
+    """``crawl`` (read from ``page``, the person's own page) as the answer for the broken lab
+    link ``lab``: its status and check stay the lab link's, the lab name is dropped."""
+    note = f"the lab link failed ({lab.error}); read {page.url} instead"
+    check = "dead" if lab.status == "dead" else "unverified"
+    return replace(
+        crawl, status=lab.status, lab_check=check, lab_name=None, flags=(note, *crawl.flags)
+    )
 
 
 def replace_url(site: Site, url: str) -> Site:

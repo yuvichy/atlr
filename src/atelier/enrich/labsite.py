@@ -21,6 +21,7 @@ Everything returned that is shown to the user is a verbatim slice of the page te
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from datetime import date
 from urllib.parse import unquote, urldefrag, urljoin, urlsplit
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
@@ -269,8 +270,8 @@ _NOT_A_NEGATION = re.compile(
 
 @dataclass(frozen=True)
 class Statement:
-    """What the page says: ``signal`` "welcomes", "not taking" or "has undergrads" (a past or
-    present mention of undergraduates working in the lab), with the verbatim ``quote``."""
+    """What the page says: ``signal`` "welcomes", "not taking" or "past undergrads" (undergraduates the lab
+    had), with the verbatim ``quote``."""
 
     signal: str
     quote: str
@@ -298,10 +299,18 @@ def window(text: str, start: int, end: int, limit: int = QUOTE_MAX) -> str:
     return piece.strip()
 
 
-def statements(blocks: Iterable[str]) -> list[Statement]:
+_YEAR = re.compile(r"\b(20\d\d)\b")
+
+
+def statements(
+    blocks: Iterable[str], *, past_page: bool = False, year: int | None = None
+) -> list[Statement]:
     """Every explicit sentence about undergraduates in ``blocks`` (the page's text one block
     at a time, see ``segments``), in page order, once each. A sentence that matches both a
-    refusal and an invitation counts only as the refusal."""
+    refusal and an invitation counts only as the refusal. On a ``past_page`` (alumni, former
+    members) or in a sentence dated before ``year`` (default: this year) nothing is current:
+    refusals are dropped and the rest is "past undergrads"."""
+    this_year = year if year is not None else date.today().year
     out: list[Statement] = []
     seen: set[str] = set()
     for text in blocks:
@@ -312,16 +321,21 @@ def statements(blocks: Iterable[str]) -> list[Statement]:
                     if not _NOT_A_NEGATION.search(text[max(0, m.start() - 30) : m.end() + 10]):
                         hits.append((m.start(), signal, window(text, m.start(), m.end())))
         for m in _PAST.finditer(text):
-            hits.append((m.start(), "has undergrads", window(text, m.start(), m.end())))
+            hits.append((m.start(), "past undergrads", window(text, m.start(), m.end())))
         refused = {q for _, sig, q in hits if sig == "not taking"}
         done = {
-            q for _, sig, q in hits if sig == "has undergrads"
+            q for _, sig, q in hits if sig == "past undergrads"
         }  # "has mentored": past, not an offer
         for _, signal, quote in sorted(hits):
             if quote in seen or (signal != "not taking" and quote in refused):
                 continue
             if signal == "welcomes" and quote in done:
                 continue
+            old = any(int(y) < this_year for y in _YEAR.findall(quote))
+            if past_page or old:
+                if signal == "not taking":
+                    continue
+                signal = "past undergrads"
             seen.add(quote)
             out.append(Statement(signal, quote))
     return out
@@ -491,7 +505,7 @@ class MemberScan:
     undergrad_alumni: list[str] = field(default_factory=list)
     members: list[str] = field(default_factory=list)
     has_member_heading: bool = False
-    ug_heading: str | None = None
+    alumni_evidence: str | None = None
     heading: str | None = None
     evidence: str | None = None
 
@@ -545,7 +559,7 @@ def _heading_rank(tag: str, text: str) -> int:
     return 7 if tag in _PSEUDO_TAGS and len(text) <= 45 and _is_heading_text(text) else 0
 
 
-def scan_members(html: str) -> MemberScan:
+def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
     """Walk the page in order, tracking the stack of section headings, and collect the people
     listed under them (see ``MemberScan``)."""
     tree = LexborHTMLParser(html)
@@ -554,6 +568,7 @@ def scan_members(html: str) -> MemberScan:
     stack: list[tuple[int, str]] = []
     seen: dict[str, set[str]] = {"ug": set(), "alumni": set(), "members": set()}
     shown: list[str] = []
+    shown_alumni: list[str] = []
     last_pseudo = ""
     raw_heading = ""
     body = tree.body
@@ -570,12 +585,6 @@ def scan_members(html: str) -> MemberScan:
                 stack.pop()
             stack.append((rank, _clean_heading(text)))
             scan.has_member_heading = scan.has_member_heading or _is_heading_text(text)
-            if (
-                scan.ug_heading is None
-                and _UG_HEAD.match(_clean_heading(text))
-                and not any(_ALUMNI.search(h) for _, h in stack)
-            ):
-                scan.ug_heading = text
             if _UG_HEAD.match(_clean_heading(text)) and not _ALUMNI.search(text):
                 raw_heading = text if not raw_heading or scan.heading is None else raw_heading
             continue
@@ -584,7 +593,7 @@ def scan_members(html: str) -> MemberScan:
         heads = [h for _, h in stack]
         ug_context = any(_UG_HEAD.match(h) for h in heads)
         member_context = ug_context or any(_MEMBER_HEAD.match(h) for h in heads)
-        alumni = any(_ALUMNI.search(h) for h in heads)
+        alumni = alumni_page or any(_ALUMNI.search(h) for h in heads)
         role = _ROLE_UG.search(text[len(name) :]) is not None
         if ug_context or (member_context and role):
             kind = "alumni" if alumni else "ug"
@@ -595,6 +604,10 @@ def scan_members(html: str) -> MemberScan:
                     scan.heading = raw_heading or next(h for h in heads if _UG_HEAD.match(h))
                 if not alumni and scan.heading is not None and len(shown) < 6:
                     shown.append(text)
+                if alumni and len(shown_alumni) < 4:
+                    shown_alumni.append(text)
+                if not alumni and scan.heading is None and not scan.evidence:
+                    scan.evidence = text  # "Ann Lee, undergraduate researcher"
         if (
             member_context
             and not alumni
@@ -605,6 +618,8 @@ def scan_members(html: str) -> MemberScan:
             scan.members.append(name)
     if scan.heading is not None:
         scan.evidence = " ".join([scan.heading, *shown])
+    if shown_alumni:
+        scan.alumni_evidence = " ".join(shown_alumni)
     return scan
 
 

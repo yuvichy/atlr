@@ -96,7 +96,7 @@ def _plain(value: Any) -> Any:
 
 def _to_json(item: Opportunity) -> dict[str, Any]:
     out: dict[str, Any] = _plain(item)
-    out.pop("reading")  # site-only: derived from data/readings.json when the site is written
+    out["reading"] = None  # site-only: derived from data/readings.json when the site is written
     return out
 
 

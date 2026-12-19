@@ -701,3 +701,89 @@ td.rating { white-space: nowrap; }
 .d-p.why { color: var(--ink-2); }
 .you-col .first, .you-col .st-hint, .me-profile { max-width: 72ch; }
 @media (prefers-reduced-motion: reduce) { .me-dots { animation: none; } }
+
+/* ---- v13: the To do page (key 2) and its kits (DESIGN.md v13) ------------------------------ */
+#panel-todo { padding: 8px 24px 96px; }
+.td-wrap, .kit-view { max-width: 980px; margin: 0 auto; }
+.td-head { display: flex; align-items: baseline; gap: 14px; padding: 8px 0 6px; }
+.td-h1 { font-size: 18px; font-weight: 600; margin: 0; }
+.td-hide { margin-left: auto; font: inherit; font-size: 12px; color: var(--ink-2); background: none;
+  border: 1px solid var(--rule); border-radius: 3px; padding: 2px 8px; cursor: pointer; }
+.td-hide:hover { border-color: var(--ink-3); }
+.td-sec { margin: 18px 0 0; }
+.td-sh { display: flex; align-items: baseline; gap: 10px; margin: 0 0 4px; padding-bottom: 4px;
+  border-bottom: 1px solid var(--rule); font-size: 12px; font-weight: 600; letter-spacing: .04em;
+  text-transform: uppercase; color: var(--ink-2); }
+.td-n { font-variant-numeric: tabular-nums; color: var(--ink-3); }
+.td-hint { margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; }
+.td-empty { margin: 6px 0; }
+.td-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) 104px 236px 92px; align-items: center;
+  column-gap: 12px; min-height: 40px; padding: 4px 8px; border-bottom: 1px solid var(--rule-soft);
+  cursor: default; }
+.td-row:hover { background: var(--here); }
+.td-row:focus-visible, .kit-sec:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px;
+  background: var(--focus); box-shadow: inset 4px 0 0 var(--ink); }
+.td-title { display: flex; flex-direction: column; min-width: 0; }
+.td-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-note, .td-tag, .td-date { color: var(--ink-3); font-size: 12px; }
+.td-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-date { font-variant-numeric: tabular-nums; }
+.td-left { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.td-tag { text-align: right; }
+.td-check { width: 18px; height: 18px; padding: 0; border: 1.5px solid var(--ink-2); border-radius: 3px;
+  background: none; color: var(--ink); font: 700 13px/1 var(--sans); cursor: pointer; display: grid;
+  place-items: center; }
+.td-check:hover { background: var(--focus); }
+.td-check.on { background: var(--ink-3); border-color: var(--ink-3); color: var(--bg); }
+/* today and tomorrow are loud: a tint, bigger type, the countdown in bold, always in words */
+.td-row.lv-t0 { background: var(--red-bg); min-height: 48px; box-shadow: inset 4px 0 0 var(--red); }
+.td-row.lv-t0 .td-name { font-size: 15px; font-weight: 600; }
+.td-row.lv-t0 .td-left { color: var(--red); font-weight: 700; font-size: 14px; }
+.td-row.lv-t1 { background: var(--yellow-bg); min-height: 44px; box-shadow: inset 4px 0 0 var(--yellow); }
+.td-row.lv-t1 .td-name { font-size: 14.5px; font-weight: 600; }
+.td-row.lv-t1 .td-left { color: var(--yellow); font-weight: 700; }
+.td-row.lv-t0:focus-visible, .td-row.lv-t1:focus-visible { box-shadow: inset 4px 0 0 var(--ink); }
+/* done: struck through and grey, never lighter than --ink-3 (5.7:1 light, 6.4:1 dark; WCAG asks 3:1) */
+.td-row.is-done .td-name, .kit-title.is-done { text-decoration: line-through; color: var(--ink-3); }
+.td-row.is-done .td-left, .td-row.is-done .td-date { color: var(--ink-3); }
+.td-row.is-done { background: none; box-shadow: none; min-height: 36px; }
+.td-row.is-done .td-name { font-size: 13.5px; font-weight: 400; }
+/* missed: dimmed with ink-3 (not opacity, which would cut contrast), no strike: it is not done */
+.td-missed .td-sh { color: var(--ink-3); }
+.td-row.lv-missed .td-name { color: var(--ink-3); }
+.td-row.lv-missed .td-left { color: var(--ink-3); font-style: italic; }
+.kit-head { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 8px 0 10px;
+  border-bottom: 1px solid var(--rule); }
+.td-back { font: inherit; font-size: 12px; color: var(--ink-2); background: none; border: 0; padding: 0;
+  cursor: pointer; text-decoration: underline; text-decoration-color: var(--faint); }
+.kit-top { display: flex; align-items: center; gap: 12px; margin-top: 6px; }
+.kit-title { font-size: 20px; margin: 0; font-weight: 600; }
+.kit-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; margin: 4px 0 0 30px; }
+.kit-meta .lv-t0 { color: var(--red); font-weight: 700; }
+.kit-meta .lv-t1 { color: var(--yellow); font-weight: 700; }
+.kit-keys { margin: 6px 0 0 30px; font-size: 12px; }
+.kit-secs { padding-top: 6px; }
+.kit-sec { margin: 12px 0; padding: 10px 16px 12px; border: 1px solid var(--rule); border-radius: 4px; }
+.kit-sec:focus-visible { border-color: var(--ink); }
+.kit-sh { display: flex; align-items: center; gap: 12px; }
+.kit-sh h3 { margin: 0; font-size: 14px; flex: 1; }
+.kit-copy { font: inherit; font-size: 12px; color: var(--ink-2); background: none; border: 1px solid var(--rule);
+  border-radius: 3px; padding: 1px 8px; cursor: pointer; }
+.kit-copy:hover { border-color: var(--ink-3); }
+.kit-body { margin-top: 6px; font-size: 14px; line-height: 1.55; max-width: 84ch; }
+.kit-body p { margin: 6px 0; }
+.kit-body ul, .kit-body ol { margin: 4px 0; padding-left: 22px; }
+.kit-body li { margin: 2px 0; }
+.kit-body h4 { margin: 10px 0 2px; font-size: 13px; }
+.kit-body pre { margin: 4px 0; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; }
+.kit-body code { font: 12.5px var(--mono); background: var(--here); padding: 0 3px; border-radius: 2px; }
+.td-toast { position: fixed; left: 50%; bottom: 28px; transform: translateX(-50%); z-index: 50;
+  background: var(--ink); color: var(--bg); padding: 7px 14px; border-radius: 4px; font-size: 13px;
+  opacity: 0; pointer-events: none; transition: opacity .15s; }
+.td-toast.on { opacity: 1; }
+@media (max-width: 1100px) {
+  .td-row { grid-template-columns: 26px minmax(0, 1fr) 96px 220px; }
+  .td-tag { display: none; }
+}
+.kit-note { flex-basis: 100%; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical;
+  overflow: hidden; font-size: 12px; }

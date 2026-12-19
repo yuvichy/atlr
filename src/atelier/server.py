@@ -972,13 +972,12 @@ class _Handler(BaseHTTPRequestHandler):
         """``GET /api/kits``: every kit in ``local/applications`` for the To do page's Apply
         list (atelier.apply_kits). Read-only; the same Host and Origin checks as ``/api/kit``
         (and as the read side of ``/api/me``): a page on another origin cannot read it."""
-        if self.server.kits_dir is None:
-            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
-            return
         if not self._same_origin(required=False):
             self._send(HTTPStatus.FORBIDDEN, b"forbidden origin\n")
             return
-        self._json(HTTPStatus.OK, {"kits": list_kits(self.server.kits_dir)})
+        # no kits folder configured: an empty list, so the page's request is never a 404
+        kits = [] if self.server.kits_dir is None else list_kits(self.server.kits_dir)
+        self._json(HTTPStatus.OK, {"kits": kits})
 
     def do_PUT(self) -> None:
         if not self._guard():

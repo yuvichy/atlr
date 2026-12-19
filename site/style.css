@@ -87,7 +87,8 @@ a:hover { text-decoration-color: var(--ink); }
 .tab-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .tab-n { margin-left: auto; color: var(--ink-3); font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
 .side-sep { display: block; height: 1px; margin: 6px 14px; background: var(--rule); }
-.side-foot { margin-top: auto; padding: 10px 14px 9px; border-top: 1px solid var(--rule-soft); font-size: 12px; }
+/* 29px is the key line's height, so the sidebar's foot rule meets the key line's rule */
+.side-foot { margin-top: auto; box-sizing: border-box; height: 29px; display: flex; align-items: center; padding: 0 14px; border-top: 1px solid var(--rule-soft); font-size: 12px; }
 @media (prefers-reduced-motion: reduce) { .tab { transition: none; } }
 
 /* ---- header: one toolbar row (search, sort, toggles, ⋯) and the lens strip ----------- */
@@ -96,11 +97,10 @@ a:hover { text-decoration-color: var(--ink); }
 .toolbar { display: flex; align-items: center; gap: 0 24px; height: 40px; white-space: nowrap; min-width: 0; }
 .bar-right { margin-left: auto; display: inline-flex; align-items: center; gap: 2ch; flex: 0 0 auto; }
 .more { padding: 2px 6px; font-size: 15px; line-height: 1; color: var(--ink-2); }
-.search { display: inline-flex; align-items: baseline; gap: 1ch; min-width: 0; }
+.search { display: inline-flex; align-items: baseline; gap: 1ch; flex: 0 0 auto; }
 .search input { width: 36ch; background: transparent; border: 0; border-bottom: 1px solid var(--faint); padding: 2px 2px; text-overflow: ellipsis; }
 .search input:focus { border-bottom-color: var(--ink-2); outline: none; }
 .search input::placeholder { color: var(--ink-3); }
-@media (max-width: 1365px) { .search input { width: 28ch; } }
 
 /* ---- v8c: the message line, laid over the key line at the bottom, fading ------------- */
 #msg {
@@ -117,7 +117,8 @@ a:hover { text-decoration-color: var(--ink); }
 .msg.error { color: var(--red); }
 
 /* ---- v8c: the ⌘K jump box ----------------------------------------------------------- */
-.jump-overlay { align-items: flex-start; padding-top: 14vh; }
+/* two classes, so it wins over .overlay's centring further down */
+.overlay.jump-overlay { align-items: flex-start; padding-top: 14vh; }
 .jump-box { width: 64ch; max-width: calc(100vw - 48px); padding: 0; overflow: hidden; }
 #jump-input {
   display: block; width: 100%; border: 0; border-bottom: 1px solid var(--rule);
@@ -163,6 +164,7 @@ a:hover { text-decoration-color: var(--ink); }
 main { flex: 1 1 auto; min-height: 0; display: flex; }
 .views { flex: 1 1 auto; min-width: 0; overflow: auto; padding: 0 16px 24px; scrollbar-gutter: stable; }
 .panel { outline: none; }
+.panel:focus-visible { box-shadow: none; } /* the row cursor or the rail shows where focus is */
 .keys {
   flex: 0 0 auto; padding: 5px 16px; border-top: 1px solid var(--rule); font-size: 12px;
   white-space: nowrap; overflow: hidden; color: var(--ink-3);
@@ -247,7 +249,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 
 /* ---- detail panel ------------------------------------------------------------------- */
 .detail {
-  flex: 0 0 auto; width: clamp(300px, calc((100vw - var(--side-w)) * 0.3), 540px);
+  flex: 0 0 auto; width: clamp(300px, calc((100vw - var(--side-w)) * 0.3), 440px);
   border-left: 1px solid var(--rule); overflow: auto; background: var(--bg);
 }
 .d-bar {
@@ -350,7 +352,7 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .st-wrap { display: flex; align-items: flex-start; min-height: 100%; }
 .rail {
   position: sticky; top: 0; flex: 0 0 auto; width: 200px; align-self: flex-start;
-  height: calc(100vh - 112px); padding: 12px 0 16px; margin-left: -16px;
+  height: calc(100vh - 106px); /* the top bar, strip and key line are 106px */ padding: 12px 0 16px; margin-left: -16px;
   border-right: 1px solid var(--rule); display: flex; flex-direction: column;
 }
 .rail-h { margin: 0; padding: 4px 16px 6px; font-size: 12px; color: var(--ink-3); }
@@ -512,7 +514,7 @@ tr.is-done td.program { text-decoration: line-through; text-decoration-color: va
   .side-updated, .tab-name, .tab-n, .jump-open > span:first-child, .side-sep { display: none; }
   .jump-open { justify-content: center; margin: 2px 6px 10px; padding: 3px 0; }
   .tab { justify-content: center; padding: 0; }
-  .side-foot { padding: 10px 6px 9px; text-align: center; }
+  .side-foot { padding: 0 6px; justify-content: center; }
   #help-open { font-size: 0; }
   #help-open::after { content: "?"; font-size: 12px; }
 }

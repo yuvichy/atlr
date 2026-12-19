@@ -35,6 +35,22 @@ func openExternally(_ url: URL, background: Bool) {
     NSWorkspace.shared.open(url, configuration: config, completionHandler: nil)
 }
 
+/// A colour that follows the system appearance, from the site's light and dark tokens
+/// (site/style.css, DESIGN.md v9).
+func siteColor(light: UInt32, dark: UInt32) -> NSColor {
+    func rgb(_ v: UInt32) -> NSColor {
+        NSColor(srgbRed: CGFloat((v >> 16) & 0xff) / 255, green: CGFloat((v >> 8) & 0xff) / 255,
+                blue: CGFloat(v & 0xff) / 255, alpha: 1)
+    }
+    return NSColor(name: nil) { appearance in
+        appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua ? rgb(dark) : rgb(light)
+    }
+}
+
+let paper = siteColor(light: 0xffffff, dark: 0x22201d)
+let ink = siteColor(light: 0x2b2b2b, dark: 0xe6e1d8)
+let ink3 = siteColor(light: 0x666666, dark: 0xa8a398)
+
 /// A calm built-in notice shown when the server cannot be reached. Native views, so it needs
 /// no page, no script and no bridge.
 @MainActor
@@ -45,14 +61,14 @@ final class OfflineView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         wantsLayer = true
-        layer?.backgroundColor = NSColor.white.cgColor
+        updatePaper()
 
         let title = NSTextField(labelWithString: "atlr isn't running right now")
         title.font = NSFont.monospacedSystemFont(ofSize: 15, weight: .semibold)
-        title.textColor = NSColor(srgbRed: 0x2b / 255, green: 0x2b / 255, blue: 0x2b / 255, alpha: 1)
+        title.textColor = ink
 
         detail.font = NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
-        detail.textColor = NSColor(srgbRed: 0x66 / 255, green: 0x66 / 255, blue: 0x66 / 255, alpha: 1)
+        detail.textColor = ink3
         detail.alignment = .center
         detail.preferredMaxLayoutWidth = 460
 
@@ -75,6 +91,18 @@ final class OfflineView: NSView {
     }
 
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        updatePaper()
+    }
+
+    /// A layer's CGColor is a snapshot, so it is resolved again for the current appearance.
+    private func updatePaper() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            layer?.backgroundColor = paper.cgColor
+        }
+    }
 
     func setMessage(_ reason: String?) {
         var text = "The local server at 127.0.0.1:8765 didn't answer. "
@@ -110,6 +138,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         webView.allowsBackForwardNavigationGestures = false
         webView.allowsMagnification = true
         webView.autoresizingMask = [.width, .height]
+        webView.underPageBackgroundColor = paper  // no white flash behind the page in dark mode
 
         offline = OfflineView(frame: .zero)
         offline.autoresizingMask = [.width, .height]

@@ -12,7 +12,8 @@ One all-day event per dated item that is
 * a red ("act this week") recommendation,
 
 and never one the user marked not-for-me. Only real or unconfirmed deadlines count; a rolling
-placeholder is not a date. Deadlines more than ``KEEP_PAST_DAYS`` days past are left out.
+placeholder is not a date. Deadlines more than ``KEEP_PAST_DAYS`` days past are left out, and a
+feed holds at most ``MAX_EVENTS`` events (the soonest).
 Each event has a stable UID (a hash of the item id, so a changed date updates the event), the
 summary "<program> deadline", the apply link and stage in the description, and two display
 alarms, 7 days and 1 day before.
@@ -26,6 +27,7 @@ from urllib.parse import urlsplit
 
 CALENDAR_PATH = "/calendar.ics"
 KEEP_PAST_DAYS = 30
+MAX_EVENTS = 500  # a feed holds at most this many events (the soonest deadlines)
 PRODID = "-//research-atelier//deadlines//EN"
 ALARM_DAYS = (7, 1)
 FOLD_AT = 75  # octets per line, excluding the CRLF (RFC 5545 section 3.1)
@@ -125,7 +127,7 @@ def events(
         stage = _why(item, _record(state, item))
         if stage is not None:
             found.append((item, due, stage))
-    return sorted(found, key=lambda e: (e[1], e[0]["id"]))
+    return sorted(found, key=lambda e: (e[1], e[0]["id"]))[:MAX_EVENTS]
 
 
 def _event(item: dict[str, Any], due: date, stage: str, stamp: str) -> list[str]:

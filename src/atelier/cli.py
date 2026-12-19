@@ -63,6 +63,7 @@ from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
 from atelier.models import Status
+from atelier.netguard import pinned_transport
 from atelier.normalize import apply_status
 from atelier.pipeline import (
     ROOT,
@@ -82,7 +83,7 @@ from atelier.pipeline import (
 )
 from atelier.server import DEFAULT_PORT, AtelierServer, TrackingStore, feed_text, make_server
 from atelier.smart_filters import EXPAND_TIMEOUT, SmartFilters
-from atelier.state import load_dismissed, load_state, save_dismissed, save_state
+from atelier.state import atomic_write_bytes, load_dismissed, load_state, save_dismissed, save_state
 from atelier.tls import ssl_context
 
 _ID = re.compile(r"[0-9a-f]{16}")
@@ -109,7 +110,7 @@ def real_env(args: argparse.Namespace) -> Env:
         headers={"User-Agent": USER_AGENT},
         timeout=30.0,
         follow_redirects=True,
-        transport=CachingTransport(httpx.HTTPTransport(verify=ssl_context())),
+        transport=CachingTransport(pinned_transport(verify=ssl_context())),
     )
     now = datetime.now().astimezone()
     warnings: list[str] = []
@@ -498,8 +499,7 @@ def cmd_calendar(args: argparse.Namespace, hooks: Hooks) -> int:
         return _err(f"could not build the calendar: {exc}")
     target = Path(args.write)
     try:
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(text.encode("utf-8"))  # bytes: keep the CRLF line ends
+        atomic_write_bytes(target, text.encode("utf-8"))  # bytes: keep the CRLF line ends
     except OSError as exc:
         return _err(f"could not write {target}: {exc}")
     count = text.count("BEGIN:VEVENT")

@@ -393,21 +393,25 @@ def back_up_corrupt(path: Path, today: date, warnings: list[str]) -> None:
     warnings.append(f"{path} was unreadable or corrupt; moved to {backup} and starting empty")
 
 
-def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
-    """Write ``payload`` as JSON via a temp file in the same directory, fsync, then
-    ``os.replace`` (a reader never sees a half-written file)."""
+def atomic_write_bytes(path: Path, data: bytes) -> None:
+    """Write ``data`` via a temp file in the same directory, fsync, then ``os.replace`` (a
+    reader never sees a half-written file; on failure the old file stays and no temp is left)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=f".{path.name}.", suffix=".tmp")
     try:
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            json.dump(payload, fh, indent=2, sort_keys=True)
-            fh.write("\n")
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(data)
             fh.flush()
             os.fsync(fh.fileno())
         os.replace(tmp, path)
     except BaseException:
         Path(tmp).unlink(missing_ok=True)
         raise
+
+
+def atomic_write_json(path: Path, payload: dict[str, Any]) -> None:
+    """Write ``payload`` as JSON atomically (see ``atomic_write_bytes``)."""
+    atomic_write_bytes(path, (json.dumps(payload, indent=2, sort_keys=True) + "\n").encode("utf-8"))
 
 
 def load_versioned[T: (list[Any], dict[str, Any])](

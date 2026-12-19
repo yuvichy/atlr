@@ -24,7 +24,7 @@ import httpx
 from selectolax.lexbor import LexborHTMLParser
 
 from atelier.models import SourceFailure
-from atelier.netguard import public_url
+from atelier.netguard import pinned_transport, public_url
 from atelier.tls import ssl_context
 
 USER_AGENT = "research-atelier/0.1"
@@ -61,6 +61,7 @@ def make_client() -> httpx.Client:
         timeout=30.0,
         follow_redirects=True,
         verify=ssl_context(),
+        transport=pinned_transport(verify=ssl_context()),
     )
 
 

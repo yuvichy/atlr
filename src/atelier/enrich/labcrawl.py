@@ -80,6 +80,10 @@ class HostGate:
         self._locks: dict[str, threading.Lock] = {}
         self._next: dict[str, float] = {}
 
+    def cool(self, host: str, seconds: float) -> None:
+        """Hold ``host`` back for ``seconds`` (it said "too many requests")."""
+        self._next[host] = self._clock() + seconds
+
     def slot(self, host: str) -> "_Slot":
         with self._guard:
             lock = self._locks.setdefault(host, threading.Lock())
@@ -421,7 +425,7 @@ def _alumni_quote(pages: Sequence[Page]) -> tuple[Page, str | None] | None:
     for page in pages:
         if page.scan.undergrad_alumni:
             text = (page.scan.alumni_evidence or "")[: labsite.QUOTE_MAX]
-            return page, _verbatim(text, page)
+            return page, _verbatim(text, page) or _verbatim(page.scan.alumni_first, page)
     return None
 
 
@@ -513,6 +517,8 @@ def _parse_answer(text: str, page: Page) -> _Verdict | None:
     shown = _verbatim(quote[: labsite.QUOTE_MAX], page)
     if shown is None or len(shown) > labsite.QUOTE_MAX + 1:
         return None
+    if len(shown.split()) < 5 and signal == "has undergrads":
+        return None  # a bare heading ("Masters and Undergraduates") names nobody
     if signal == "has undergrads":  # only a members page can show who is in the lab now
         if page.past:
             signal = "past undergrads"
@@ -780,8 +786,16 @@ def crawl_labs(
         groups.setdefault(canonical_url(target.url), []).append(target)
 
     def gated(url: str) -> FetchedPage:
-        with gate.slot((urlsplit(url).hostname or "").lower()):
-            return get(url)
+        host = (urlsplit(url).hostname or "").lower()
+        for attempt in range(3):
+            try:
+                with gate.slot(host):
+                    return get(url)
+            except HttpFailure as exc:
+                if exc.status != 429 or attempt == 2:
+                    raise
+                gate.cool(host, 10.0 * (attempt + 1))
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def one(group: list[Target]) -> LabCache:
         first = group[0]

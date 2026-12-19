@@ -506,6 +506,7 @@ class MemberScan:
     members: list[str] = field(default_factory=list)
     has_member_heading: bool = False
     alumni_evidence: str | None = None
+    alumni_first: str | None = None
     heading: str | None = None
     evidence: str | None = None
 
@@ -594,7 +595,7 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
         ug_context = any(_UG_HEAD.match(h) for h in heads)
         member_context = ug_context or any(_MEMBER_HEAD.match(h) for h in heads)
         alumni = alumni_page or any(_ALUMNI.search(h) for h in heads)
-        role = _ROLE_UG.search(text[len(name) :]) is not None
+        role = _ROLE_UG.match(text[len(name) :].lstrip(" ,;:(-\u2013\u2014")) is not None
         if ug_context or (member_context and role):
             kind = "alumni" if alumni else "ug"
             if name not in seen[kind]:
@@ -620,6 +621,7 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
         scan.evidence = " ".join([scan.heading, *shown])
     if shown_alumni:
         scan.alumni_evidence = " ".join(shown_alumni)
+        scan.alumni_first = shown_alumni[0]
     return scan
 
 

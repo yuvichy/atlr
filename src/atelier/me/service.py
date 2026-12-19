@@ -19,7 +19,13 @@ from atelier.me.fitedit import Edit, apply_edits
 from atelier.me.materials import Materials
 from atelier.me.rate import Person, approved_profile, run_rating
 from atelier.me.ratings import RatingStore
-from atelier.me.suggest import SuggestError, load_suggestions, save_suggestions, suggest
+from atelier.me.suggest import (
+    SuggestError,
+    Suggestions,
+    load_suggestions,
+    save_suggestions,
+    suggest,
+)
 
 DEFAULT_WORKERS = 8
 DEFAULT_CALIBRATE = 40
@@ -133,17 +139,22 @@ class MeService:
     def start_suggest(self) -> bool:
         return self._start("suggest", self._suggest)
 
-    def _suggest(self) -> None:
+    def suggest_now(self, model: str = "sonnet") -> Suggestions:
+        """Run the suggestion step here and now (the CLI; the site uses ``start_suggest``)."""
         fit = load_fit(self.fit_path)
         out = suggest(
             self.materials.texts(),
             fit,
-            self._runner("sonnet") if self.materials.listing() else (lambda p: ""),
-            model="sonnet",
+            self._runner(model) if self.materials.listing() else (lambda p: ""),
+            model=model,
             now=self.clock(),
             previous=load_suggestions(self._suggestions_path),
         )
         save_suggestions(self._suggestions_path, out)
+        return out
+
+    def _suggest(self) -> None:
+        self.suggest_now()
 
     def start_rate(self) -> bool:
         return self._start("rate", self._rate)
@@ -153,6 +164,18 @@ class MeService:
             self._jobs["rate"]["message"] = line
 
     def _rate(self) -> str:
+        return self.rate_now()
+
+    def rate_now(
+        self,
+        *,
+        mode: str = "auto",
+        workers: int | None = None,
+        calibrate: int | None = None,
+        limit: int | None = None,
+        log: Callable[[str], None] | None = None,
+    ) -> str:
+        """Rate here and now (the CLI; the site uses ``start_rate``); a one-line result."""
         fit = load_fit(self.fit_path)
         self._runner("sonnet")
         profile = approved_profile(load_suggestions(self._suggestions_path))
@@ -162,12 +185,12 @@ class MeService:
             profile,
             self._runner,
             self.store,
-            mode="auto",
-            workers=self.workers,
-            calibrate=self.calibrate,
-            limit=None,
+            mode=mode,
+            workers=workers or self.workers,
+            calibrate=calibrate or self.calibrate,
+            limit=limit,
             now=self.clock(),
-            log=self._progress,
+            log=log or self._progress,
         )
         if report.model is None:
             return "everything is up to date"

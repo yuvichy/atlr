@@ -62,6 +62,9 @@ from atelier.collectors.saved import IngestSummary, ingest
 from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
+from atelier.me.service import DEFAULT_CALIBRATE, DEFAULT_WORKERS, MeError, RunnerFor
+from atelier.me.suggest import SuggestError
+from atelier.me.wiring import build_service
 from atelier.models import Status
 from atelier.netguard import pinned_transport
 from atelier.normalize import apply_status
@@ -69,6 +72,7 @@ from atelier.pipeline import (
     ROOT,
     CachingTransport,
     Env,
+    GuardedRunner,
     LockBusy,
     Paths,
     is_due,
@@ -178,6 +182,9 @@ class Hooks:
     server_running: Callable[[int], bool] = server_running
     browser_login: Callable[[str, Path], int] = field(
         default=lambda site, profile: browser_login(site, profile)
+    )
+    runner_factory: Callable[[str, str], Runner] = field(
+        default=lambda exe, model: partial(default_runner, executable=exe, model=model, tools=())
     )
     unblock: Callable[[Path, Path], dict[str, int]] = field(
         default=lambda root, registry: unblock(root, load_sources(registry), today=date.today())
@@ -466,6 +473,44 @@ def _expand_runner(args: argparse.Namespace, hooks: Hooks) -> Runner | None:
     return partial(default_runner, executable=executable, timeout=EXPAND_TIMEOUT, tools=())
 
 
+def _me_runner_for(args: argparse.Namespace, hooks: Hooks) -> RunnerFor:
+    """Per model alias, a guarded ``claude`` runner with no tools (the materials and people go
+    in the prompt only); None with ``--no-ai`` or when ``claude`` is not found."""
+    executable = None if getattr(args, "no_ai", False) else args.claude or hooks.which("claude")
+    if executable is None:
+        return lambda model: None
+    return lambda model: GuardedRunner(hooks.runner_factory(executable, model))
+
+
+def cmd_me_suggest(args: argparse.Namespace, hooks: Hooks) -> int:
+    service = build_service(_paths(args), _me_runner_for(args, hooks))
+    try:
+        out = service.suggest_now(args.model)
+    except (MeError, SuggestError, ValueError, OSError) as exc:
+        return _err(str(exc))
+    print(f"what you are drawn to: {out['profile']}")
+    for item in out["items"]:
+        print(f"  [{item['status']}] {item['action']}: {item['term']} ({item['source']})")
+    print(f"{len(out['items'])} suggestions saved; approve them on the You page")
+    return 0
+
+
+def cmd_me_rate(args: argparse.Namespace, hooks: Hooks) -> int:
+    service = build_service(_paths(args), _me_runner_for(args, hooks), workers=args.workers)
+    try:
+        text = service.rate_now(
+            mode=args.model,
+            workers=args.workers,
+            calibrate=args.calibrate,
+            limit=args.limit,
+            log=lambda line: print(line, flush=True),
+        )
+    except (MeError, ValueError, OSError) as exc:
+        return _err(str(exc))
+    print(text)
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
     paths = _paths(args)
     store = TrackingStore(paths.tracking, backups=paths.tracking.parent / "backups")
@@ -479,6 +524,7 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
             inbox=Inbox(paths.inbox, ingest=_inbox_ingest(paths)),
             kits_dir=paths.tracking.parent / "applications",
             smart=smart,
+            me=build_service(paths, _me_runner_for(args, hooks)),
         )
     except OSError as exc:
         return _err(f"could not listen on 127.0.0.1:{args.port}: {exc}")
@@ -726,6 +772,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("--claude", help="path to the claude CLI for smart-filter expansion")
     serve.set_defaults(func=cmd_serve)
+
+    me = sub.add_parser("me", help="your materials: suggested fit and per-item ratings")
+    me_sub = me.add_subparsers(dest="me_command", required=True)
+    me_suggest = me_sub.add_parser(
+        "suggest", help="read your uploaded materials and suggest fit.toml edits"
+    )
+    me_suggest.add_argument("--model", type=_model_name, default="sonnet")
+    me_suggest.add_argument("--claude", help="absolute path of the claude CLI")
+    me_suggest.set_defaults(func=cmd_me_suggest)
+    me_rate = me_sub.add_parser(
+        "rate", help="rate every person and opportunity 0-3 with parallel claude calls"
+    )
+    me_rate.add_argument(
+        "--model",
+        choices=("auto", "haiku", "sonnet"),
+        default="auto",
+        help="auto: calibrate Haiku against Sonnet first, then use Haiku only if it holds up",
+    )
+    me_rate.add_argument("--workers", type=_ranged(1, 32), default=DEFAULT_WORKERS)
+    me_rate.add_argument("--calibrate", type=_ranged(5, 200), default=DEFAULT_CALIBRATE)
+    me_rate.add_argument("--limit", type=int, help="rate at most this many this run")
+    me_rate.add_argument("--claude", help="absolute path of the claude CLI")
+    me_rate.set_defaults(func=cmd_me_rate)
 
     cal = sub.add_parser("calendar", help="write the deadline calendar (.ics) to a file")
     cal.add_argument("--write", required=True, metavar="PATH", help="where to write the .ics file")

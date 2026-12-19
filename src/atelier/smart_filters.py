@@ -20,8 +20,10 @@ Rules:
   are added after the answer's own terms (recall first: on 2026-12-19 the model's list for
   "neuroscience" lacked "brain", "neuron" and "cortex").
 * Cache: ``local/smart_filters.json`` (mode 600, atomic writes), ``{"version": 1,
-  "expansions": {interest: {"terms": [...], "created": "YYYY-MM-DD"}}}``, at most
-  ``max_cached`` interests (oldest dropped). Only AI answers are cached; a fallback is not, so the
+  "expansions": {interest: {"terms": [...], "created": "YYYY-MM-DD", "seq": n}}}``, at most
+  ``max_cached`` interests. ``seq`` is an insertion counter (one more than the largest stored),
+  so the oldest are dropped first, by (seq, created, interest), even when many share a day,
+  and the entry just written always stays (entries without ``seq`` count as 0). Only AI answers are cached; a fallback is not, so the
   next request asks again. An unreadable or wrong-shaped file is moved aside
   (``<name>.corrupt-<date>``) and the cache starts empty.
 * Fallback (runner off, failed, timed out or answer unusable): the interest plus the built-in
@@ -290,6 +292,13 @@ def parse_terms(text: str) -> list[object] | None:
     return list(terms) if isinstance(terms, list) else None
 
 
+def _seq(value: object) -> int:
+    """A stored insertion counter: a non-negative int (not a bool), else 0."""
+    if isinstance(value, int) and not isinstance(value, bool) and value >= 0:
+        return value
+    return 0
+
+
 def _new_guard(runner: Runner | None) -> "GuardedRunner":
     # Imported here: atelier.pipeline imports atelier.server, which imports this module.
     from atelier.pipeline import GuardedRunner
@@ -349,12 +358,13 @@ class SmartFilters:
             out[key] = {
                 "terms": clean_terms(terms, key),
                 "created": created if isinstance(created, str) else "",
+                "seq": _seq(entry.get("seq")),
             }
         return out
 
     def _save(self, entries: dict[str, dict[str, Any]]) -> None:
         if len(entries) > self._max_cached:
-            newest = sorted(entries, key=lambda k: (entries[k]["created"], k))
+            newest = sorted(entries, key=lambda k: (entries[k]["seq"], entries[k]["created"], k))
             entries = {k: entries[k] for k in newest[-self._max_cached :]}
         atomic_write_json(self.path, {"version": CACHE_VERSION, "expansions": entries})
         os.chmod(self.path, 0o600)
@@ -416,6 +426,7 @@ class SmartFilters:
         terms = clean_terms([*terms, *fallback_terms(interest)], interest)
         with self._lock:
             entries = self._load()
-            entries[interest] = {"terms": terms, "created": self._today().isoformat()}
+            seq = max((e["seq"] for e in entries.values()), default=0) + 1
+            entries[interest] = {"terms": terms, "created": self._today().isoformat(), "seq": seq}
             self._save(entries)
         return Expansion(interest, terms, False, "ai")

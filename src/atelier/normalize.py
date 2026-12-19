@@ -199,12 +199,22 @@ def _merge_pair(base: Opportunity, dup: Opportunity, today: date | None = None) 
         last_checked=max(base.last_checked, dup.last_checked),
         score=max(base.score, dup.score),
         status=status,
+        category=base.category or dup.category,
+        organisation=base.organisation or dup.organisation,
+        description=base.description or dup.description,
+        eligibility=base.eligibility or dup.eligibility,
+        first_year=base.first_year or dup.first_year,
+        verified=base.verified or dup.verified,
+        open_status=base.open_status or dup.open_status,
+        cadence=base.cadence or dup.cadence,
+        page_changed=base.page_changed or dup.page_changed,
     )
     return with_claims(merged, (*claims_of(base), *claims_of(dup)), today)
 
 
-# Which copy names a merged group: directory copies first, then parsed pages, OpenAlex, AI.
-_ORIGIN_PREFERENCE = ("directory", "parser", "openalex", "ai")
+# Which copy names a merged group: directory copies first, then the opportunity catalogue
+# (so the user's tracking of a catalogued program keeps one id), parsed pages, OpenAlex, AI.
+_ORIGIN_PREFERENCE = ("directory", "catalogue", "parser", "openalex", "ai")
 
 
 def _identity_key(item: Opportunity) -> tuple[bool, int, str, str, str]:
@@ -394,10 +404,20 @@ def merge_duplicates(
     return [_with_identity(g, group_copies[root]) for root, g in groups.items()]
 
 
+# Catalogue programs closed for this cycle (the next-year watchlist): never "due in 14 days".
+WATCH_STATUSES = frozenset({"next_year", "closed"})
+
+
 def apply_placeholders(items: list[Opportunity], today: date) -> list[Opportunity]:
-    """Give undated items a rolling placeholder deadline of today + 14 days."""
+    """Give undated items a rolling placeholder deadline of today + 14 days; programs closed
+    for this cycle (``WATCH_STATUSES``) stay undated (a placeholder they had is removed)."""
     out: list[Opportunity] = []
     for item in items:
+        if item.open_status in WATCH_STATUSES:
+            if item.deadline_kind == DeadlineKind.PLACEHOLDER:
+                item = replace(item, deadline=None, deadline_kind=DeadlineKind.NONE)
+            out.append(item)
+            continue
         # kind NONE with a non-None deadline is inconsistent; left untouched.
         is_undated = item.deadline_kind == DeadlineKind.NONE and item.deadline is None
         if is_undated or item.deadline_kind == DeadlineKind.PLACEHOLDER:

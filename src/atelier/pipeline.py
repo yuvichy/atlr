@@ -639,11 +639,8 @@ def _site_items(
 ) -> list[Opportunity]:
     """The items as the site shows them: cached link results applied (``apply_links``). A
     corrupt cache is moved aside with a warning; an unreadable one (OSError) becomes the
-    failed step "Link results" and the site is written without link results. Then the
-    recommendations and chosen applications of ``recommend.toml`` (``atelier.recommend``;
-    site-only fields, never saved in the state); a broken file is the failed step
-    "Recommendations" and the site is written without them. Every opportunity without a type
-    gets one inferred from the catalogue's ``[opp_types]`` (``catalogue.typed``); a broken
+    failed step "Link results" and the site is written without link results. Every
+    opportunity without a type gets one inferred from the catalogue's ``[opp_types]`` (``catalogue.typed``); a broken
     catalogue (already reported by the run) falls back to the default types."""
     no_cache: LinkCache = {}
     cache, _ = _guard(
@@ -658,14 +655,28 @@ def _site_items(
     linked = _researchers_only(
         paths, typed(apply_links(items, cache), types), today, failed, warnings
     )
+    return linked
+
+
+def _recommended(
+    paths: Paths,
+    items: list[Opportunity],
+    today: date,
+    failed: list[str],
+    warnings: list[str],
+) -> list[Opportunity]:
+    """``items`` with the recommendations and chosen applications of ``recommend.toml``
+    (``atelier.recommend``; site-only fields, never saved in the state). It runs after the
+    fit tiers, because yellow follows the tier; a broken file is the failed step
+    "Recommendations" and the site is written without them."""
     if not paths.recommend.exists():
-        return linked
+        return items
     rec, _ = _guard(
         RECOMMEND_LABEL, lambda: load_recommend(paths.recommend), None, failed, warnings
     )
     if rec is None:
-        return linked
-    return annotate(linked, rec, today, warnings=warnings)
+        return items
+    return annotate(items, rec, today, warnings=warnings)
 
 
 def _fit(
@@ -1490,6 +1501,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     site_items, fit = _fit(
         paths, _site_items(paths, items, today, run.failed, run.warnings), run.failed, run.warnings
     )
+    site_items = _recommended(paths, site_items, today, run.failed, run.warnings)
     index = write_site(
         site_items,
         fit=fit,
@@ -1548,6 +1560,7 @@ def regenerate_site(
         all_failed,
         link_warnings,
     )
+    site_items = _recommended(paths, site_items, today, all_failed, link_warnings)
     index = write_site(
         site_items,
         fit=fit,

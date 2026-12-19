@@ -12,6 +12,11 @@ Tiers are rule-based (``RULE``) until a later AI pass, and they never hide anyth
   paper titles (a passing mention), or nothing matches. A broad interest still counts as core
   when a specific one matches too.
 
+A topic tag that only an OpenAlex topic search put on a person (their sources hold
+``OpenAlex: <tag>``) says what was searched for, not what the person works on. Unless at least
+``search_tag_support`` other places (summary, lab page, paper titles, department, description)
+also mention it, that tag counts like a passing mention (``0`` switches this off).
+
 Matching uses the search index's normalisation and plural forms, over the item's search blob
 (never the person's name) plus its description. ``site/app.js`` ports ``tier_of`` and must agree with it.
 """
@@ -28,6 +33,8 @@ from atelier.search_index import SEP, build_blob, normalize, unique_terms, varia
 
 # The page's limits (LENS_LIMITS in server.py): a longer file would make the page refuse it.
 MAX_INTERESTS, MAX_LABEL, MAX_TERMS, MAX_TERM, MAX_EXCLUSIONS = 30, 40, 40, 60, 40
+MAX_SUPPORT = 20
+SEARCH_PREFIX = "OpenAlex: "
 RULE = "rule-based"
 TIERS = ("core", "maybe", "off-topic")
 
@@ -44,6 +51,7 @@ class FitConfig:
     interests: tuple[Interest, ...] = ()
     exclusions: tuple[str, ...] = ()
     broad: tuple[str, ...] = ()
+    search_tag_support: int = 0
 
 
 def _strings(value: object, what: str) -> tuple[str, ...]:
@@ -90,19 +98,40 @@ def load_fit(path: Path) -> FitConfig:
     unknown = [b for b in broad if b not in {i.label.lower() for i in interests}]
     if unknown:
         raise ValueError(f"fit: broad names interests that do not exist: {unknown}")
-    return FitConfig(enabled, tuple(interests), exclusions, broad)
+    support = fit.get("search_tag_support", 0)
+    if isinstance(support, bool) or not isinstance(support, int) or not 0 <= support <= MAX_SUPPORT:
+        raise ValueError(f"fit: search_tag_support must be a whole number from 0 to {MAX_SUPPORT}")
+    return FitConfig(enabled, tuple(interests), exclusions, broad, support)
 
 
 STRONG = ("tag", "one_liner", "title", "department")
 
 
-def _texts(item: Opportunity) -> tuple[str, str]:
+def _unsupported_search_tags(item: Opportunity, blob: dict[str, str], need: int) -> set[str]:
+    """Tags only an OpenAlex topic search put on ``item`` that fewer than ``need`` other
+    places (the blob without its tags, plus the description) mention."""
+    prefix = len(SEARCH_PREFIX)
+    searched = {normalize(s[prefix:]) for s in item.sources if s.startswith(SEARCH_PREFIX)}
+    tags = [t for t in blob.get("tag", "").split(SEP) if t in searched]
+    if need <= 0 or not tags:
+        return set()
+    others = [normalize(item.description or "")]
+    others += [seg for k, v in blob.items() if k != "tag" for seg in v.split(SEP)]
+    return {t for t in tags if sum(_has(t, f" {seg} ") for seg in others) < need}
+
+
+def _texts(item: Opportunity, need: int = 0) -> tuple[str, str]:
     """The normalised text rules match, padded: ``(strong, all)``. Strong is what the item says
     it is about (topic tags, one-liner, title, department, description); the rest adds the
-    summary, lab page and paper titles, which mention many topics in passing."""
-    blob = build_blob(item)
-    strong = [blob[k] for k in STRONG if k in blob] + [normalize(item.description or "")]
+    summary, lab page and paper titles, which mention many topics in passing, and the tags only
+    a search put there (see ``_unsupported_search_tags``)."""
+    blob = dict(build_blob(item))
+    weak_tags = _unsupported_search_tags(item, blob, need)
+    if weak_tags:
+        blob["tag"] = SEP.join(t for t in blob["tag"].split(SEP) if t not in weak_tags)
+    strong = [blob[k] for k in STRONG if blob.get(k)] + [normalize(item.description or "")]
     rest = [v for k, v in blob.items() if k not in STRONG]
+    rest += sorted(weak_tags)
     pad = SEP.join
     return f" {pad(p for p in strong if p)} ", f" {pad(p for p in [*strong, *rest] if p)} "
 
@@ -131,7 +160,7 @@ def tier_of(item: Opportunity, config: FitConfig) -> tuple[str, str] | None:
     """``(tier, one-sentence reason)``; None when the rules are switched off."""
     if not config.enabled:
         return None
-    strong, everything = _texts(item)
+    strong, everything = _texts(item, config.search_tag_support)
     specific = replace(
         config, interests=tuple(i for i in config.interests if not _broad(i, config))
     )
@@ -188,4 +217,5 @@ def config_json(config: FitConfig) -> dict[str, Any]:
         ],
         "exclusions": list(config.exclusions),
         "broad": list(config.broad),
+        "search_tag_support": config.search_tag_support,
     }

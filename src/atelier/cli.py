@@ -7,6 +7,7 @@ check coverage, and install the background jobs.
     atelier unblock [--list] [--json]
     atelier ingest [DIR] [--json]
     atelier serve [--port N] [--no-ai] [--claude PATH]
+    atelier calendar --write PATH [--port N]
     atelier profile [--budget N]
     atelier dismiss [--undo] ID
     atelier check [--known PATH]
@@ -38,6 +39,7 @@ from typing import Any
 
 import httpx
 
+from atelier.calendar_feed import CALENDAR_PATH
 from atelier.check import check_items, load_known
 from atelier.collectors.browser import (
     CONFIG_FILE,
@@ -77,7 +79,7 @@ from atelier.pipeline import (
     run_lock,
     run_profiles,
 )
-from atelier.server import DEFAULT_PORT, AtelierServer, TrackingStore, make_server
+from atelier.server import DEFAULT_PORT, AtelierServer, TrackingStore, feed_text, make_server
 from atelier.smart_filters import EXPAND_TIMEOUT, SmartFilters
 from atelier.state import load_dismissed, load_state, save_dismissed, save_state
 from atelier.tls import ssl_context
@@ -460,6 +462,25 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
     return 0
 
 
+def cmd_calendar(args: argparse.Namespace, hooks: Hooks) -> int:
+    paths = _paths(args)
+    store = TrackingStore(paths.tracking, backups=paths.tracking.parent / "backups")
+    try:
+        text = feed_text(paths.site / "data.json", store)
+    except (OSError, ValueError) as exc:
+        return _err(f"could not build the calendar: {exc}")
+    target = Path(args.write)
+    try:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(text.encode("utf-8"))  # bytes: keep the CRLF line ends
+    except OSError as exc:
+        return _err(f"could not write {target}: {exc}")
+    count = text.count("BEGIN:VEVENT")
+    print(f"wrote {count} deadline event(s) to {target}")
+    print(f"subscribe instead: webcal://127.0.0.1:{args.port}{CALENDAR_PATH}")
+    return 0
+
+
 def cmd_install(args: argparse.Namespace, hooks: Hooks) -> int:
     tools: dict[str, str] = {}
     for name in ("uv", "claude"):
@@ -651,6 +672,11 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("--claude", help="path to the claude CLI for smart-filter expansion")
     serve.set_defaults(func=cmd_serve)
+
+    cal = sub.add_parser("calendar", help="write the deadline calendar (.ics) to a file")
+    cal.add_argument("--write", required=True, metavar="PATH", help="where to write the .ics file")
+    cal.add_argument("--port", type=int, default=DEFAULT_PORT, help="port shown in the URL")
+    cal.set_defaults(func=cmd_calendar)
 
     inst = sub.add_parser("install", help="launchd jobs (server, daily refresh) and a shortcut")
     inst.add_argument("--port", type=int, default=DEFAULT_PORT)

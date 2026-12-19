@@ -13,7 +13,8 @@
      what the keys act on. No filled boxes, no rounded outlines. */
   --here: #f5f3ee;     /*  where you are: cursor row, chosen rows, chip, menu option, stage, rail, landing */
   --rule-left: inset 2px 0 0 var(--ink-2);  /* the focused item in a vertical list; chosen rows */
-  --rule-under: inset 0 -2px 0 var(--ink-2); /* the focused cell in a row (cells sit side by side) */
+  --rule-under: inset 0 -2px 0 var(--ink-2); /* focus on a toolbar control (tabs, buttons, chips) */
+  --focus: #efece6;    /*  the focused cell or link slot, filled edge to edge (v7b); ink-3 4.9:1 */
   --red: #a3302a;      /*  7.0:1  confirmed deadline within 7 days, always with ! */
   --green: #2c6a3d;    /*  6.6:1  good news, always with ✓ */
   --row-h: 32px;
@@ -48,7 +49,7 @@ a:hover { text-decoration-color: var(--ink); }
 .nolink { color: var(--ink); }
 
 :focus { outline: none; }
-:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 1px; }
+:focus-visible { outline: none; box-shadow: var(--rule-under); }
 
 /* ---- header: line, toolbar, lens strip --------------------------------------------- */
 .top { padding: 8px 16px 0; border-bottom: 1px solid var(--rule); flex: 0 0 auto; }
@@ -90,7 +91,11 @@ a:hover { text-decoration-color: var(--ink); }
 .plain { color: var(--ink-2); }
 #issues { color: var(--ink-3); }
 .plain:hover, .toggle:hover, .menu-btn:hover { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
-.top .tb:focus-visible { outline: 2px solid var(--ink-2); outline-offset: 2px; border-radius: 2px; }
+/* v7b: toolbar focus is the tab underline: 2px ink-2 under the control, square; a chip also
+   takes the tint. The search box already has its own bottom rule. */
+.top .tb:focus, .top .tb:focus-visible { outline: none; box-shadow: var(--rule-under); }
+.top .chip.tb:focus, .top .chip.tb:focus-visible { background: var(--here); }
+.top #search:focus, .top #search:focus-visible { box-shadow: none; }
 
 .strip { display: flex; align-items: center; gap: 8px; height: 36px; white-space: nowrap; min-width: 0; }
 .strip-label { color: var(--ink-3); width: 6ch; flex: 0 0 auto; }
@@ -135,13 +140,15 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
   scroll-margin-top: 36px;
 }
 .grid tr.sel > td { background: var(--here); }
-.grid td.stop[tabindex="0"], .grid a.stop[tabindex="0"] { box-shadow: var(--rule-under); border-radius: 0; }
-.grid a.stop[tabindex="0"] { text-decoration-color: transparent; padding-bottom: 2px; }
+/* v7b: the focused cell is filled edge to edge with --focus, square; a link fills the slot it
+   occupies, top to bottom, and keeps its own underline. No ring, no rounding. */
+.grid td.stop[tabindex="0"], .grid a.stop[tabindex="0"] { background: var(--focus); border-radius: 0; box-shadow: none; }
+.grid td.links a.stop { display: inline-block; line-height: calc(var(--row-h) - 1px); padding: 0 4px; margin: 0 -4px; }
 /* Chosen rows (⇧↑↓, ⇧-click, ⌘-click): the same tint, and the vertical-list rule down their
    left edge, so a choice reads as one bracketed block. */
 .grid tr.picked > td { background: var(--here); }
 .grid tr.picked > td:first-child { box-shadow: var(--rule-left); }
-.grid tr.picked > td.stop[tabindex="0"]:first-child { box-shadow: var(--rule-left), var(--rule-under); }
+.grid tr.picked > td.stop[tabindex="0"]:first-child { box-shadow: var(--rule-left); }
 .grid .stop { cursor: default; }
 .grid td.stop[data-action="star"], .grid td.stop[data-action="level"], .grid td.stop[data-action="app"],
 .grid td.stop[data-action="note"], .grid td.stop[data-action="jump"], .grid a.stop { cursor: pointer; }
@@ -254,7 +261,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 .d-list.hits { list-style: none; padding-left: 0; }
 .d-p.dim { color: var(--ink-3); }
 .legend .urgent, .legend .good { font-weight: 600; }
-.legend { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; margin-right: 14px; }
+.legend { flex: 0 0 auto; white-space: nowrap; margin-right: 14px; } /* a colour key is never cut */
 .strip > .lens-topics:last-of-type { flex: 1 1 0; }
 #help-box:focus, #help-box:focus-visible { outline: none; }
 @media (max-width: 1199px) { #lens-strip .lens-topics { visibility: hidden; } }
@@ -319,7 +326,7 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .st-note.error { color: var(--red); }
 .st-problems { margin: 8px 0 4px; color: var(--ink-3); }
 .st-problems .st-list > li { color: var(--ink-3); padding-top: 2px; padding-bottom: 2px; }
-.st-sec { margin: 0 0 20px; padding-bottom: 6px; scroll-margin-top: 8px; border-radius: 2px; }
+.st-sec { position: relative; margin: 0 0 20px; padding-bottom: 6px; scroll-margin-top: 8px; }
 .st-h {
   display: flex; align-items: baseline; justify-content: space-between; gap: 2ch;
   margin: 0; min-height: 40px; padding: 14px 8px 4px 10px;
@@ -334,13 +341,22 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 /* the section you jump to: the same paper tint as every "you are here", filling the section
    and fading out, with the 2px rule held on its left; reduced motion: no fade, it stays until
    the next key */
+/* v7b: the bar is its own layer on the section wrapper (::before, square, full height), so
+   the heading's tint and rule cannot cut it and no corner curls. */
 .st-sec.landed { animation: landed 1400ms ease-out 1; }
-@keyframes landed {
-  0%, 30% { background-color: var(--here); box-shadow: var(--rule-left); }
-  100% { background-color: rgba(245, 243, 238, 0); box-shadow: inset 2px 0 0 rgba(74, 74, 74, 0); }
+.st-sec.landed::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px;
+  background: var(--ink-2); z-index: 1; animation: landed-bar 1400ms ease-out 1 forwards;
 }
+.st-sec.landed .st-row:focus { box-shadow: none; }
+@keyframes landed {
+  0%, 30% { background-color: var(--here); }
+  100% { background-color: rgba(245, 243, 238, 0); }
+}
+@keyframes landed-bar { 0%, 30% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
-  .st-sec.landed { animation: none; background-color: var(--here); box-shadow: var(--rule-left); }
+  .st-sec.landed { animation: none; background-color: var(--here); }
+  .st-sec.landed::before { animation: none; }
 }
 
 .st-list { list-style: none; margin: 0; padding: 4px 0 0; }
@@ -388,6 +404,8 @@ body.dropping #views { box-shadow: inset 0 0 0 2px var(--ink-2); }
 
 /* ---- v7: Deadlines, upgraded (checked block, mentor, notes, recommendation) ------------ */
 .strip-gap { margin-left: 24px; }
+/* v7b: the small caption over the pinned, checked deadlines */
+tr.dl-cap td { height: 24px; padding-top: 6px; color: var(--ink-3); font-size: 12px; border-bottom: 0; }
 td.mentor { color: var(--ink); }
 td.mentor.dim { color: var(--ink-3); }
 td.vnote { color: var(--ink-2); }

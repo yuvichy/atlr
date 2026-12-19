@@ -448,12 +448,16 @@ _ROLE_WORDS = (
 # "(UBC undergraduate)", "Undergraduate Student": the role right after the name, or alone
 _ROLE_AFTER = re.compile(rf"^(?:[A-Z][\w.&-]*\s+){{0,3}}?{_ROLE_WORDS}\b")
 _SINGULAR = re.compile(
-    r"(?i:undergrad(?:uate)?(?:\s+(?:student|researcher|intern|trainee))?)\s*[)\]]?$"
+    r"(?i:undergrad(?:uate)?(?:\s+(?:student|researcher|research\s+assistant|intern|trainee))?)"
+    r"\s*[)\]]?$"
 )
-_ROLE_LABEL = re.compile(rf"^[(\[]?\s*(?:[A-Z][\w.&-]*\s+){{0,3}}?{_ROLE_WORDS}\s*[)\]]?$")
+_ROLE_LABEL = re.compile(rf"^[(\[]?\s*(?:[A-Z][\w.&-]*\s+)?{_ROLE_WORDS}\s*[)\]]?$")
 _PARTICLES = frozenset({"van", "de", "der", "den", "von", "da", "di", "del", "bin", "al", "el"})
 _NOT_NAME = frozenset(
     {
+        "researcher",
+        "researchers",
+        "summer",
         "lab",
         "laboratory",
         "group",
@@ -632,6 +636,52 @@ def _heading_rank(tag: str, text: str) -> int:
     return 7 if tag in _PSEUDO_TAGS and len(text) <= 90 and _is_heading_text(text) else 0
 
 
+_INLINE = re.compile(
+    r"^(?P<head>(?:current\s+)?undergrad(?:uate)?s?(?:\s+(?:students?|researchers?|members?))?)\s+"
+    r"(?P<names>(?:[A-Z][\w'\u2019.-]*\s+){1,7}[A-Z][\w'\u2019.-]*)$",
+    re.IGNORECASE,
+)
+
+
+def _inline_list(html: str, scan: MemberScan) -> None:
+    """ "UNDERGRADUATES Jory Redacted" in one block (a bold label then plain text):
+    the names with their label, unless an alumni heading came earlier."""
+    for block in segments(html):
+        if len(block.split()) <= 4 and _ALUMNI.search(block):
+            return
+        m = _INLINE.match(block)
+        if m is None:
+            continue
+        words = m.group("names").split()
+        if not all(w[0].isupper() for w in words):
+            continue
+        names = [" ".join(words[i : i + 2]) for i in range(0, len(words), 2)]
+        if len(words) % 2:
+            names = [" ".join(words)]
+        scan.undergrads.extend(names)
+        scan.ug_first = f"{m.group('head')} {names[0]}"
+        scan.heading = m.group("head")
+        scan.evidence = (
+            block[: QUOTE_MAX + 1].rsplit(" ", 1)[0] if len(block) > QUOTE_MAX else block
+        )
+        return
+
+
+_ROLE_LINE = re.compile(
+    r"(?:(?:research|postdoctoral|graduate|phd|ph\.d\.|masters?|doctoral)\s+)?"
+    r"(?:assistant|student|fellow|associate|researcher|scholar|scientist|postdoc|intern|"
+    r"technician)",
+    re.IGNORECASE,
+)
+
+
+_FORMER_LINE = re.compile(r"^(?:former|past|previous)\s+\w+\s*:", re.IGNORECASE)
+_UG_IN_PARENS = re.compile(
+    r"(?P<name>(?-i:[A-Z][\w'\u2019.-]*(?:\s+[A-Z][\w'\u2019.-]*){1,2}))\s*\([^)]*undergrad[^)]*\)",
+    re.IGNORECASE,
+)
+
+
 def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
     """Walk the page in order, tracking the stack of section headings, and collect the people
     listed under them (see ``MemberScan``)."""
@@ -705,6 +755,8 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
             )
         )
         rank = 0 if label or not text else _heading_rank(node.tag or "", text)
+        if rank == 7 and prev is not None and _ROLE_LINE.fullmatch(text):
+            rank = 0  # "Research Assistant" under a name is that person's role, not a section
         name = None if label else (name_of(text) if text else None)
         if rank and not (rank < 7 and name is not None and not _is_heading_text(text)):
             if rank == 7 and text == last_pseudo:
@@ -718,8 +770,8 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
             if _UG_HEAD.match(_clean_heading(text)) and not _ALUMNI.search(text):
                 raw_heading = text if not raw_heading or scan.heading is None else raw_heading
             continue
-        if not stack or not (rank or _is_item_node(node)):
-            continue
+        if not (rank or label or _is_item_node(node)):
+            continue  # cards often have no headings at all: a name and a role line
         heads = [h for _, h in stack]
         alumni = alumni_page or any(_ALUMNI.search(h) for h in heads)
         ug_context = any(_UG_HEAD.match(h) for h in heads) or (
@@ -728,19 +780,35 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
         member_context = ug_context or any(_MEMBER_HEAD.match(h) for h in heads)
         if name is None:
             # "Ann Lee" in one block and "Undergraduate Student" / "(Undergraduate)" in the next
-            if label and member_context and prev is not None:
+            if label and prev is not None:
                 record(prev, f"{prev} {text}", ug_context, alumni, True)
+            elif _FORMER_LINE.match(text):
+                for gone in _UG_IN_PARENS.finditer(text):
+                    record(gone.group("name"), gone.group(0), True, True, True)
+            elif prev is not None and (bio := _BIO_UG.search(text)):
+                record(prev, window(text, bio.start(), bio.end()), True, alumni, True)
             continue
         prev = name
         role = _ROLE_AFTER.match(text[len(name) :].lstrip(" ,;:(-\u2013\u2014")) is not None
         record(name, text, ug_context, alumni, role, member_context=member_context, heads=heads)
     if scan.heading is not None:
         scan.evidence = " ".join([scan.heading, *shown])
+    if not scan.undergrads and not alumni_page:
+        _inline_list(html, scan)
     if shown_alumni:
         scan.alumni_evidence = " ".join(shown_alumni)
         scan.alumni_first = shown_alumni[0]
     return scan
 
+
+_YEAR_WORD = r"(?:first|second|third|fourth|fifth|1st|2nd|3rd|4th|5th)"
+_BIO_UG = re.compile(
+    rf"\b(?:I am|I'm|is)\s+(?:currently\s+|now\s+)?(?:an?\s+)?(?:[\w'-]+\s+){{0,2}}?{_YEAR_WORD}[- ]year"
+    r"(?:\s+in\s+the\s+College\b|(?:\s+[\w'-]+){0,4}?\s+(?:students?|undergraduates?|majors?)\b)"
+    r"|\b(?:I am|I'm|is)\s+(?:currently\s+|now\s+)?(?:an?\s+)?(?:[\w'-]+\s+){0,2}?"
+    r"(?:undergraduate|college\s+student)\b",
+    re.IGNORECASE,
+)
 
 _DATED = re.compile(
     r"(?P<name>(?:[A-Z][\w'\u2019-]+|[A-Z]\.)(?: (?:[A-Z][\w'\u2019-]+|[A-Z]\.)){1,3}),\s+(?:[A-Z][\w.&-]*\s+){0,2}"

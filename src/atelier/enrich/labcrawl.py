@@ -676,7 +676,7 @@ def check_lab(site: Site, person: Person, lab_name: str | None) -> str:
     name is nowhere on the site, the title is a department page, or the lab is named for
     someone else and nothing ties the person to it, else "unverified"."""
     parts = surnames(person.name)
-    if not parts or not site.pages or site.status == "empty":
+    if not parts or not site.pages:
         return "unverified"
     home = site.pages[0]
     top = _fold(" ".join(filter(None, (labsite.title_of(home.html), lab_name))))
@@ -717,6 +717,14 @@ _STATUS_FLAG = {
 }
 
 
+def _unread_check(site: Site, person: Person) -> str:
+    """The lab check for a site that could not be read as a lab: dead, or (a short page such as
+    a one-screen homepage) whatever its own few lines say about the person."""
+    if site.status == "dead":
+        return "dead"
+    return check_lab(site, person, None) if site.status == "empty" else "unverified"
+
+
 def analyze(site: Site, person: Person, today: date, *, ask: Runner | None = None) -> LabCrawl:
     """The ``LabCrawl`` for ``person`` from a read of their lab site."""
     if site.status != "ok" or not site.pages:
@@ -728,7 +736,7 @@ def analyze(site: Site, person: Person, today: date, *, ask: Runner | None = Non
             status=site.status,
             signal="unread",
             flags=(flag.format(why=why),),
-            lab_check="dead" if site.status == "dead" else "unverified",
+            lab_check=_unread_check(site, person),
         )
     pages = site.pages
     parts = surnames(person.name)
@@ -894,7 +902,8 @@ def crawl_labs(
                     break
         out = {t.id: analyze(replace_url(used, t.url), t.person, today, ask=ask) for t in group}
         if used is not site:
-            out = {k: _stand_in(v, site, used) for k, v in out.items()}
+            people = {t.id: t.person for t in group}
+            out = {k: _stand_in(v, site, used, people[k]) for k, v in out.items()}
         if progress is not None:
             progress(f"{first.url}: {site.status}, {len(site.pages)} pages")
         return out
@@ -906,11 +915,11 @@ def crawl_labs(
     return result
 
 
-def _stand_in(crawl: LabCrawl, lab: Site, page: Site) -> LabCrawl:
+def _stand_in(crawl: LabCrawl, lab: Site, page: Site, person: Person) -> LabCrawl:
     """``crawl`` (read from ``page``, the person's own page) as the answer for the broken lab
     link ``lab``: its status and check stay the lab link's, the lab name is dropped."""
     note = f"the lab link failed ({lab.error}); read {page.url} instead"
-    check = "dead" if lab.status == "dead" else "unverified"
+    check = _unread_check(lab, person)  # judged from the lab link itself, not the stand-in
     return replace(
         crawl, status=lab.status, lab_check=check, lab_name=None, flags=(note, *crawl.flags)
     )

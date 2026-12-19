@@ -133,6 +133,8 @@ from atelier.collectors.public import (
     enrich_contacts,
     load_sources,
 )
+from atelier.collectors.reporter import SOURCE as REPORTER_SOURCE
+from atelier.collectors.reporter import by_department, collect_reporter
 from atelier.dedupe import fold_cycles, fold_into_catalogue
 from atelier.enrich.connections import apply_connections
 from atelier.enrich.contacts import CONTACTS_FILE, load_contacts, read_contacts, save_contacts
@@ -365,6 +367,7 @@ class Env:
     setup_warnings: list[str] = field(default_factory=list)
     browser: BrowserStep | None = None
     links: httpx.Client | None = None
+    reporter: httpx.Client | None = None
     clock: Callable[[], float] = time.monotonic
 
 
@@ -815,7 +818,17 @@ class _Run:
 # ---- collection -------------------------------------------------------------------------------
 
 
-def _collect_browser(run: _Run) -> None:
+def _live_days(previous: list[Opportunity]) -> dict[str, date]:
+    """For each source, the latest day an item of it was read from the live page (never a copy)."""
+    days: dict[str, date] = {}
+    for item in previous:
+        if item.source_snapshot is None and not item.saved_copy:
+            for name in item.sources:
+                days[name] = max(days.get(name, item.last_checked), item.last_checked)
+    return days
+
+
+def _collect_browser(run: _Run, previous: list[Opportunity]) -> None:
     """Render the ``fetch = "browser"`` sources in Chrome (opt-in; at human pace). Without the
     browser step, the sources with pages the user saved (``atelier ingest``) are still served
     from those copies."""
@@ -829,11 +842,43 @@ def _collect_browser(run: _Run) -> None:
     nothing = BrowserPages()
     run.browser, _ = _guard(
         "Browser",
-        lambda: step(run.sources, run.fetcher),
+        lambda: step(run.sources, run.fetcher, last_live=_live_days(previous)),
         nothing,
         run.failed,
         run.warnings,
     )
+
+
+def _collect_reporter(run: _Run) -> list[Opportunity]:
+    """NIH RePORTER PIs: they only add people (unfunded faculty are missing), and never replace
+    a directory, whatever the directories returned. Off without ``env.reporter``."""
+    client = run.env.reporter
+    if client is None:
+        return []
+    no_people: list[Opportunity] = []
+    people, ok = _guard(
+        REPORTER_SOURCE,
+        lambda: collect_reporter(client, run.env.today, warnings=run.warnings, sleep=run.env.sleep),
+        no_people,
+        run.failed,
+        run.warnings,
+    )
+    if not ok:
+        run.unavailable.add(REPORTER_SOURCE)
+    depts = by_department(people)
+    top = ", ".join(f"{d} {n}" for d, n in depts.most_common(5))
+    run.coverage.append(
+        Coverage(
+            REPORTER_SOURCE,
+            "https://reporter.nih.gov/",
+            "ok" if ok and people else "failed" if not ok else "empty",
+            len(people),
+            "UChicago principal investigators with an NIH project in the last two fiscal years "
+            "(adds people; unfunded faculty are missing, so directories stay primary)"
+            + (f". Largest departments: {top}" if top else ""),
+        )
+    )
+    return people
 
 
 def _collect_people(run: _Run, previous: list[Opportunity]) -> None:
@@ -889,6 +934,7 @@ def _collect_people(run: _Run, previous: list[Opportunity]) -> None:
     _add(run.failed, *oa_failed)
     run.unavailable.update(oa_failed)
     run.rate_limited = any("HTTP 429" in w for w in run.warnings)
+    labs = labs + _collect_reporter(run)
 
     run.step(FULL_STEPS[3])
     people, _ = _guard(
@@ -1462,7 +1508,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             "profiles and digests"
         )
 
-    _collect_browser(run)
+    _collect_browser(run, previous)
     _collect_people(run, previous)
     hintless = _collect_public(run)
     _collect_inbox(run, previous)

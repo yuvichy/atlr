@@ -646,3 +646,38 @@ td.matches .hit-src { flex: 0 0 auto; color: var(--ink-2); white-space: nowrap; 
 }
 /* v12: under 820px tall the sheet scrolls as a whole (the overlay does) instead of growing a hidden column */
 @media (max-height: 819px) { #help { overflow: auto; align-items: flex-start; } .help-box { max-height: none; } }
+
+/* ---- v13: your materials, suggestions and ratings (DESIGN.md 81 to 90) ------------------
+   The same rows and tints as the rest of the You page; the only new marks are a hairline rule
+   beside a quoted source line, a 4px progress bar in ink, and three dots for a rating. */
+.me-file { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
+.me-file-main { min-width: 0; }
+.me-file b, .me-sug b { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.me-file .copy { flex: 0 0 auto; font-size: 12px; line-height: 18px; }
+.me-sug { display: flex; align-items: flex-start; justify-content: space-between; gap: 2ch; }
+.me-sug-main { display: block; min-width: 0; flex: 1 1 auto; }
+.me-sug-head { display: block; }
+.me-verb { display: inline-block; min-width: 17ch; margin-right: 1ch; color: var(--ink-3); font-size: 12px; }
+.me-state { margin-left: 1.5ch; font-size: 12px; color: var(--ink-3); font-style: italic; }
+.me-sug.is-applied .me-state { color: var(--green); font-style: normal; }
+.me-sug.is-applied .me-state::before { content: "✓ "; }
+.me-sug.is-applied b, .me-sug.is-dismissed b { font-weight: 400; color: var(--ink-3); }
+.me-sug.is-dismissed b { text-decoration: line-through; text-decoration-color: var(--faint); }
+.me-sug.is-applied .first, .me-sug.is-dismissed .first, .me-sug.is-dismissed .me-quote { color: var(--ink-3); }
+.me-sug .first, .me-sug .me-quote { margin-left: calc(17ch + 1ch); }
+.me-quote { display: block; margin-top: 4px; padding-left: 10px; border-left: 2px solid var(--rule); color: var(--ink-2); font-family: var(--sans); line-height: 1.5; max-width: 80ch; }
+.me-src { font-family: var(--mono); font-size: 12px; color: var(--ink-3); white-space: nowrap; }
+.me-acts { display: flex; gap: 1ch; flex: 0 0 auto; }
+.me-acts .copy { font-size: 12px; line-height: 18px; }
+.me-profile { margin: 6px 10px 8px; max-width: 70ch; color: var(--ink); font-family: var(--sans); line-height: 1.6; }
+.me-bar { display: flex; align-items: center; gap: 1ch; font-variant-numeric: tabular-nums; }
+.me-bar progress { appearance: none; -webkit-appearance: none; width: 180px; height: 4px; border: 0; background: var(--rule); color: var(--ink-2); }
+.me-bar progress::-webkit-progress-bar { background: var(--rule); }
+.me-bar progress::-webkit-progress-value { background: var(--ink-2); }
+.me-bar progress::-moz-progress-bar { background: var(--ink-2); }
+.me-dots { margin-left: 0.5ch; color: var(--ink-3); animation: me-pulse 1.4s ease-in-out infinite; }
+@keyframes me-pulse { 50% { opacity: 0.3; } }
+.me-after b { font-weight: 600; color: var(--ink); }
+td.rating { color: var(--ink); white-space: nowrap; letter-spacing: 0.08em; }
+td.rating.low { color: var(--ink-3); }
+@media (prefers-reduced-motion: reduce) { .me-dots { animation: none; } }

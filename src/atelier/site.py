@@ -20,6 +20,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
+from atelier.appointments import group
 from atelier.models import Coverage, Enrichment, Opportunity
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
@@ -85,9 +86,17 @@ def _coverage_json(row: Coverage) -> dict[str, Any]:
     return asdict(row)
 
 
-def _sort_key(item: Opportunity) -> tuple[float, bool, date, str, str]:
-    """Topical fit first (never ease or eligibility), then date, title and id for stability."""
-    return (-item.score, item.deadline is None, item.deadline or date.max, item.title, item.id)
+def _sort_key(item: Opportunity) -> tuple[int, float, bool, date, str, str]:
+    """Non-core people last (``appointments.group``: appointment elsewhere or part-time, then
+    unverified), then topical fit (never ease or eligibility), then date, title and id."""
+    return (
+        group(item),
+        -item.score,
+        item.deadline is None,
+        item.deadline or date.max,
+        item.title,
+        item.id,
+    )
 
 
 def build_payload(

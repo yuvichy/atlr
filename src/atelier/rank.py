@@ -19,6 +19,7 @@ from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date
 
+from atelier.appointments import UNVERIFIED_CHECKS, apply_faculty_status, group
 from atelier.models import Opportunity, OppType
 from atelier.profile import FitConfig, Profile
 
@@ -99,9 +100,29 @@ def score(item: Opportunity, profile: Profile) -> Opportunity:
     return SCORERS[profile.fit.method]([item], profile)[0]
 
 
-def _sort_key(item: Opportunity) -> tuple[float, bool, date, str]:
-    return (-item.score, item.deadline is None, item.deadline or date.max, item.title)
+def unverified(item: Opportunity) -> bool:
+    """Found only through OpenAlex and not verified (``faculty_check``)."""
+    return item.faculty_check in UNVERIFIED_CHECKS
+
+
+def _labelled(item: Opportunity) -> Opportunity:
+    """A non-core person says why first in "why listed" (fit score unchanged)."""
+    raw = item.faculty_note or ""
+    note = raw[:1].upper() + raw[1:] + "."
+    if not raw or item.why_match.startswith(note):
+        return item
+    return replace(item, why_match=f"{note} {item.why_match}".strip())
+
+
+def _sort_key(item: Opportunity) -> tuple[int, float, bool, date, str]:
+    return (group(item), -item.score, item.deadline is None, item.deadline or date.max, item.title)
 
 
 def rank(items: list[Opportunity], profile: Profile) -> list[Opportunity]:
-    return sorted(SCORERS[profile.fit.method](items, profile), key=_sort_key)
+    """Score with the profile's fit method, mark each person's faculty status
+    (``atelier.appointments``), then sort by fit within groups: core faculty and everything
+    else first, then people with a primary appointment elsewhere or a part-time one, then
+    unverified people, whatever their fit."""
+    scored = SCORERS[profile.fit.method](items, profile)
+    marked = apply_faculty_status(scored, profile.faculty_status)
+    return sorted((_labelled(i) for i in marked), key=_sort_key)

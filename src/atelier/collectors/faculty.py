@@ -11,11 +11,16 @@ Directories are the ``kind = "lab"`` entries of ``sources.toml``. Each is read t
   is the text before the first comma. The name selector may match the card itself.
 * ``adapter = "cqe_json"``: the Chicago Quantum Exchange people feed (see ``_cqe_people``).
 
+A directory with ``pages`` whose last listed page is as full as its first is followed past
+them (``page=N`` -> ``page=N+1``) until a page is empty, fails or adds nobody new, at most
+``MAX_EXTRA_PAGES``; a full last page without a page number is flagged in the coverage note.
+
 Name-only people have no contact page; their id is the name scoped by the canonical listing URL
 (models.py id contract). The same person on several directories is one record whose
-``departments`` lists every directory: records join when their canonical profile URLs are equal
-or their normalized names (``normalized_name``) are equal, except that a name listed with two
-different profile URLs on one directory means two people and is never merged by name.
+``departments`` lists every directory: records join when their canonical profile URLs are equal,
+or when their normalized names (``normalized_name``) are equal and the profile links share a
+host or the directories' fields overlap (``_same_person``), except that a name listed
+with two different profile URLs on one directory means two people and is never merged by name.
 
 Every lab directory gets one ``Coverage`` row (ok, failed, empty or skipped); manual or gated
 non-directory sources get a "skipped" row too, so the coverage panel lists everything that has
@@ -25,6 +30,7 @@ to be checked by hand. One directory failing never stops the others.
 import json
 import re
 import unicodedata
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
 from typing import Any
@@ -53,7 +59,11 @@ from atelier.normalize import RECENT_WORKS_CAP
 # ---- names -------------------------------------------------------------------------------
 
 _TITLES = frozenset({"prof", "professor", "dr", "mr", "mrs", "ms"})
-_SUFFIXES = frozenset({"jr", "sr", "phd", "md"})
+# Trailing suffixes and degrees (medical directories list "Name, MD PhD" or "Name, MBBS").
+# Ambiguous ones that are also surnames ("Do", "Ms") are left alone.
+_SUFFIXES = frozenset(
+    {"jr", "sr", "phd", "md", "mbbs", "mph", "msc", "dds", "dmd", "mbchb", "facp", "frcp"}
+)
 
 
 def normalized_name(name: str) -> str:
@@ -64,8 +74,8 @@ def normalized_name(name: str) -> str:
        ("ø", "ł") and non-Latin scripts are kept as they are;
     3. every run of non-word characters (punctuation, hyphens, underscores) becomes one space
        (Unicode-aware, so "王伟" keeps a real key);
-    4. drop leading titles (prof, professor, dr, mr, mrs, ms) and trailing suffixes
-       (jr, sr, phd, md);
+    4. drop leading titles (prof, professor, dr, mr, mrs, ms) and trailing suffixes and degrees
+       (jr, sr, phd, md, mbbs, mph, msc, dds, dmd, mbchb, facp, frcp);
     5. drop single-letter tokens except the first and last (middle initials).
 
     Matching on this key is exact; there is no fuzzy matching, so nicknames ("Ed" vs "Edward")
@@ -251,43 +261,116 @@ def _browser_row(source: Source, result: BrowserResult) -> Coverage:
     return Coverage(source.name, source.url, status, 0, note)
 
 
+# Pages followed past a paginated directory's listed ``pages`` when the last one is full.
+MAX_EXTRA_PAGES = 20
+_PAGE_PARAM = re.compile(r"([?&]page=)(\d+)(?=&|$)")
+
+
+def _read_page(source: Source, fetcher: Fetcher | BrowserPages, url: str) -> list[_Card]:
+    text = fetcher.text(source.name, url)
+    if source.adapter == "cqe_json":
+        found = _cqe_people(source, text)
+    else:
+        found = _html_cards(source, url, text)
+    taken, saved = None, False
+    if isinstance(fetcher, BrowserPages):
+        taken = fetcher.snapshot(source.name, url)
+        saved = fetcher.from_saved(source.name)
+    return [replace(c, snapshot=taken, saved=saved) for c in found]
+
+
+def _follow(
+    source: Source, fetcher: Fetcher | BrowserPages, last: str, cards: list[_Card]
+) -> tuple[list[_Card], int, str]:
+    """Pages after ``last`` (``page=N`` -> ``page=N+1`` ...) until one fails, is empty or adds
+    nobody new (some sites repeat a page past the end), at most ``MAX_EXTRA_PAGES``. Returns
+    the new cards, the pages read and a coverage note ("" when the list ended)."""
+    match = _PAGE_PARAM.search(last)
+    if match is None:
+        return [], 0, "the last page was full, more may exist"
+    start = int(match.group(2))
+    known = len(_dedup(cards))
+    more: list[_Card] = []
+    for n in range(1, MAX_EXTRA_PAGES + 1):
+        url = f"{last[: match.start(2)]}{start + n}{last[match.end(2) :]}"
+        try:
+            found = _read_page(source, fetcher, url)
+        except (SourceFailure, ValueError):
+            return more, n - 1, ""  # past the end (e.g. HTTP 404): the list ended
+        if len(_dedup([*cards, *more, *found])) == known:
+            return more, n, ""
+        more.extend(found)
+        known = len(_dedup([*cards, *more]))
+    return more, MAX_EXTRA_PAGES, f"stopped after {MAX_EXTRA_PAGES} more pages; check by hand"
+
+
 def _sweep_source(source: Source, fetcher: Fetcher | BrowserPages) -> tuple[list[_Card], Coverage]:
     urls = (source.url, *source.pages)
     cards: list[_Card] = []
+    counts: list[int] = []
     errors: list[str] = []
     for url in urls:
         try:
-            text = fetcher.text(source.name, url)
-            if source.adapter == "cqe_json":
-                found = _cqe_people(source, text)
-            else:
-                found = _html_cards(source, url, text)
-            taken, saved = None, False
-            if isinstance(fetcher, BrowserPages):
-                taken = fetcher.snapshot(source.name, url)
-                saved = fetcher.from_saved(source.name)
-            cards.extend(replace(c, snapshot=taken, saved=saved) for c in found)
+            found = _read_page(source, fetcher, url)
+            cards.extend(found)
+            counts.append(len(found))
         except SourceFailure as exc:
             errors.append(str(exc))
+            counts.append(0)
         except ValueError as exc:  # defensive: unexpected data must not stop the sweep
             errors.append(f"cannot read {url}: {exc}")
+            counts.append(0)
+    extra, read, warning = 0, 0, ""
+    if source.pages and 0 < counts[0] <= counts[-1]:
+        more, read, warning = _follow(source, fetcher, urls[-1], cards)
+        cards.extend(more)
+        extra = read
     cards = _dedup(cards)
     status: CoverageStatus
+    swept = len(urls) + extra
+    notes = [f"swept {swept} pages" if swept > 1 else ""]
+    if read:
+        notes[0] += " (followed past the listed pages)"
+    if warning:
+        notes.append(warning)
     if errors:
         status, note = "failed", "; ".join(errors)
     elif not cards:
         status, note = "empty", "no person cards matched"
     else:
-        status, note = "ok", f"swept {len(urls)} pages" if len(urls) > 1 else ""
+        status, note = "ok", "; ".join(n for n in notes if n)
     return cards, Coverage(source.name, source.url, status, len(cards), note)
 
 
 # ---- merging across directories ----------------------------------------------------------
 
 
+# Words too generic to make two directories' fields overlap ("data science", "computer science").
+_GENERIC_FIELD_WORDS = frozenset({"and", "of", "the", "science", "sciences", "studies"})
+
+
+def _field_words(card: _Card) -> set[str]:
+    words = {w for f in (*card.source.fields, *card.extra_fields) for w in f.casefold().split()}
+    return words - _GENERIC_FIELD_WORDS
+
+
+def _same_person(a: _Card, b: _Card) -> bool:
+    """Two same-name cards are one person: same directory, profile links on one host, or
+    overlapping departments (a shared word in the directories' fields). A shared path alone
+    is no evidence: departments reuse one page template on their own hosts (Chemistry and
+    Philosophy both use /faculty/<name>). Otherwise they are two people (e.g. "Wenxi Tamsett" in
+    Chemistry and in Medicine)."""
+    if a.source.name == b.source.name:
+        return True
+    if a.url and b.url and _site(a.url) == _site(b.url):
+        return True
+    return bool(_field_words(a) & _field_words(b))
+
+
 def _groups(cards: list[_Card]) -> list[list[_Card]]:
-    """Union-find: same canonical link, or same normalized name unless one directory lists that
-    name with two different links (two people). Groups are ordered by first card."""
+    """Union-find: same canonical link, or same normalized name when ``_same_person`` says
+    so, unless one directory lists that name with two different links (two people). Groups
+    are ordered by first card."""
     parent = list(range(len(cards)))
 
     def find(i: int) -> int:
@@ -315,8 +398,10 @@ def _groups(cards: list[_Card]) -> list[list[_Card]]:
             if url:
                 links.setdefault(cards[i].source.name, set()).add(canonical_url(url))
         if all(len(urls) == 1 for urls in links.values()):
-            for i in members[1:]:
-                unite(members[0], i)
+            for n, i in enumerate(members):
+                for j in members[n + 1 :]:
+                    if _same_person(cards[i], cards[j]):
+                        unite(i, j)
     grouped: dict[int, list[_Card]] = {}
     for i, card in enumerate(cards):
         grouped.setdefault(find(i), []).append(card)
@@ -443,35 +528,187 @@ def _note(source: Source, reason: str) -> str:
 # ---- linking publications ----------------------------------------------------------------
 
 
-def link_publications(
-    directory: list[Opportunity], openalex: list[Opportunity]
-) -> list[Opportunity]:
-    """Attach OpenAlex authors to directory people by exact normalized name.
+# Author names OpenAlex uses for unresolved or placeholder authors: never a person.
+JUNK_NAME_KEYS = frozenset({"anonymous", "unknown", "et al", "others"})
 
-    An author whose name matches exactly one directory person is merged into that person
-    (recent works, fields, sources and the OpenAlex URL are added; the directory id, name and
-    contact stay). A name shared by two or more directory people is ambiguous: nothing is
-    merged and both people and the author are kept. Unmatched and ambiguous authors are
-    returned after the directory, with ``in_directory=False`` ("found via publications").
+
+def _initial_signature(key: str) -> tuple[str, str] | None:
+    tokens = key.split()
+    return (tokens[0][0], tokens[-1]) if len(tokens) >= 2 else None
+
+
+def name_resolver(keys: Iterable[str]) -> Callable[[str], str]:
+    """A function from a name to its matching key: ``normalized_name``, except that a name
+    whose first token is an initial ("E. E. Redacted" -> "e Redacted") becomes the one full-name key
+    among ``keys`` with the same first letter and surname ("Name Redacted"). With no such key,
+    or two or more ("Ada Example" and "Anna Example" for "A. Example"), the initials are kept
+    as they are: a name is never guessed and a bare surname never matches."""
+    full: dict[tuple[str, str], set[str]] = {}
+    for key in keys:
+        sig = _initial_signature(key)
+        if sig is not None and len(key.split()[0]) > 1:
+            full.setdefault(sig, set()).add(key)
+
+    def resolve(name: str) -> str:
+        key = normalized_name(name)
+        sig = _initial_signature(key)
+        if sig is None or len(key.split()[0]) > 1:
+            return key
+        found = full.get(sig, set())
+        return next(iter(found)) if len(found) == 1 else key
+
+    return resolve
+
+
+def _usable(key: str) -> bool:
+    return bool(key) and key not in JUNK_NAME_KEYS
+
+
+def _is_initials(key: str) -> bool:
+    return _initial_signature(key) is not None and len(key.split()[0]) == 1
+
+
+MIN_SHARED_COAUTHORS = 2
+
+
+def _related(
+    one: Opportunity, others: list[Opportunity], coauthors: Mapping[str, Collection[str]]
+) -> bool:
+    """Evidence that an initials record ("M. Li") is the same person as ``others`` ("Melisende
+    Li"): a shared work title (OpenAlex often splits one work into versions) or at least
+    ``MIN_SHARED_COAUTHORS`` shared coauthors (one is weak: a big lab's PI co-authors with
+    many people). Two records listed together on one work are two people: never related."""
+    mine = set(one.source_urls)
+    theirs = {u for o in others for u in o.source_urls}
+    if any(t in coauthors.get(m, ()) for m in mine for t in theirs):
+        return False
+    titles = {" ".join(w.casefold().split()) for w in one.recent_works}
+    if titles & {" ".join(w.casefold().split()) for o in others for w in o.recent_works}:
+        return True
+    near = {c for m in mine for c in coauthors.get(m, ())} - mine - theirs
+    shared = near & {c for t in theirs for c in coauthors.get(t, ())}
+    return len(shared) >= MIN_SHARED_COAUTHORS
+
+
+def _fold(group: list[Opportunity], previous_ids: Collection[str] = ()) -> Opportunity:
+    """One record for OpenAlex records of one person, named by (first match): the record
+    whose id was last run's id (``previous_ids``, so a new variant never re-keys the person),
+    then a full-name record, then the smallest OpenAlex URL. The others' ids become merged
+    ids."""
+
+    if len(group) == 1:
+        return group[0]
+
+    def order(item: Opportunity) -> tuple[bool, bool, str]:
+        first = normalized_name(item.title).split()[0]  # usable keys only: never empty
+        return (item.id not in previous_ids, len(first) == 1, min(item.source_urls, default=""))
+
+    head, *rest = sorted(group, key=order)
+    return replace(
+        head,
+        recent_works=_union([w for g in (head, *rest) for w in g.recent_works])[:RECENT_WORKS_CAP],
+        fields=_union([f for g in (head, *rest) for f in g.fields]),
+        source_urls=_union([u for g in (head, *rest) for u in g.source_urls]),
+        sources=_union([x for g in (head, *rest) for x in g.sources]),
+        merged_ids=_union([*head.merged_ids, *(i for g in rest for i in (g.id, *g.merged_ids))]),
+    )
+
+
+def dedupe_authors(
+    authors: list[Opportunity],
+    known_keys: Iterable[str] = (),
+    *,
+    coauthors: Mapping[str, Collection[str]] | None = None,
+    previous_ids: Collection[str] = (),
+) -> list[Opportunity]:
+    """Fold OpenAlex name variants of one person into one record.
+
+    OpenAlex often splits a person into several author ids ("Name Redacted", "Name Redacted", "E.E. Redacted"). Records with the same ``normalized_name`` are one person; an
+    initials record joins the one full name it resolves to (``name_resolver`` over the
+    authors' own names plus ``known_keys``, e.g. directory names) only with evidence
+    (``_related``: a shared work title or coauthor; ``coauthors``: coauthor URLs per author
+    URL). Empty and placeholder names ("Anonymous") never merge. The folded record keeps last
+    run's id when one of its records had it (``_fold``). Output order: each person at the
+    position of their first record.
     """
+    links = coauthors or {}
+    resolve = name_resolver([*known_keys, *(normalized_name(a.title) for a in authors)])
+    groups: dict[str, list[tuple[int, Opportunity]]] = {}
+    initials: list[tuple[int, Opportunity]] = []
+    for n, author in enumerate(authors):
+        key = normalized_name(author.title)
+        if not _usable(key):
+            groups[f"\0{n}"] = [(n, author)]
+        elif _is_initials(key):
+            initials.append((n, author))
+        else:
+            groups.setdefault(key, []).append((n, author))
+    for n, author in initials:
+        key = full = resolve(author.title)
+        if full not in groups or not _related(author, [a for _, a in groups[full]], links):
+            key = normalized_name(author.title)
+        groups.setdefault(key, []).append((n, author))
+    ordered = sorted(groups.values(), key=lambda g: min(n for n, _ in g))
+    return [_fold([a for _, a in sorted(g, key=lambda x: x[0])], previous_ids) for g in ordered]
+
+
+def link_publications(
+    directory: list[Opportunity],
+    openalex: list[Opportunity],
+    *,
+    coauthors: Mapping[str, Collection[str]] | None = None,
+    previous_ids: Collection[str] = (),
+) -> list[Opportunity]:
+    """Attach OpenAlex authors to directory people by name.
+
+    Name variants are folded first (``dedupe_authors``). An author whose ``normalized_name``
+    is exactly one directory person's is merged into that person (recent works, fields,
+    sources and the OpenAlex URLs are added; the directory id, name and contact stay). An
+    initials author ("E. E. Redacted") whose initials fit exactly one directory person's full
+    name is merged only when it shares a work title or coauthor with what that person already
+    has (``_related``), so a student "M. Li" never joins professor "Melisende Li". The author's own
+    id follows through ``carry_over``'s URL match (a former id); the ids of variants folded
+    into it stay ``merged_ids``, so their stars and notes follow but a not-for-me on a variant
+    never hides the person. A name shared by two or more directory people is ambiguous:
+    nothing is merged and both people and the author are kept. Unmatched and ambiguous
+    authors are returned after the directory, in input order, with ``in_directory=False``
+    ("found via publications").
+    """
+    links = coauthors or {}
     people = list(directory)
     index: dict[str, list[int]] = {}
     for i, person in enumerate(people):
         key = normalized_name(person.title)
-        if key:  # an empty key never links
+        if _usable(key):  # an empty key never links
             index.setdefault(key, []).append(i)
-    unlinked: list[Opportunity] = []
-    for author in openalex:
+    authors = dedupe_authors(openalex, known_keys=index, coauthors=links, previous_ids=previous_ids)
+    resolve = name_resolver([*index, *(normalized_name(a.title) for a in authors)])
+    unlinked: list[tuple[int, Opportunity]] = []
+    deferred: list[tuple[int, Opportunity]] = []
+    for n, author in enumerate(authors):
+        if resolve(author.title) != normalized_name(author.title):
+            deferred.append((n, author))  # initials expanded to a full name: needs evidence
+            continue
         matches = index.get(normalized_name(author.title), [])
         if len(matches) != 1:
-            unlinked.append(replace(author, in_directory=False))
+            unlinked.append((n, replace(author, in_directory=False)))
             continue
-        person = people[matches[0]]
-        people[matches[0]] = replace(
-            person,
-            recent_works=_union([*person.recent_works, *author.recent_works])[:RECENT_WORKS_CAP],
-            fields=_union([*person.fields, *author.fields]),
-            source_urls=_union([*person.source_urls, *author.source_urls]),
-            sources=_union([*person.sources, *author.sources]),
-        )
-    return people + unlinked
+        people[matches[0]] = _attach(people[matches[0]], author)
+    for n, author in deferred:
+        matches = index.get(resolve(author.title), [])
+        if len(matches) != 1 or not _related(author, [people[matches[0]]], links):
+            unlinked.append((n, replace(author, in_directory=False)))
+            continue
+        people[matches[0]] = _attach(people[matches[0]], author)
+    return people + [a for _, a in sorted(unlinked, key=lambda x: x[0])]
+
+
+def _attach(person: Opportunity, author: Opportunity) -> Opportunity:
+    return replace(
+        person,
+        recent_works=_union([*person.recent_works, *author.recent_works])[:RECENT_WORKS_CAP],
+        fields=_union([*person.fields, *author.fields]),
+        source_urls=_union([*person.source_urls, *author.source_urls]),
+        sources=_union([*person.sources, *author.sources]),
+        merged_ids=_union([*person.merged_ids, *author.merged_ids]),
+    )

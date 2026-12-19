@@ -14,14 +14,17 @@ write the site):
    publications, contacts for OpenAlex-only people (``enrich_contacts``), public pages
    (``collect_public``), the listserv inbox (``read_inbox`` + ``extract_from_page``), AI
    extraction of hint-less pages and AI discovery (with the CCRF pages as places);
-2. ``merge_duplicates`` (by id, URL and same-site title), own program pages read for a
+2. ``merge_duplicates`` (by id, URL and same-site title), the faculty check for people found
+   only through OpenAlex (``check_people``: merged into a people-page record, kept as listed
+   or unverified, or hidden into ``data/openalex_unmatched.json``), own program pages read for a
    missing deadline and eligibility tags (``follow_program_pages``; AI items from a listing
    were first given their own page from its links, ``link_own_pages``), ``rank``,
    ``profile_people``, ``write_one_liners`` (the table's "what they work on" line, cached by
    summary hash), enrichment (OpenAlex author stats,
    NSF/NIH grants, connections, digest, prestige; rebuilt every run), ``rank`` again;
 3. ``carry_over`` (with ``unavailable`` = configured sources that failed, were skipped or were
-   not run this run, so their items are kept rather than dropped);
+   not run this run, so their items are kept rather than dropped), then ``hide_unchecked``
+   (carried OpenAlex-only people without a faculty check are hidden unless tracked);
 4. ``apply_placeholders``, 5. ``rank``, 6. ``apply_status``;
 7. the weekly link check (``atelier.links``: only due links, own budget, cached in
    ``data/links.json``; skipped when ``Env.links`` is None);
@@ -85,6 +88,7 @@ from atelier.collectors.openalex import (
     MAX_PAGES_WITH_KEY,
     AuthorStats,
     apply_author_stats,
+    author_institutions,
     author_stats,
     author_urls,
     collect_labs,
@@ -117,6 +121,14 @@ from atelier.enrich.one_liner import DEFAULT_BUDGET as ONE_LINER_BUDGET
 from atelier.enrich.one_liner import LABEL as ONE_LINER_LABEL
 from atelier.enrich.one_liner import write_one_liners
 from atelier.enrich.prestige import apply_prestige
+from atelier.faculty_check import (
+    Hidden,
+    check_people,
+    hide_unchecked,
+    needs_institutions,
+    save_unmatched,
+    tracked_ids,
+)
 from atelier.links import LinkCache, apply_links, check_links, load_links, save_links
 from atelier.models import (
     Coverage,
@@ -129,7 +141,7 @@ from atelier.models import (
 )
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
 from atelier.profile import Profile, load_profile
-from atelier.rank import rank
+from atelier.rank import rank, unverified
 from atelier.server import corrupt_tracking_files
 from atelier.site import write_site
 from atelier.state import (
@@ -187,6 +199,7 @@ FULL_STEPS = (
     "collect: AI extraction of hint-less pages",
     "collect: AI discovery",
     "merge duplicates",
+    "check: OpenAlex-only people are UChicago faculty",
     "program pages (deadlines, eligibility)",
     "rank",
     "profiles",
@@ -240,6 +253,7 @@ class Paths:
     needs_human: Path
     links: Path
     browser_pages: Path
+    openalex_unmatched: Path
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -260,6 +274,7 @@ class Paths:
             needs_human=root / QUEUE_FILE,
             links=root / "data" / "links.json",
             browser_pages=root / PAGES_FILE,
+            openalex_unmatched=root / "data" / "openalex_unmatched.json",
         )
 
 
@@ -602,6 +617,9 @@ class _Run:
     coverage: list[Coverage] = field(default_factory=list)
     items: list[Opportunity] = field(default_factory=list)
     coauthors: dict[str, set[str]] = field(default_factory=dict)
+    author_works: dict[str, set[str]] = field(default_factory=dict)
+    tracked: set[str] | None = field(default_factory=set)
+    hidden: list[Hidden] = field(default_factory=list)
     seen: list[InboxMessage] = field(default_factory=list)
     rate_limited: bool = False
     browser: BrowserPages | None = None
@@ -653,7 +671,7 @@ def _collect_browser(run: _Run) -> None:
     )
 
 
-def _collect_people(run: _Run) -> None:
+def _collect_people(run: _Run, previous: list[Opportunity]) -> None:
     env, today = run.env, run.env.today
     run.step(FULL_STEPS[1])
     no_people: tuple[list[Opportunity], list[Coverage]] = ([], [])
@@ -695,6 +713,7 @@ def _collect_people(run: _Run) -> None:
             failed=oa_failed,
             coauthors=run.coauthors,
             max_pages=MAX_PAGES_WITH_KEY if env.openalex_keyed else MAX_PAGES,
+            author_works=run.author_works,
         ),
         no_labs,
         [],
@@ -709,7 +728,12 @@ def _collect_people(run: _Run) -> None:
     run.step(FULL_STEPS[3])
     people, _ = _guard(
         "Link publications",
-        lambda: link_publications(directory, labs),
+        lambda: link_publications(
+            directory,
+            labs,
+            coauthors=run.coauthors,
+            previous_ids={i for p in previous for i in (p.id, *p.former_ids)},
+        ),
         directory + labs,
         run.failed,
         run.warnings,
@@ -917,6 +941,83 @@ def _ai_unavailable(run: _Run) -> None:
     )
 
 
+def _check_faculty(run: _Run, previous: list[Opportunity]) -> None:
+    """The faculty check (``atelier.faculty_check``): people found only through OpenAlex are
+    merged into a people-page record, kept (listed, affiliation or tracked) or hidden. The
+    last-known-institution lookup is skipped after an OpenAlex rate limit (last run's verdicts
+    stand in). If the check itself crashes, the items pass unchanged and ``hide_unchecked``
+    hides every unchecked OpenAlex-only person after carry-over."""
+    run.step(FULL_STEPS[10])
+    config = run.profile.faculty_check
+    run.tracked = tracked_ids(run.paths.tracking, run.warnings)
+    urls = needs_institutions(run.items, run.author_works, config)
+    institutions: dict[str, frozenset[str]] = {}
+    h_indexes: dict[str, int | None] = {}
+    if run.rate_limited and urls:
+        run.warnings.append(
+            "OpenAlex: rate limit or daily budget hit earlier this run; last known institutions "
+            "not looked up (last run's faculty-check verdicts are reused)"
+        )
+    elif urls:
+        institutions, _ = _guard(
+            "OpenAlex last known institutions",
+            lambda: author_institutions(
+                run.env.openalex, urls, warnings=run.warnings, h_indexes=h_indexes
+            ),
+            institutions,
+            run.failed,
+            run.warnings,
+        )
+    items = run.items
+    unchanged: tuple[list[Opportunity], list[Hidden]] = (items, [])
+    (run.items, run.hidden), _ = _guard(
+        "Faculty check",
+        lambda: check_people(
+            items,
+            author_works=run.author_works,
+            institutions=institutions,
+            h_indexes=h_indexes,
+            config=config,
+            tracked=run.tracked,
+            previous={p.id: p.faculty_check for p in previous},
+            today=run.env.today,
+        ),
+        unchanged,
+        run.failed,
+        run.warnings,
+    )
+
+
+def _hidden_summary(hidden: list[Hidden], items: list[Opportunity]) -> str | None:
+    shown = sum(unverified(i) for i in items)
+    if not hidden and not shown:
+        return None
+    return (
+        f"Faculty check: {len(hidden)} people found only through OpenAlex are hidden (not on a "
+        f"UChicago people page; see data/openalex_unmatched.json); {shown} shown at the "
+        "bottom as unverified"
+    )
+
+
+def _save_hidden(
+    paths: Paths,
+    hidden: list[Hidden],
+    items: list[Opportunity],
+    today: date,
+    run_warnings: list[str],
+    failed: list[str],
+) -> None:
+    _guard(
+        "OpenAlex hidden people record",
+        lambda: save_unmatched(
+            paths.openalex_unmatched, hidden, items, today=today, warnings=run_warnings
+        ),
+        None,
+        failed,
+        run_warnings,
+    )
+
+
 # ---- full run --------------------------------------------------------------------------------
 
 
@@ -944,7 +1045,7 @@ def _sweep_succeeded(run: _Run) -> bool:
 
 def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
     env, today = run.env, run.env.today
-    run.step(FULL_STEPS[14])
+    run.step(FULL_STEPS[15])
     if run.rate_limited:
         run.warnings.append(
             "OpenAlex: rate limit or daily budget hit earlier this run; author stats skipped "
@@ -962,7 +1063,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         )
         run.items = apply_author_stats(run.items, stats)
 
-    run.step(FULL_STEPS[15])
+    run.step(FULL_STEPS[16])
     items = run.items
     run.items, _ = _guard(
         "NSF/NIH grants",
@@ -972,7 +1073,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[16])
+    run.step(FULL_STEPS[17])
     # Connections read item status (upcoming talks, open programs): compute it first; the
     # final status is recomputed after carry-over.
     items = run.items
@@ -984,7 +1085,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[17])
+    run.step(FULL_STEPS[18])
     items, before = run.items, cache
     (run.items, cache), _ = _guard(
         "Digest",
@@ -1002,7 +1103,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[18])
+    run.step(FULL_STEPS[19])
     items = run.items
     run.items, _ = _guard(
         "Prestige", lambda: apply_prestige(items), items, run.failed, run.warnings
@@ -1034,7 +1135,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         )
 
     _collect_browser(run)
-    _collect_people(run)
+    _collect_people(run, previous)
     hintless = _collect_public(run)
     _collect_inbox(run, previous)
     _collect_ai(run, hintless)
@@ -1045,7 +1146,8 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     run.items = merge_duplicates(
         attach_listed_people(run.items, listed), listing_urls=listing, today=today
     )
-    run.step(FULL_STEPS[10])
+    _check_faculty(run, previous)
+    run.step(FULL_STEPS[11])
     merged = run.items
     source_hosts = frozenset((urlsplit(s.url).hostname or "").lower() for s in sources)
     run.items, _ = _guard(
@@ -1066,10 +1168,10 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.failed,
         run.warnings,
     )
-    run.step(FULL_STEPS[11])
+    run.step(FULL_STEPS[12])
     run.items = rank(run.items, profile)
 
-    run.step(FULL_STEPS[12])
+    run.step(FULL_STEPS[13])
     cache = load_profiles(paths.profiles, warnings=run.warnings, today=today)
     ranked, loaded = run.items, cache
     (run.items, cache), _ = _guard(
@@ -1089,7 +1191,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.failed,
         run.warnings,
     )
-    run.step(FULL_STEPS[13])
+    run.step(FULL_STEPS[14])
     profiled, before = run.items, cache
     (run.items, cache), _ = _guard(
         "One-liners",
@@ -1105,7 +1207,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.warnings,
     )
     cache = _enrich(run, cache, profile_budget)
-    run.step(FULL_STEPS[19])
+    run.step(FULL_STEPS[20])
     run.items = rank(run.items, profile)
     _ai_unavailable(run)
 
@@ -1117,7 +1219,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             "be read, so the next scheduled run will try a full sweep again"
         )
 
-    run.step(FULL_STEPS[20])
+    run.step(FULL_STEPS[21])
     unavailable = run.unavailable | run.unread | set(run.failed)
     items = carry_over(
         previous,
@@ -1128,19 +1230,27 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         listing_urls=listing,
     )
     items, cache = follow_former_ids(items, cache)
-    run.step(FULL_STEPS[21])
-    items = apply_placeholders(items, today)
+    items, carried_hidden = hide_unchecked(
+        items, config=profile.faculty_check, tracked=run.tracked, today=today
+    )
+    hidden = run.hidden + carried_hidden
+    summary = _hidden_summary(hidden, items)
+    if summary:
+        run.warnings.append(summary)
     run.step(FULL_STEPS[22])
-    items = rank(items, profile)
+    items = apply_placeholders(items, today)
     run.step(FULL_STEPS[23])
-    items = apply_status(items, today)
+    items = rank(items, profile)
     run.step(FULL_STEPS[24])
+    items = apply_status(items, today)
+    run.step(FULL_STEPS[25])
     _check_links(paths, env, items, run.failed, run.warnings)
 
-    run.step(FULL_STEPS[25])
+    run.step(FULL_STEPS[26])
     save_state(paths.state, items)
     save_profiles(paths.profiles, cache)
-    run.step(FULL_STEPS[26])
+    _save_hidden(paths, hidden, items, today, run.warnings, run.failed)
+    run.step(FULL_STEPS[27])
     needs_check = [
         (s.name, s.url) for s in sources if s.kind is not OppType.LAB and s.name in run.unread
     ]
@@ -1244,6 +1354,13 @@ def run_light(paths: Paths, env: Env) -> Path:
             item = replace(item, status=Status.DISMISSED)
         items.append(item)
     items += [replace(f, new=True) for f in found.values()]
+    # State written before the faculty check existed: hide its unchecked OpenAlex-only people.
+    items, hidden = hide_unchecked(
+        items,
+        config=profile.faculty_check,
+        tracked=tracked_ids(paths.tracking, warnings),
+        today=today,
+    )
 
     env.log(LIGHT_STEPS[2])
     items = apply_placeholders(items, today)
@@ -1255,6 +1372,8 @@ def run_light(paths: Paths, env: Env) -> Path:
     _check_links(paths, env, items, failed, warnings)
     env.log(LIGHT_STEPS[6])
     save_state(paths.state, items)
+    if hidden:
+        _save_hidden(paths, hidden, items, today, warnings, failed)
     env.log(LIGHT_STEPS[7])
     saved: list[str] = []
     last = load_last_run(paths.last_run, today=today, warnings=saved)

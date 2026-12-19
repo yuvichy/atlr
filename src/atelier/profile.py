@@ -5,6 +5,7 @@ The optional ``[fit]`` table makes the fit score adjustable (see ``FitConfig`` a
 """
 
 import math
+import re
 import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
@@ -37,6 +38,76 @@ class FitConfig:
     term_weights: dict[str, float] = field(default_factory=dict)
 
 
+@dataclass(frozen=True)
+class FacultyCheck:
+    """Knobs of the faculty check for people found only through OpenAlex (``[faculty_check]``,
+    see ``atelier.faculty_check``):
+
+    * ``min_uchicago_works``: UChicago-affiliated works (among those fetched for your topics)
+      an author needs, besides OpenAlex listing UChicago as a last known institution;
+    * ``show_unverified``: show people who pass only that OpenAlex test (labelled unverified,
+      at the bottom); false hides them (they stay in ``data/openalex_unmatched.json``);
+    * ``min_h_index``: the OpenAlex h-index that test also needs (0 switches the floor off).
+      Default 5: people below it are hidden; people at or above it are shown in the
+      unverified bottom group. A floor of 15 separated faculty from trainees best (2026-12-18
+      data: h >= 15 kept 243 of 466; sampled students had h 1-7) but hid junior faculty
+      (h 5-14), and losing a real chance is worse than some noise at the bottom. Directory
+      people are never filtered.
+    """
+
+    min_uchicago_works: int = 3
+    show_unverified: bool = True
+    min_h_index: int = 5
+
+
+def _default_outside() -> dict[str, str]:
+    return {"TTIC": "TTIC"}
+
+
+def _default_joint() -> dict[str, str]:
+    return {"PME CASE members": "Argonne or partner-lab"}
+
+
+# Places that are another institution when a profile names them as someone's primary home
+# (regular expressions, searched case-sensitively in the named place). UChicago units never
+# match: departments, schools (Booth, Pritzker/PME, Crown, Harris), institutes, UChicago
+# Medicine, MBL; Argonne and Fermilab are UChicago-operated (joint appointments, still core).
+DEFAULT_OTHER_INSTITUTIONS = (
+    r"\bUniversity of (?!Chicago\b)[A-Z]",
+    r"\b[A-Z][\w.&'-]*(?: State)? University\b",
+    r"\bInstitute of Technology\b",
+    r"\bToyota Technological Institute\b|\bTTIC\b",
+    r"\b[A-Z][\w'-]+ College\b",
+    r"\bNational Laborator(?:y|ies)\b",
+    r"\bETH\b|\bMax Planck\b|\bHoward Hughes\b|\bJanelia\b",
+    r"\b(?:Google|Microsoft|Amazon|Meta|IBM|Apple|NVIDIA|OpenAI|DeepMind)\b",
+)
+
+
+@dataclass(frozen=True)
+class FacultyStatus:
+    """Knobs of the faculty-status marker (``[faculty_status]``, see ``atelier.appointments``):
+
+    * ``enabled``: mark people whose primary appointment is elsewhere, adjunct, emeritus or
+      visiting (they sort in a group below core faculty); false marks only "unverified";
+    * ``outside_directories``: directory (source) name -> institution, for directories of
+      people whose primary appointment is outside UChicago; someone listed only on such
+      directories is marked "elsewhere" (default: TTIC);
+    * ``joint_directories``: directory name -> lab, for directories of joint appointees of a
+      UChicago-operated lab; they stay core with a note "<lab> joint appointment" (default:
+      PME CASE members, "Argonne or partner-lab");
+    * ``other_institutions``: regular expressions for another institution; a profile naming
+      a primary home ("primary appointment is at ...") gives "elsewhere" only when the place
+      matches one (default ``DEFAULT_OTHER_INSTITUTIONS``). Any other place (a UChicago unit,
+      an unknown name) never does.
+    """
+
+    enabled: bool = True
+    outside_directories: dict[str, str] = field(default_factory=_default_outside)
+    joint_directories: dict[str, str] = field(default_factory=_default_joint)
+    other_institutions: tuple[str, ...] = DEFAULT_OTHER_INSTITUTIONS
+
+
 @dataclass
 class Profile:
     class_year: int
@@ -46,6 +117,8 @@ class Profile:
     exclude_fields: tuple[str, ...]
     openalex_topics: tuple[str, ...] = ()
     fit: FitConfig = field(default_factory=FitConfig)
+    faculty_check: FacultyCheck = field(default_factory=FacultyCheck)
+    faculty_status: FacultyStatus = field(default_factory=FacultyStatus)
 
 
 # OpenAlex search phrases must be specific: short acronyms ("ai", "cs", "ml") match noise.
@@ -122,6 +195,67 @@ def _fit(value: object, include: tuple[str, ...]) -> FitConfig:
     return FitConfig(**values)
 
 
+def _faculty_check(value: object) -> FacultyCheck:
+    if not isinstance(value, dict):
+        raise ValueError("[faculty_check] must be a table")  # noqa: TRY004
+    unknown = sorted(set(value) - {f.name for f in fields(FacultyCheck)})
+    if unknown:
+        raise ValueError(f"[faculty_check] has unknown settings: {', '.join(unknown)}")
+    works = value.get("min_uchicago_works", FacultyCheck.min_uchicago_works)
+    if isinstance(works, bool) or not isinstance(works, int) or works < 1:
+        raise ValueError("[faculty_check] min_uchicago_works must be a whole number of at least 1")
+    show = value.get("show_unverified", FacultyCheck.show_unverified)
+    if not isinstance(show, bool):
+        raise ValueError("[faculty_check] show_unverified must be true or false")  # noqa: TRY004
+    floor = value.get("min_h_index", FacultyCheck.min_h_index)
+    if isinstance(floor, bool) or not isinstance(floor, int) or floor < 0:
+        raise ValueError("[faculty_check] min_h_index must be a whole number of at least 0")
+    return FacultyCheck(min_uchicago_works=works, show_unverified=show, min_h_index=floor)
+
+
+def _faculty_status(value: object) -> FacultyStatus:
+    if not isinstance(value, dict):
+        raise ValueError("[faculty_status] must be a table")  # noqa: TRY004
+    unknown = sorted(set(value) - {f.name for f in fields(FacultyStatus)})
+    if unknown:
+        raise ValueError(f"[faculty_status] has unknown settings: {', '.join(unknown)}")
+    enabled = value.get("enabled", True)
+    if not isinstance(enabled, bool):
+        raise ValueError("[faculty_status] enabled must be true or false")  # noqa: TRY004
+    outside = _directory_table(value, "outside_directories", _default_outside(), "institution")
+    joint = _directory_table(value, "joint_directories", _default_joint(), "lab")
+    other = value.get("other_institutions", list(DEFAULT_OTHER_INSTITUTIONS))
+    if not isinstance(other, list) or not all(isinstance(p, str) and _compiles(p) for p in other):
+        raise ValueError(
+            "[faculty_status] other_institutions must be a list of regular expressions"
+        )
+    return FacultyStatus(
+        enabled=enabled,
+        outside_directories=outside,
+        joint_directories=joint,
+        other_institutions=tuple(other),
+    )
+
+
+def _directory_table(
+    value: dict[str, Any], key: str, default: dict[str, str], what: str
+) -> dict[str, str]:
+    table = value.get(key, default)
+    if not isinstance(table, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) and v.strip() for k, v in table.items()
+    ):
+        raise ValueError(f"[faculty_status] {key} must be a table of directory = {what}")
+    return dict(table)
+
+
+def _compiles(pattern: str) -> bool:
+    try:
+        re.compile(pattern)
+    except re.error:
+        return False
+    return True
+
+
 def load_profile(path: Path) -> Profile:
     if not path.is_file():
         raise FileNotFoundError(f"profile file not found: {path}")
@@ -135,4 +269,6 @@ def load_profile(path: Path) -> Profile:
         exclude_fields=tuple(data.get("exclude_fields", [])),
         openalex_topics=_openalex_topics(data.get("openalex_topics", [])),
         fit=_fit(data.get("fit", {}), include),
+        faculty_check=_faculty_check(data.get("faculty_check", {})),
+        faculty_status=_faculty_status(data.get("faculty_status", {})),
     )

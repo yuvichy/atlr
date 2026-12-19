@@ -286,6 +286,7 @@ def collect_labs(
     failed: list[str] | None = None,
     coauthors: dict[str, set[str]] | None = None,
     max_pages: int = MAX_PAGES,
+    author_works: dict[str, set[str]] | None = None,
 ) -> list[Opportunity]:
     """One LAB opportunity per UChicago-affiliated author with works on the topics.
 
@@ -302,6 +303,8 @@ def collect_labs(
     ``source_name(topic)`` for each topic that failed or stopped early, so callers can treat
     its labs as unavailable rather than vanished. ``coauthors`` (when given) receives, for each
     UChicago author, the other UChicago authors on the same fetched works (author URLs).
+    ``author_works`` (when given) receives each UChicago author's fetched work ids (over all
+    topics): the works on which that author lists a UChicago affiliation.
     """
     if since_years < 1:
         raise ValueError(f"since_years must be at least 1, got {since_years}")
@@ -347,6 +350,9 @@ def collect_labs(
             entry.works[wid] = (when, title)
         if coauthors is not None:
             _record_coauthors(hits, coauthors)
+        if author_works is not None:
+            for url, _, wid, _, _ in hits:
+                author_works.setdefault(url, set()).add(wid)
         if limited:
             _skip_rest(topics[index + 1 :], errors, warnings, failed)
             break
@@ -413,10 +419,15 @@ def _count(value: object) -> int | None:
     return None
 
 
-def _author_batch(client: httpx.Client, ids: list[str]) -> AuthorStats:
+_STATS_SELECT = "id,cited_by_count,summary_stats"
+
+
+def _author_batch(client: httpx.Client, ids: list[str], select: str = _STATS_SELECT) -> list[Any]:
+    """The raw /authors records for one batch of ids."""
+    what = "an author batch"
     params = {
         "filter": f"ids.openalex:{'|'.join(ids)}",
-        "select": "id,cited_by_count,summary_stats",
+        "select": select,
         "per-page": str(AUTHOR_BATCH),
     }
     failure: SourceFailure | None = None  # raised unchained, as in _fetch_page
@@ -427,51 +438,94 @@ def _author_batch(client: httpx.Client, ids: list[str]) -> AuthorStats:
     except httpx.HTTPStatusError as exc:
         status = exc.response.status_code
         if status == 429:
-            failure = _RateLimited("openalex: HTTP 429 for an author batch")
+            failure = _RateLimited(f"openalex: HTTP 429 for {what}")
         else:
-            failure = _fail(f"HTTP {status} for an author batch")
+            failure = _fail(f"HTTP {status} for {what}")
     except httpx.HTTPError as exc:
-        failure = _fail(f"author batch request failed: {redact(str(exc))}")
+        failure = _fail(f"{what} request failed: {redact(str(exc))}")
     except ValueError:
-        failure = _fail("invalid JSON for an author batch")
+        failure = _fail(f"invalid JSON for {what}")
     if failure is not None:
         raise failure
-    out: AuthorStats = {}
-    for raw in _as_list(body.get("results"), "results"):
-        if not isinstance(raw, dict) or not isinstance(raw.get("id"), str):
-            continue
-        stats = raw.get("summary_stats")
-        h = _count(stats.get("h_index")) if isinstance(stats, dict) else None
-        out[raw["id"]] = (h, _count(raw.get("cited_by_count")))
-    return out
+    return _as_list(body.get("results"), "results")
 
 
-def author_stats(client: httpx.Client, urls: Iterable[str], *, warnings: list[str]) -> AuthorStats:
-    """h-index and citation count per OpenAlex author URL, ``AUTHOR_BATCH`` ids per request
-    (ids de-duplicated and sorted; anything that is not an author URL is ignored). A value
-    that is missing or malformed is None. A failed batch (HTTP error, 429, bad JSON or shape)
-    loses only its own authors. After an HTTP 429 (rate limit or used-up daily budget) no
-    further batch is sent this run. All failures and skips together give one warning."""
+def _author_records(
+    client: httpx.Client, urls: Iterable[str], select: str, warnings: list[str], label: str
+) -> list[dict[str, Any]]:
+    """Every /authors record (objects with a string id) for the author URLs among ``urls``,
+    ``AUTHOR_BATCH`` ids per request (ids de-duplicated and sorted). A failed batch (HTTP
+    error, 429, bad JSON or shape) loses only its own authors; after an HTTP 429 no further
+    batch is sent. All failures and skips together give one warning naming ``label``."""
     ids = sorted({m.group(1) for u in urls if (m := _AUTHOR_URL.fullmatch(u))})
-    out: AuthorStats = {}
+    records: list[dict[str, Any]] = []
     errors: list[str] = []
     batches = [ids[i : i + AUTHOR_BATCH] for i in range(0, len(ids), AUTHOR_BATCH)]
     skipped = 0
     for n, batch in enumerate(batches):
         try:
-            out.update(_author_batch(client, batch))
+            found = _author_batch(client, batch, select)
         except _RateLimited as exc:
             errors.append(str(exc))
             skipped = len(batches) - n - 1
             break
         except SourceFailure as exc:
             errors.append(str(exc))
+            continue
+        records += [r for r in found if isinstance(r, dict) and isinstance(r.get("id"), str)]
     if errors:
         stopped = f"; {skipped} remaining batches skipped after the rate limit" if skipped else ""
         warnings.append(
-            f"OpenAlex author stats: {len(errors)} of {len(batches)} batches failed "
-            f"(first: {errors[0]}){stopped}; those people show no citation data"
+            f"OpenAlex {label}: {len(errors)} of {len(batches)} batches failed "
+            f"(first: {errors[0]}){stopped}"
         )
+    return records
+
+
+def author_stats(client: httpx.Client, urls: Iterable[str], *, warnings: list[str]) -> AuthorStats:
+    """h-index and citation count per OpenAlex author URL (batched as in ``_author_records``;
+    anything that is not an author URL is ignored). A value that is missing or malformed is
+    None. Failures give one warning; those people show no citation data."""
+    out: AuthorStats = {}
+    notes: list[str] = []
+    for raw in _author_records(client, urls, _STATS_SELECT, notes, "author stats"):
+        stats = raw.get("summary_stats")
+        h = _count(stats.get("h_index")) if isinstance(stats, dict) else None
+        out[raw["id"]] = (h, _count(raw.get("cited_by_count")))
+    warnings += [f"{n}; those people show no citation data" for n in notes]
+    return out
+
+
+def author_institutions(
+    client: httpx.Client,
+    urls: Iterable[str],
+    *,
+    warnings: list[str],
+    h_indexes: dict[str, int | None] | None = None,
+) -> dict[str, frozenset[str]]:
+    """OpenAlex's ``last_known_institutions`` per author URL, as short institution ids
+    ("I40347166"); a malformed list is empty. Batched as in ``_author_records``: an author
+    whose batch failed is missing from the result (unknown, not "none"). ``h_indexes`` (when
+    given) receives each answered author's ``summary_stats.h_index`` (None if malformed)."""
+    out: dict[str, frozenset[str]] = {}
+    notes: list[str] = []
+    select = "id,last_known_institutions,summary_stats"
+    for raw in _author_records(client, urls, select, notes, "last known institutions"):
+        insts = raw.get("last_known_institutions")
+        ids = (
+            {
+                i["id"].rsplit("/", 1)[-1]
+                for i in insts
+                if isinstance(i, dict) and isinstance(i.get("id"), str)
+            }
+            if isinstance(insts, list)
+            else set()
+        )
+        out[raw["id"]] = frozenset(ids)
+        if h_indexes is not None:
+            stats = raw.get("summary_stats")
+            h_indexes[raw["id"]] = _count(stats.get("h_index")) if isinstance(stats, dict) else None
+    warnings += [f"{n}; those authors count as not verified" for n in notes]
     return out
 
 

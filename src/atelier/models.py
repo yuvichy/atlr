@@ -200,7 +200,8 @@ class Opportunity:
     the official page change since it was last read: re-verify the date), ``opp_type`` (one of
     the configured opportunity types, e.g. "hackathon"; ``catalogue.infer_opp_type`` fills it
     for other items when the site data is written) and ``apply_url`` (the direct application
-    page, when known).
+    page, when known) with ``apply_source`` ("page": read on the official page; "search":
+    found by a web search, e.g. for a page that blocks automated reading).
     Site-only fields, set when the site data is written (``atelier.recommend``) and never
     saved in the state: ``rec_level`` ("red": act this week, "yellow": worth a look, or None),
     ``rec_why`` (one-line reason), ``application`` (one of the user's chosen applications),
@@ -264,6 +265,7 @@ class Opportunity:
     kit: str | None = None
     opp_type: str | None = None
     apply_url: str | None = None
+    apply_source: str | None = None
 
 
 def from_snapshot(

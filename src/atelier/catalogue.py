@@ -30,6 +30,7 @@ TRACKS = ("stable", "listing", "rss", "api", "manual")
 KINDS = {"position": OppType.POSITION, "funding": OppType.FUNDING, "event": OppType.EVENT}
 DEADLINE_KINDS = {"real": DeadlineKind.REAL, "unconfirmed": DeadlineKind.UNCONFIRMED}
 UNVERIFIED = "unverified"
+APPLY_SOURCES = ("page", "search")
 _SLUG = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
 _TYPE_SLUG = re.compile(r"[a-z0-9]+(?:_[a-z0-9]+)*")
 
@@ -105,6 +106,7 @@ class Entry:
     fields: tuple[str, ...]
     opp_type: str | None = None
     apply_url: str | None = None
+    apply_source: str | None = None
 
 
 @dataclass(frozen=True)
@@ -178,6 +180,16 @@ def _deadline(raw: dict[str, Any], label: str) -> tuple[date | None, DeadlineKin
     return value, DEADLINE_KINDS[str(kind)]
 
 
+def _apply_source(raw: dict[str, Any], label: str) -> str | None:
+    """Where ``apply_url`` was found: "page" (on the official page, the default) or "search"
+    (a web search, e.g. for a page that blocks automated reading)."""
+    if "apply_url" not in raw:
+        if "apply_source" in raw:
+            raise ValueError(f"{label}: apply_source needs an apply_url")
+        return None
+    return _choice({"apply_source": "page", **raw}, "apply_source", label, APPLY_SOURCES)
+
+
 def _entry(raw: object, n: int, types: tuple[OppTypeDef, ...] = DEFAULT_OPP_TYPES) -> Entry:
     label = f"opportunity {n}"
     if not isinstance(raw, dict):
@@ -226,6 +238,7 @@ def _entry(raw: object, n: int, types: tuple[OppTypeDef, ...] = DEFAULT_OPP_TYPE
         apply_url=(
             _url(raw["apply_url"], label, "apply_url", allow_http) if "apply_url" in raw else None
         ),
+        apply_source=_apply_source(raw, label),
     )
 
 
@@ -288,11 +301,24 @@ def load_catalogue(path: Path) -> Catalogue:
     types = _opp_types(raw.get("opp_types"))
     entries = tuple(_entry(e, n, types) for n, e in enumerate(listed, 1))
     seen: set[str] = set()
+    names: dict[tuple[str, ...], str] = {}
     for e in entries:
         if e.id in seen:
             raise ValueError(f"duplicate id {e.id!r} in {path.name}")
         seen.add(e.id)
+        key = name_key(e.name)
+        if key in names:
+            raise ValueError(
+                f"duplicate program {e.id!r} in {path.name}: same name as {names[key]!r}"
+            )
+        names[key] = e.id
     return Catalogue(entries, _page_check(raw.get("page_check")), types, _feeds(raw.get("feeds")))
+
+
+def name_key(name: str) -> tuple[str, ...]:
+    """A program name with case, punctuation and word order ignored: two entries with the
+    same key are the same program listed twice."""
+    return tuple(sorted(set(re.findall(r"[a-z0-9]+", name.casefold()))))
 
 
 def _after_verified(changed: date | None, verified: str) -> date | None:
@@ -337,6 +363,7 @@ def catalogue_items(
                 page_changed=_after_verified(seen_changed.get(e.url), e.verified),
                 opp_type=e.opp_type,
                 apply_url=e.apply_url,
+                apply_source=e.apply_source,
             )
         )
     return items
@@ -365,6 +392,7 @@ def refresh_entry(item: Opportunity, again: Opportunity) -> Opportunity:
         page_changed=again.page_changed,
         opp_type=again.opp_type,
         apply_url=again.apply_url,
+        apply_source=again.apply_source,
     )
 
 

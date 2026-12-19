@@ -51,9 +51,9 @@ If ``claude`` is missing or not signed in, the AI step is recorded as the failed
 ``AI discovery`` and the run goes on without it.
 """
 
-import contextlib
 import fcntl
 import json
+import math
 import os
 import re
 import time
@@ -72,6 +72,7 @@ from atelier.catalogue import (
     DEFAULT_OPP_TYPES,
     Catalogue,
     catalogue_items,
+    entry_id,
     load_catalogue,
     refresh_entry,
     typed,
@@ -730,7 +731,7 @@ def _site_items(
         failed,
         warnings,
     )
-    read = apply_readings(apply_links(items, cache), readings, today)
+    read = apply_readings(apply_links(items, cache), readings, today, max_age=CONFIRM_MAX_AGE)
     return _researchers_only(paths, typed(read, types), today, failed, warnings)
 
 
@@ -2014,6 +2015,23 @@ def run_one_liners(
     return index
 
 
+def _curated_pages(paths: Paths, warnings: list[str]) -> dict[str, tuple[str, ...]]:
+    """The pages ``opportunities.toml`` lists for each catalogue item (its url, also_urls and an
+    apply_url found on the official page), by item id: the only pages a catalogue item is read
+    at. No file or a broken one gives none (catalogue items then count as any other item)."""
+    catalogue = load_opportunities(paths, [], warnings)
+    if catalogue is None:
+        return {}
+    return {
+        entry_id(e.id): (
+            e.url,
+            *e.also_urls,
+            *((e.apply_url,) if e.apply_url and e.apply_source != "search" else ()),
+        )
+        for e in catalogue.entries
+    }
+
+
 def run_confirm(
     paths: Paths,
     env: Env,
@@ -2028,10 +2046,10 @@ def run_confirm(
     first, then the AI on haiku for what code leaves open; every claim keeps a verbatim quote),
     cache the readings and regenerate the site. Readings younger than ``max_age`` days are
     kept; at most ``budget`` pages are read and the run stops after ``minutes``. Readings are
-    saved under the run lock (every few pages, and at the end), and the state is read again
-    under the lock before the site is written."""
-    if budget < 0 or max_age < 0 or minutes <= 0:
-        raise ValueError("--budget and --max-age cannot be negative and --minutes must be positive")
+    saved at once (every few pages, and at the end), and the state is read again under the run
+    lock just before the site is written."""
+    if budget < 0 or max_age < 0 or not math.isfinite(minutes) or minutes <= 0:
+        raise ValueError("--budget and --max-age cannot be negative; --minutes must be positive")
     warnings: list[str] = []
     today = env.today
     items = load_state(paths.state, today=today, warnings=warnings)
@@ -2042,10 +2060,6 @@ def run_confirm(
     env.log("page re-read")
     end = env.clock() + minutes * 60
 
-    def checkpoint(part: dict[str, PageReading]) -> None:
-        with contextlib.suppress(LockBusy), run_lock(paths.lock, holder="confirm"):
-            save_readings(paths.readings, part)
-
     readings = confirm_pages(
         items,
         readings,
@@ -2055,19 +2069,20 @@ def run_confirm(
         listing_urls=_listing_urls(sources),
         blocked_hosts=blocked_hosts(sources),
         source_hosts=frozenset((urlsplit(s.url).hostname or "").lower() for s in sources),
+        curated=_curated_pages(paths, warnings),
         stop=lambda: env.clock() > end,
         budget=budget,
         max_age=max_age,
         only=only,
         warnings=warnings,
         log=env.log,
-        checkpoint=checkpoint,
+        checkpoint=lambda part: save_readings(paths.readings, part),
     )
     for w in warnings:
         env.log(f"warning: {w}")
     env.log("write site")
+    save_readings(paths.readings, readings)  # first: a busy lock must not lose the reading
     with run_lock(paths.lock, holder="confirm"):
-        save_readings(paths.readings, readings)
         items = load_state(paths.state, today=today, warnings=[])
         index, _ = regenerate_site(paths, items, [], today=today, now=env.now)
     return index

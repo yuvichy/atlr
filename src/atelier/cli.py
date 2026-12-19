@@ -23,6 +23,7 @@ Paths default to the repository layout (``--root``); ``--sources``, ``--profile`
 import argparse
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -763,6 +764,17 @@ def _non_negative(value: str) -> int:
     return number
 
 
+def _positive_minutes(value: str) -> float:
+    """A finite number of minutes above 0."""
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {value!r}") from None
+    if not math.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError(f"must be a finite number above 0: {value!r}")
+    return number
+
+
 def _model_name(value: str) -> str:
     """A claude model alias or id; anything else (a leading dash would read as a flag) is refused."""
     if not _MODEL.fullmatch(value):
@@ -872,7 +884,10 @@ def build_parser() -> argparse.ArgumentParser:
         help="days before a page is read again",
     )
     confirm.add_argument(
-        "--minutes", type=float, default=CONFIRM_MINUTES, help="stop the run after this long"
+        "--minutes",
+        type=_positive_minutes,
+        default=CONFIRM_MINUTES,
+        help="stop the run after this long",
     )
     confirm.add_argument("--only", help="read only the item with this id")
     confirm.set_defaults(func=cmd_confirm, no_tools=True, ai_timeout=CALL_TIMEOUT)

@@ -28,7 +28,7 @@ import json
 import re
 import sys
 from bisect import bisect_left, bisect_right
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -243,7 +243,7 @@ _CUE = re.compile(
 _NOT_DEADLINE = re.compile(
     r"\b(?:notif\w*|decisions?|interviews?|recommend\w*|letters?|references?|reports?|begins?"
     r"|starts?|started|held|takes?\s+place|orientation|webinars?|info(?:rmation)?\s+sessions?"
-    r"|workshops?|housing|deposit|offers?|runs?|final|poster|presentations?|travel"
+    r"|workshops?|housing|deposit|fees?|tuition|payments?|offers?|runs?|poster|presentations?|travel"
     r"|reimbursement|receipts?|proposals?|investigators?|early|priority|extended|previous|past|last\s+year)\b",
     re.IGNORECASE,
 )
@@ -277,7 +277,8 @@ def scan_deadlines(text: str, today: date) -> Scan:
     dates = _find_dates(text, today)
     for cue in _CUE.finditer(text):
         first = bisect_left(dates, (cue.end(),))
-        for start, end, day in dates[first:]:
+        for index in range(first, len(dates)):
+            start, end, day = dates[index]
             if start - cue.end() > MAX_GAP:
                 break
             if re.search(r"[;!?]", text[cue.end() : start]):
@@ -570,8 +571,7 @@ def validate_ai(answer: dict[str, Any], page: str, today: date) -> AiReading:
             and when >= today  # a past date never closes anything: only a CLOSED quote does
             and _quote_mentions_date(_norm(quote), when)
             and (near or not yearless)
-            and _CUE.search(quote)
-            and not _NOT_DEADLINE.search(quote)
+            and when in scan_deadlines(quote, today).strong  # the quote states it as a deadline
         ):
             out.deadline = (when, quote)
     closed = _obj(answer, "closed")
@@ -596,12 +596,12 @@ def validate_ai(answer: dict[str, Any], page: str, today: date) -> AiReading:
     if cit is not None:
         quote = _quote(cit.get("quote"), page)
         label, needs = _CITIZENSHIP.get(str(cit.get("value")), ("", ()))
-        if quote and label and all(n.search(quote) for n in needs):
+        if quote and label and not _NEGATED.search(quote) and all(n.search(quote) for n in needs):
             out.facts.append(Fact("citizenship", label, quote, "ai"))
     chi = _obj(answer, "uchicago_only")
     if chi is not None:
         quote = _quote(chi.get("quote"), page, _NEEDS_CHI)
-        if quote:
+        if quote and _UCHICAGO_ONLY.search(quote) and not _NEGATED.search(quote):
             out.facts.append(Fact("uchicago", "UChicago students only", quote, "ai"))
     gpa = _obj(answer, "gpa")
     if gpa is not None:
@@ -766,12 +766,20 @@ def apply_readings(
 
 
 def _page_urls(
-    item: Opportunity, listing: set[str], blocked: frozenset[str], hosts: frozenset[str]
+    item: Opportunity,
+    listing: set[str],
+    blocked: frozenset[str],
+    hosts: frozenset[str],
+    curated: Mapping[str, tuple[str, ...]],
 ) -> list[str]:
-    """Up to two pages of ``item`` that may be read: plain https pages on uchicago.edu or on a
-    trusted host (``trusted``), not a listing and not on a blocked host."""
+    """Up to two pages of ``item`` that may be read. A catalogue item is read only at the pages
+    its curated entry lists (``curated``: the entry's url, also_urls and a page-found apply_url):
+    the URLs a merge folded into it from listings, feeds or mail are never fetched. Any other
+    item is read at its own pages. Either way a page is plain https on uchicago.edu or a trusted
+    host (``trusted``), not a listing and not on a blocked host."""
+    candidates = curated.get(item.id, (*item.source_urls, item.apply_url))
     urls: list[str] = []
-    for url in (*item.source_urls, item.apply_url):
+    for url in candidates:
         if not url or url in urls:
             continue
         try:
@@ -786,13 +794,12 @@ def _page_urls(
     return urls[:2]
 
 
-def _hosts(items: Iterable[Opportunity], source_hosts: frozenset[str]) -> frozenset[str]:
-    """The hosts pages may be read from: the registry's, plus those of the catalogue's own
-    official pages (curated in ``opportunities.toml``). A host found only in a scraped item or in
-    an ``apply_url`` the curator did not list as a page is not trusted."""
+def _hosts(curated: Mapping[str, tuple[str, ...]], source_hosts: frozenset[str]) -> frozenset[str]:
+    """The hosts pages may be read from: the registry's, plus those of the curated catalogue
+    entries' own pages (``opportunities.toml``) and nothing found in scraped data."""
     found: set[str] = set(source_hosts)
-    for item in items:
-        for url in item.source_urls if item.origin == "catalogue" else ():
+    for urls in curated.values():
+        for url in urls:
             with contextlib.suppress(ValueError):  # a malformed URL is never read anyway
                 found.add((urlsplit(url).hostname or "").lower())
     return frozenset(h for h in found if h)
@@ -838,6 +845,7 @@ def confirm_pages(
     listing_urls: Iterable[str] = (),
     blocked_hosts: frozenset[str] = frozenset(),
     source_hosts: frozenset[str] = frozenset(),
+    curated: Mapping[str, tuple[str, ...]] | None = None,
     stop: Callable[[], bool] = lambda: False,
     budget: int = DEFAULT_BUDGET,
     max_age: int = DEFAULT_MAX_AGE,
@@ -855,7 +863,8 @@ def confirm_pages(
     if budget < 0 or max_age < 0:
         raise ValueError("budget and max_age cannot be negative")
     listing = {canonical_url(u) for u in listing_urls}
-    hosts = _hosts(items, source_hosts)
+    pages = curated or {}
+    hosts = _hosts(pages, source_hosts)
     ids = {i.id for i in items}
     readings = {k: v for k, v in readings.items() if k in ids}  # no reading of a gone item
     out = dict(readings)
@@ -867,7 +876,7 @@ def confirm_pages(
             timed_out = True
             break
         best: PageReading | None = None
-        for url in _page_urls(item, listing, blocked_hosts, hosts):
+        for url in _page_urls(item, listing, blocked_hosts, hosts, pages):
             try:
                 html = fetch(url)
             except SourceFailure:
@@ -945,7 +954,7 @@ def _fact(raw: object) -> Fact:
     return Fact(kind, tag, quote, by)
 
 
-def reading_from_json(raw: object) -> PageReading:
+def reading_from_json(raw: object, today: date | None = None) -> PageReading:
     """Strict reader (raises KeyError, ValueError or TypeError on malformed data)."""
     if not isinstance(raw, dict):
         raise TypeError("reading is not an object")
@@ -958,8 +967,11 @@ def reading_from_json(raw: object) -> PageReading:
     by = _opt(raw, "deadline_by")
     if by not in (None, "code", "ai"):
         raise ValueError("deadline_by")
+    checked = date.fromisoformat(str(raw["checked"]))
+    if today is not None and checked > today:
+        raise ValueError("a reading cannot be from the future")
     return PageReading(
-        date.fromisoformat(str(raw["checked"])),
+        checked,
         raw["url"],
         date.fromisoformat(deadline) if deadline else None,
         _opt(raw, "deadline_quote"),
@@ -990,7 +1002,7 @@ def load_readings(path: Path, *, today: date, warnings: list[str]) -> dict[str, 
     dropped = 0
     for key, raw in entries.items():
         try:
-            out[str(key)] = reading_from_json(raw)
+            out[str(key)] = reading_from_json(raw, today)
         except (ValueError, KeyError, TypeError):
             dropped += 1
     if dropped:

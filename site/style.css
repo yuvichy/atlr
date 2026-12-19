@@ -151,6 +151,8 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
 td.star { color: var(--ink); font-family: var(--mono); }
 tr.sel td.star:not(.on)::after { content: "x"; color: var(--faint); }
 td.name { color: var(--ink); }
+/* v7: the faculty check's "unverified" (OpenAlex-only), as quiet as the who-can-apply tags */
+td.name[data-mark]::after { content: " " attr(data-mark); color: var(--ink-3); }
 td.dept { color: var(--ink-2); }
 td.dept.mine { font-style: italic; }
 td.research { color: var(--ink-2); }

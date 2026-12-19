@@ -24,6 +24,8 @@ from typing import Any
 from atelier.models import Opportunity
 from atelier.search_index import SEP, build_blob, normalize, unique_terms, variants
 
+# The page's limits (LENS_LIMITS in server.py): a longer file would make the page refuse it.
+MAX_INTERESTS, MAX_LABEL, MAX_TERMS, MAX_TERM, MAX_EXCLUSIONS = 30, 40, 40, 60, 40
 RULE = "rule-based"
 TIERS = ("core", "maybe", "off-topic")
 
@@ -44,7 +46,10 @@ class FitConfig:
 def _strings(value: object, what: str) -> tuple[str, ...]:
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         raise ValueError(f"fit: {what} must be a list of text")
-    return tuple(v.strip().lower() for v in value if v.strip())
+    out = tuple(v.strip().lower() for v in value if v.strip())
+    if any(len(v) > MAX_TERM for v in out):
+        raise ValueError(f"fit: {what} terms are at most {MAX_TERM} characters")
+    return out
 
 
 def load_fit(path: Path) -> FitConfig:
@@ -61,6 +66,8 @@ def load_fit(path: Path) -> FitConfig:
     if not isinstance(enabled, bool):
         raise ValueError("fit: enabled must be true or false")  # noqa: TRY004
     exclusions = _strings(fit.get("exclusions", []), "exclusions")
+    if len(exclusions) > MAX_EXCLUSIONS:
+        raise ValueError(f"fit: at most {MAX_EXCLUSIONS} exclusions")
     table: Any = fit.get("interests", {})
     if not isinstance(table, dict):
         raise ValueError("fit: interests must be a table")  # noqa: TRY004
@@ -69,7 +76,13 @@ def load_fit(path: Path) -> FitConfig:
         found = _strings(terms, f"interests.{label}")
         if not found:
             raise ValueError(f"fit: interests.{label} needs at least one term")
+        if len(label) > MAX_LABEL or len(found) > MAX_TERMS:
+            raise ValueError(
+                f"fit: interests.{label} is too long (label {MAX_LABEL}, terms {MAX_TERMS})"
+            )
         interests.append(Interest(label, found))
+    if len(interests) > MAX_INTERESTS or len({_slug(i.label) for i in interests}) != len(interests):
+        raise ValueError(f"fit: at most {MAX_INTERESTS} interests, with distinct names")
     return FitConfig(enabled, tuple(interests), exclusions)
 
 

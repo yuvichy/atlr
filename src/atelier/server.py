@@ -104,7 +104,14 @@ MANUAL_KEYS = frozenset({"id", "title", "kind", "url", "added"})
 STATE_KEYS = frozenset({"version", "items", "manual", "lenses", "fit", "stories"})
 FIT_KEYS = frozenset({"interests", "exclude"})
 STORY_KEYS = frozenset({"id", "title", "text", "added"})
-YOU_LIMITS = {"stories": 200, "title": 120, "text": 20000, "exclude": 40, "term": 60}
+YOU_LIMITS = {
+    "stories": 200,
+    "title": 120,
+    "text": 20000,
+    "exclude": 40,
+    "term": 60,
+    "total": 1500000,
+}
 LENS_KEYS = frozenset({"id", "name", "topics", "interest"})
 LENS_LIMITS = {"lenses": 30, "name": 40, "topics": 40, "topic": 60}
 _ISO = re.compile(
@@ -306,6 +313,8 @@ def _fit(raw: object) -> None:
         raise ValueError("fit must be an object")  # noqa: TRY004
     _only(raw, FIT_KEYS, "fit")
     _lenses(raw.get("interests"))
+    if any("interest" in lens for lens in raw["interests"]):
+        raise ValueError("fit interests carry only id, name and topics")
     exclude = raw.get("exclude")
     if not isinstance(exclude, list) or len(exclude) > YOU_LIMITS["exclude"]:
         raise ValueError("exclusions must be a short list")
@@ -318,6 +327,7 @@ def _stories(raw: object) -> None:
     if not isinstance(raw, list) or len(raw) > YOU_LIMITS["stories"]:
         raise ValueError("stories must be a list")
     ids: set[str] = set()
+    total = 0
     for story in raw:
         if not isinstance(story, dict):
             raise ValueError("story is not an object")  # noqa: TRY004
@@ -328,7 +338,9 @@ def _stories(raw: object) -> None:
         ids.add(story_id)
         if not _text(story.get("title"), YOU_LIMITS["title"], "story title").strip():
             raise ValueError("story has no title")
-        _text(story.get("text"), YOU_LIMITS["text"], "story text")
+        total += _js_len(_text(story.get("text"), YOU_LIMITS["text"], "story text"))
+        if total > YOU_LIMITS["total"]:
+            raise ValueError("the stories are too long together")
         _iso(story.get("added"), "story date")
 
 

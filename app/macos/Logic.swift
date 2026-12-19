@@ -264,10 +264,14 @@ struct SentLog: Sendable {
             return d.days(to: today, calendar: calendar) <= 30
         }
         guard let url else { return }
+        // Only you may read or change it: folder 0700, file 0600 (set after every write, since an
+        // atomic write makes a new file).
         try? FileManager.default.createDirectory(
-            at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            at: url.deletingLastPathComponent(), withIntermediateDirectories: true,
+            attributes: [.posixPermissions: 0o700])
         if let data = try? JSONEncoder().encode(keys.sorted()) {
             try? data.write(to: url, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
         }
     }
 }

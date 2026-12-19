@@ -166,6 +166,11 @@ struct Tests {
                 calendar: cal)
         equal(log.keys, ["a|2027-01-10|7", "odd-key"], "old keys pruned, odd ones kept")
         equal(SentLog(url: file).keys, log.keys, "survives a restart")
+        func mode(_ u: URL) -> Int {
+            ((try? FileManager.default.attributesOfItem(atPath: u.path)[.posixPermissions]) as? Int) ?? -1
+        }
+        equal(mode(file), 0o600, "log file is private")
+        equal(mode(file.deletingLastPathComponent()), 0o700, "log folder is private")
         try? "not json".write(to: file, atomically: true, encoding: .utf8)
         check(SentLog(url: file).keys.isEmpty, "a damaged file reads as empty")
         var memory = SentLog(url: nil)

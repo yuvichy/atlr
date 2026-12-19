@@ -55,12 +55,14 @@ struct SiteAPI: Sendable {
     /// The saved state (nil when none yet) and the revision to send back with a change.
     func state() async throws -> (Data?, String) {
         let (data, http) = try await send(request("api/state"))
-        let etag = http.value(forHTTPHeaderField: "ETag") ?? ""
-        switch http.statusCode {
-        case 200: return (data, etag)
-        case 204: return (nil, etag)
-        default: throw SiteError.refused("state: \(http.statusCode)")
+        guard http.statusCode == 200 || http.statusCode == 204 else {
+            throw SiteError.refused("state: \(http.statusCode)")
         }
+        // No revision means no safe write: fail now rather than send an empty If-Match.
+        guard let etag = http.value(forHTTPHeaderField: "ETag"), !etag.isEmpty else {
+            throw SiteError.refused("the server sent no revision (ETag)")
+        }
+        return (http.statusCode == 200 ? data : nil, etag)
     }
 
     /// Adds the entry to the saved state: read, add, write with If-Match; a 412 (the page saved

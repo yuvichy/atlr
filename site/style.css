@@ -391,7 +391,7 @@ tr.pin-end > td { border-bottom: 1px solid var(--faint); }
 .status-ctl { display: flex; flex-wrap: wrap; gap: 4px; }
 .act.stage.on { border-color: var(--ink-3); color: var(--ink); background: var(--here); font-weight: 600; }
 /* DESIGN.md entry 5: sans for the explanation only (76 vs 65 characters at 1440 under a lens) */
-td.research { font-size: 13.5px; }
+td.research { font-family: var(--sans); font-size: 13.5px; }
 .grid td.notes, .grid th.h-notes { text-align: center; padding-left: 0; padding-right: 0; }
 .note-mark { color: var(--ink-2); }
 
@@ -560,7 +560,7 @@ tr.sec-cap td { height: var(--row-h); padding-top: 8px; padding-bottom: 2px; bor
 }
 .sec-key > span + span { margin-left: 1.5ch; }
 .sec-key .unconf { font-weight: 600; }
-td.program .t-why { color: var(--ink-2); font-size: 13.5px; }
+td.program .t-why { color: var(--ink-2); font-family: var(--sans); font-size: 13.5px; }
 td.program .t-dept { color: var(--ink-3); }
 .status-ctl .act.stage { padding: 0 0.75ch; }
 td.date.target { color: var(--ink); }

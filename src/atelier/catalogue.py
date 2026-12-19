@@ -218,11 +218,18 @@ def load_catalogue(path: Path) -> Catalogue:
     return Catalogue(entries, _page_check(raw.get("page_check")))
 
 
+def _after_verified(changed: date | None, verified: str) -> date | None:
+    if changed is None or verified == UNVERIFIED:
+        return changed
+    return changed if changed > date.fromisoformat(verified) else None
+
+
 def catalogue_items(
     catalogue: Catalogue, today: date, *, changed: Mapping[str, date] | None = None
 ) -> list[Opportunity]:
     """One item per entry. ``changed`` maps official URLs the page check saw change to the
-    date it saw it (``page_changed``)."""
+    day it saw it; an entry is marked ``page_changed`` when that day is after its
+    ``verified`` date (re-verifying the entry and moving the date clears the mark)."""
     seen_changed = changed or {}
     items: list[Opportunity] = []
     for e in catalogue.entries:
@@ -250,7 +257,31 @@ def catalogue_items(
                 verified=e.verified,
                 open_status=e.open_status,
                 cadence=e.cadence,
-                page_changed=seen_changed.get(e.url),
+                page_changed=_after_verified(seen_changed.get(e.url), e.verified),
             )
         )
     return items
+
+
+def refresh_entry(item: Opportunity, again: Opportunity) -> Opportunity:
+    """``item`` (last run's) with the catalogue data of a fresh copy ``again``: title, type,
+    pay and every catalogue field, so edits to ``opportunities.toml`` show without a full run.
+    The deadline is left to ``normalize.refresh_deadline``. ``again`` without catalogue data
+    (no category) leaves ``item`` unchanged."""
+    if again.category is None:
+        return item
+    return replace(
+        item,
+        title=again.title,
+        type=again.type,
+        paid=again.paid,
+        category=again.category,
+        organisation=again.organisation,
+        description=again.description,
+        eligibility=again.eligibility,
+        first_year=again.first_year,
+        verified=again.verified,
+        open_status=again.open_status,
+        cadence=again.cadence,
+        page_changed=again.page_changed,
+    )

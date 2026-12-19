@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
-# Runs the Foundation-only logic tests (tests/logic_tests.swift against Logic.swift). Builds in a
-# temporary folder; nothing is installed and no window or notification is shown.
+# Runs the Foundation-only logic tests (tests/logic_tests.swift against Logic.swift). With
+# ATLR_SITE_CHECK_URL=http://127.0.0.1:<port>/ it also runs tests/site_check.swift (Site.swift's
+# quick-add save) against that throwaway server. Builds in a temporary folder; nothing is
+# installed and no window or notification is shown.
 set -euo pipefail
 
 HERE="$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd -P)"
@@ -22,3 +24,9 @@ fi
 swiftc -swift-version 6 -parse-as-library ${OVERLAY[@]+"${OVERLAY[@]}"} \
   "$HERE/Logic.swift" "$HERE/tests/logic_tests.swift" -o "$WORK/logic_tests"
 "$WORK/logic_tests"
+
+if [[ -n "${ATLR_SITE_CHECK_URL:-}" ]]; then
+  swiftc -swift-version 6 -parse-as-library ${OVERLAY[@]+"${OVERLAY[@]}"} \
+    "$HERE/Logic.swift" "$HERE/Site.swift" "$HERE/tests/site_check.swift" -o "$WORK/site_check"
+  "$WORK/site_check" "$ATLR_SITE_CHECK_URL"
+fi

@@ -1,0 +1,716 @@
+"""Reading a lab's own website (pure code, no network): which of its pages to follow, what it
+says about undergraduates, who it lists, and what it says it researches.
+
+The crawl in ``atelier.enrich.labcrawl`` fetches pages; this module only parses them, so every
+rule here is testable on a string of HTML.
+
+* ``Scope`` keeps a crawl on the lab's own site: the same registrable domain, except on shared
+  hosts (``uchicago.edu``, Google Sites, GitHub Pages...), where it is the same host *and* the
+  lab's own path, so a department's people list is never read as one lab's members.
+* ``candidate_links`` ranks the links worth following (undergraduate, join and positions
+  pages before people/members/team pages).
+* ``statement`` finds an explicit sentence about taking or not taking undergraduates.
+* ``scan_members`` walks the headings and list items of a page and counts the people listed
+  under "Undergraduates" (current, and alumni apart) and under the other current-member
+  headings.
+
+Everything returned that is shown to the user is a verbatim slice of the page text
+(``page_text``), so a quote can be checked against the page.
+"""
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
+from urllib.parse import unquote, urldefrag, urljoin, urlsplit
+
+from selectolax.lexbor import LexborHTMLParser, LexborNode
+
+from atelier.collectors.fetch import BLOCK_TAGS, page_text
+from atelier.models import canonical_url
+
+QUOTE_MAX = 160
+ABOUT_MAX = 240
+MAX_THEMES = 6
+
+# ---- scope -------------------------------------------------------------------------------
+
+# Hosts whose subdomains or paths belong to different people: the crawl stays on the lab's path.
+SHARED_DOMAINS = frozenset(
+    {
+        "uchicago.edu",
+        "google.com",
+        "github.io",
+        "github.com",
+        "gitlab.io",
+        "wordpress.com",
+        "wixsite.com",
+        "weebly.com",
+        "notion.site",
+        "squarespace.com",
+        "blogspot.com",
+        "netlify.app",
+        "vercel.app",
+        "medium.com",
+        "sites.google.com",
+    }
+)
+_SECOND_LEVELS = frozenset({"co", "ac", "com", "edu", "org", "gov", "net"})
+_HOME_NAMES = frozenset({"home", "index", "index.html", "index.htm", "main", "welcome", "en"})
+_SKIP_EXT = (
+    ".pdf",
+    ".jpg",
+    ".jpeg",
+    ".png",
+    ".gif",
+    ".svg",
+    ".zip",
+    ".doc",
+    ".docx",
+    ".ppt",
+    ".pptx",
+    ".xls",
+    ".xlsx",
+    ".mp4",
+    ".mp3",
+    ".xml",
+    ".ics",
+    ".csv",
+    ".css",
+    ".js",
+    ".bib",
+)
+
+
+def registrable(host: str) -> str:
+    """The registrable domain of ``host`` (a small heuristic: the last two labels, three under
+    a two-letter country code with a ``co``/``ac``/``com``... second level)."""
+    labels = host.lower().rstrip(".").split(".")
+    if len(labels) >= 3 and len(labels[-1]) == 2 and labels[-2] in _SECOND_LEVELS:
+        return ".".join(labels[-3:])
+    return ".".join(labels[-2:])
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Where a crawl may go: ``domain`` (registrable) for an own-domain lab site, or on a shared
+    host the exact ``host`` and path ``prefix``."""
+
+    host: str
+    domain: str
+    prefix: str | None  # None: the whole registrable domain; else host + path prefix only
+
+
+def _prefix(host: str, path: str) -> str:
+    segments = [s for s in path.split("/") if s]
+    keep = 2 if host == "sites.google.com" else len(segments)
+    segments = segments[:keep]
+    while keep > 1 and segments and segments[-1].lower() in _HOME_NAMES:
+        segments.pop()
+    if segments and segments[-1].lower() in _HOME_NAMES:
+        segments.pop()
+    return "/" + "/".join(segments) if segments else ""
+
+
+def lab_scope(url: str) -> Scope:
+    """The crawl scope for a lab whose home page is ``url`` (after redirects)."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    domain = registrable(host)
+    if domain in SHARED_DOMAINS or host in SHARED_DOMAINS:
+        return Scope(host, domain, _prefix(host, parts.path).lower())
+    return Scope(host, domain, None)
+
+
+def in_scope(scope: Scope, url: str) -> bool:
+    """Whether ``url`` is a plain http(s) page inside ``scope``."""
+    try:
+        parts = urlsplit(url)
+        port = parts.port
+    except ValueError:
+        return False
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in ("http", "https") or not host or port is not None:
+        return False
+    if scope.prefix is None:
+        return registrable(host) == scope.domain
+    if host.removeprefix("www.") != scope.host.removeprefix("www."):
+        return False
+    path = unquote(parts.path).lower().rstrip("/")
+    return path == scope.prefix or path.startswith(scope.prefix + "/") or not scope.prefix
+
+
+# ---- links worth following ---------------------------------------------------------------
+
+_LINK_RULES: tuple[tuple[int, re.Pattern[str]], ...] = (
+    (100, re.compile(r"undergrad|prospective|bachelor", re.IGNORECASE)),
+    (
+        90,
+        re.compile(
+            r"\bjoin|opportunit|positions?\b|openings?\b|recruit|\bapply\b|work with us|"
+            r"get involved|vacanc|hiring|open positions",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        70,
+        re.compile(
+            r"\bpeople\b|\bmembers?\b|\bteam\b|personnel|\bstudents?\b|who we are|"
+            r"our group|the group|\blab members|\bgroup\b|\bstaff\b|\balumni\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+
+def _link_score(text: str, href: str) -> int:
+    path = unquote(urlsplit(href).path).replace("-", " ").replace("_", " ").replace("/", " ")
+    best = 0
+    for score, pattern in _LINK_RULES:
+        if pattern.search(text) or pattern.search(path):
+            best = max(best, score)
+    return best
+
+
+def candidate_links(html: str, base: str, scope: Scope) -> list[tuple[int, str]]:
+    """``(score, url)`` for each in-scope link whose text or address says People / Members /
+    Team / Group / Join / Opportunities / Prospective students / Undergraduates / Positions,
+    best first (ties in page order), each page once, fragments dropped."""
+    seen: set[str] = set()
+    found: list[tuple[int, int, str]] = []
+    for order, anchor in enumerate(LexborHTMLParser(html).css("a[href]")):
+        href = (anchor.attributes.get("href") or "").strip()
+        if not href or href.lower().startswith(("mailto:", "tel:", "javascript:")):
+            continue
+        url = urldefrag(urljoin(base, href))[0]
+        if url.lower().split("?")[0].endswith(_SKIP_EXT) or not in_scope(scope, url):
+            continue
+        text = " ".join(anchor.text(deep=True, separator=" ").split())[:80]
+        score = _link_score(text, url)
+        key = canonical_url(url)
+        if score and key not in seen:
+            seen.add(key)
+            found.append((score, order, url))
+    found.sort(key=lambda f: (-f[0], f[1]))
+    return [(score, url) for score, _, url in found]
+
+
+# ---- statements about undergraduates -----------------------------------------------------
+
+_UG = r"undergrad(?:uate)?s?\b"
+_GAP = r"[^.!?]{0,80}?"
+_NEG_VERB = (
+    r"(?:accept(?:ing)?|tak(?:e|ing)|host(?:ing)?|recruit(?:ing)?|supervis(?:e|ing)|"
+    r"mentor(?:ing)?|hir(?:e|ing)|look(?:ing)? for|seek(?:ing)?|consider(?:ing)?|open to|"
+    r"offer(?:ing)?|have (?:any )?(?:room|space|capacity|openings?|positions?|slots?|spots?)|"
+    r"able to (?:take|accept|host|supervise|mentor|hire)|work(?:ing)? with)"
+)
+_NEGATIVE = (
+    re.compile(
+        rf"(?:\b(?:not|never|no longer|unable to|cannot|can not)|n['’]t)\s+(?:currently\s+|"
+        rf"presently\s+|be\s+|able to\s+)?{_NEG_VERB}\b{_GAP}\b{_UG}",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"\bno\s+(?:\w+\s+){{0,2}}?{_UG}\s+(?:\w+\s+){{0,2}}?"
+        r"(?:positions?|openings?|slots?|spots?|vacanc\w+|opportunit\w+|students?|"
+        r"researchers?|assistants?)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"\b{_UG}{_GAP}\b(?:are|is)\s+(?:currently\s+|presently\s+)?(?:not|no longer)\s+"
+        r"(?:being\s+)?(?:accept\w*|consider\w*|tak\w+|admit\w*|needed|available|open)",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"\b{_UG}\s+(?:\w+\s+){{0,3}}?(?:positions?|openings?|slots?|spots?|opportunities)"
+        r"\s+(?:are\s+|is\s+)?(?:currently\s+|presently\s+)?(?:full|filled|closed|unavailable|"
+        r"not available)",
+        re.IGNORECASE,
+    ),
+)
+_POSITIVE = (
+    re.compile(
+        rf"\b(?:we|our (?:lab|group)|the (?:lab|group)|i|lab|group)\b{_GAP}\b(?:welcom|encourag|"
+        r"accept|tak(?:e|ing)|host|recruit|mentor|supervis|hir(?:e|ing)|look(?:ing)? for|"
+        r"seek|open to|invit|happy to|eager to|always)\w*\b"
+        rf"{_GAP}\b{_UG}",
+        re.IGNORECASE,
+    ),
+    re.compile(rf"\b{_UG}{_GAP}\b(?:welcom|encourag|invit)\w*", re.IGNORECASE),
+    re.compile(
+        rf"\b(?:prospective|interested|motivated|talented|enthusiastic|curious)\s+"
+        rf"(?:\w+\s+){{0,2}}?{_UG}",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"\b{_UG}\s+(?:\w+\s+){{0,3}}?(?:positions?|openings?|opportunit\w+)\s+"
+        r"(?:are\s+|is\s+)?(?:currently\s+)?(?:available|open)\b",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        rf"\b(?:positions?|openings?|opportunit\w+)\s+(?:are\s+)?(?:available\s+)?for\s+"
+        rf"(?:\w+\s+){{0,2}}?{_UG}",
+        re.IGNORECASE,
+    ),
+    re.compile(rf"\bif you(?:'re| are)\s+(?:an?\s+)?(?:\w+\s+){{0,3}}?{_UG}", re.IGNORECASE),
+    re.compile(
+        rf"\b{_UG}{_GAP}\b(?:email|contact|apply|reach out|get in touch|write to)\b", re.IGNORECASE
+    ),
+)
+_PAST = re.compile(
+    rf"\b(?:have|has|had)\s+(?:also\s+)?(?:\w+\s+)?(?:mentored|trained|supervised|hosted|"
+    rf"advised|worked with)\b{_GAP}\b{_UG}",
+    re.IGNORECASE,
+)
+_NOT_A_NEGATION = re.compile(
+    r"\bnot\s+(?:only|just|limited)\b|\bno\s+(?:prior|previous)\b", re.IGNORECASE
+)
+
+
+@dataclass(frozen=True)
+class Statement:
+    """What the page says: ``signal`` "welcomes", "not taking" or "has undergrads" (a past or
+    present mention of undergraduates working in the lab), with the verbatim ``quote``."""
+
+    signal: str
+    quote: str
+
+
+def window(text: str, start: int, end: int, limit: int = QUOTE_MAX) -> str:
+    """The sentence around ``text[start:end]`` as a verbatim slice of at most ``limit``
+    characters, cut at word boundaries."""
+    left = max(text.rfind(c, 0, start) for c in ".!?")
+    first = left + 1 if left >= 0 else 0
+    if start - first > 100:
+        first = start - 100
+    cut = [i for i in (text.find(c, end) for c in ".!?") if i >= 0]
+    last = min(cut) + 1 if cut else len(text)
+    if last - end > 100:
+        last = end + 100
+    if last - first > limit:
+        first = max(first, start - max(0, (limit - (end - start)) // 2))
+        last = min(last, first + limit)
+    piece = text[first:last]
+    if first > 0 and not text[first - 1].isspace() and " " in piece:
+        piece = piece.split(" ", 1)[1]
+    if last < len(text) and not text[last].isspace() and " " in piece:
+        piece = piece.rsplit(" ", 1)[0]
+    return piece.strip()
+
+
+def statements(blocks: Iterable[str]) -> list[Statement]:
+    """Every explicit sentence about undergraduates in ``blocks`` (the page's text one block
+    at a time, see ``segments``), in page order, once each. A sentence that matches both a
+    refusal and an invitation counts only as the refusal."""
+    out: list[Statement] = []
+    seen: set[str] = set()
+    for text in blocks:
+        hits: list[tuple[int, str, str]] = []
+        for signal, patterns in (("not taking", _NEGATIVE), ("welcomes", _POSITIVE)):
+            for pattern in patterns:
+                for m in pattern.finditer(text):
+                    if not _NOT_A_NEGATION.search(text[max(0, m.start() - 30) : m.end() + 10]):
+                        hits.append((m.start(), signal, window(text, m.start(), m.end())))
+        for m in _PAST.finditer(text):
+            hits.append((m.start(), "has undergrads", window(text, m.start(), m.end())))
+        refused = {q for _, sig, q in hits if sig == "not taking"}
+        for _, signal, quote in sorted(hits):
+            if quote in seen or (signal != "not taking" and quote in refused):
+                continue
+            seen.add(quote)
+            out.append(Statement(signal, quote))
+    return out
+
+
+_ORDER = ("not taking", "welcomes", "has undergrads")
+
+
+def statement(blocks: Iterable[str]) -> Statement | None:
+    """The statement to show: a refusal if the pages say one, else an invitation, else a
+    mention of undergraduates the lab has worked with; None when there is none."""
+    found = statements(blocks)
+    for signal in _ORDER:
+        for item in found:
+            if item.signal == signal:
+                return item
+    return None
+
+
+_UG_SNIPPET = re.compile(r"undergrad|\bB\.?[SA]\.? students?\b|college students?", re.IGNORECASE)
+
+
+def undergrad_snippets(blocks: Iterable[str], limit: int = 4) -> list[str]:
+    """Up to ``limit`` verbatim sentences (at most 300 characters) that mention undergraduates,
+    for the AI fallback."""
+    out: list[str] = []
+    for text in blocks:
+        for m in _UG_SNIPPET.finditer(text):
+            piece = window(text, m.start(), m.end(), 300)
+            if piece not in out:
+                out.append(piece)
+            if len(out) >= limit:
+                return out
+    return out
+
+
+# ---- people listed -----------------------------------------------------------------------
+
+_UG_HEAD = re.compile(
+    r"^(?:(?:current|former|past|previous)\s+)?"
+    r"(?:undergrad(?:uate)?s?(?:\s+(?:researchers?|students?|members?|research\s+assistants?|"
+    r"interns?|alumni|alumnae|team|group|volunteers?|research))?"
+    r"|(?:b\.?[sa]\.?|bachelor'?s)\s+students?|college\s+students?)$",
+    re.IGNORECASE,
+)
+_ALUMNI = re.compile(
+    r"\b(?:alumni|alumnae|former|past|previous|graduated|emeriti)\b", re.IGNORECASE
+)
+_MEMBER_HEAD = re.compile(
+    r"^(?:(?:current|lab|group|research)\s+)*(?:members?|people|team|personnel|"
+    r"(?:graduate|grad|ph\.?d\.?|doctoral|masters?|master's|m\.?s\.?)\s+students?|"
+    r"students?|postdocs?|post-?doctoral(?:\s+(?:fellows?|researchers?|scholars?))?|"
+    r"post-?docs?|research\s+(?:scientists?|associates?|staff|assistants?|fellows?)|staff|"
+    r"technicians?|lab\s+managers?|managers?|principal\s+investigators?|"
+    r"interns?|researchers?|scientists?|engineers?|fellows?|trainees?|visitors?|"
+    r"visiting\s+\w+|collaborators?|affiliates?|associates?|faculty|"
+    r"high\s+school\s+students?|junior\s+researchers?)(?:\s+and\s+\w+(?:\s+\w+)?)?$",
+    re.IGNORECASE,
+)
+_NOT_CURRENT = re.compile(
+    r"\b(?:visitors?|visiting|collaborators?|affiliates?|faculty)\b", re.IGNORECASE
+)
+_ROLE_UG = re.compile(
+    r"\bundergrad(?:uate)?s?\b|\b(?:B\.S\.|B\.A\.|BS|BA)\s+(?:student|candidate|researcher|"
+    r"intern)\b|\bcollege\s+student\b",
+    re.IGNORECASE,
+)
+_PARTICLES = frozenset({"van", "de", "der", "den", "von", "da", "di", "del", "bin", "al", "el"})
+_NOT_NAME = frozenset(
+    {
+        "lab",
+        "laboratory",
+        "group",
+        "research",
+        "team",
+        "students",
+        "student",
+        "university",
+        "department",
+        "institute",
+        "center",
+        "centre",
+        "chicago",
+        "alumni",
+        "members",
+        "people",
+        "join",
+        "contact",
+        "news",
+        "publications",
+        "teaching",
+        "about",
+        "home",
+        "none",
+        "current",
+        "former",
+        "undergraduates",
+        "undergraduate",
+        "graduate",
+        "postdocs",
+        "postdoc",
+        "welcome",
+        "we",
+        "our",
+        "the",
+        "and",
+        "for",
+        "of",
+        "in",
+        "to",
+        "a",
+        "an",
+        "is",
+        "are",
+        "with",
+        "at",
+        "on",
+        "professor",
+        "associate",
+        "assistant",
+        "scientist",
+        "fellow",
+        "school",
+        "college",
+        "science",
+        "sciences",
+        "engineering",
+        "email",
+        "website",
+        "present",
+        "interested",
+        "applicants",
+        "positions",
+        "opportunities",
+        "projects",
+        "project",
+        "software",
+        "data",
+        "physics",
+        "biology",
+        "chemistry",
+        "mathematics",
+        "computer",
+        "statistics",
+        "medicine",
+        "neuroscience",
+    }
+)
+_TITLES = re.compile(r"^(?:dr|prof|professor|mr|ms|mrs|mx)\.?\s+", re.IGNORECASE)
+_NAME_END = re.compile(r"\s*(?:[,;|(\u2013\u2014:]|\s-\s|\s+is\s+|\s+was\s+)")
+_TOKEN = re.compile(r"[A-Z][\w'’.-]*$|[A-Z]\.$")
+_ITEM_TAGS = frozenset({"li", "tr", "p", "dd", "dt"})
+_CARD_CLASS = re.compile(r"member|person|people|profile|bio|student|card|team", re.IGNORECASE)
+
+
+def name_of(text: str) -> str | None:
+    """The person's name at the start of a list item ("Jane Q. Doe, BS student" -> "Jane Q.
+    Doe"), None when the text does not start like a name."""
+    head = _NAME_END.split(_TITLES.sub("", text.strip()), maxsplit=1)[0].strip()
+    tokens = head.split()
+    if not 2 <= len(tokens) <= 4 or len(head) > 40:
+        return None
+    for token in tokens:
+        low = token.lower().strip(".")
+        if low in _PARTICLES:
+            continue
+        if low in _NOT_NAME or not _TOKEN.match(token) or any(ch.isdigit() for ch in token):
+            return None
+    return " ".join(tokens)
+
+
+@dataclass
+class MemberScan:
+    """The people a page lists. ``undergrads`` / ``undergrad_alumni`` are names; ``members``
+    are the names under current-member headings (undergraduates included, alumni and
+    visitors not). ``heading`` is the raw text of the first undergraduate heading found and
+    ``evidence`` that heading followed by the first people listed under it, as the page
+    text has them."""
+
+    undergrads: list[str] = field(default_factory=list)
+    undergrad_alumni: list[str] = field(default_factory=list)
+    members: list[str] = field(default_factory=list)
+    has_member_heading: bool = False
+    ug_heading: str | None = None
+    heading: str | None = None
+    evidence: str | None = None
+
+
+def _clean_heading(text: str) -> str:
+    return re.sub(r"\s*[\(\[]\s*\d+\s*[\)\]]\s*$", "", text).strip(" :-\u2013\u2014\u2022").strip()
+
+
+def _is_heading_text(text: str) -> bool:
+    clean = _clean_heading(text)
+    if not clean or len(clean) > 45:
+        return False
+    return bool(_UG_HEAD.match(clean) or _MEMBER_HEAD.match(clean) or _ALUMNI.fullmatch(clean))
+
+
+def _has_inner(node: LexborNode, selector: str) -> bool:
+    """Whether ``node`` has a descendant matching ``selector`` (``css`` also returns the node
+    itself when it matches)."""
+    return any(inner != node for inner in node.css(selector))
+
+
+def _is_item_node(node: LexborNode) -> bool:
+    if node.tag in _ITEM_TAGS:
+        return not _has_inner(node, "li,tr,p,dd,dt")
+    if node.tag == "div":
+        classes = node.attributes.get("class") or ""
+        return bool(_CARD_CLASS.search(classes)) and not _has_inner(node, "li,tr,p,div,dd,dt")
+    return False
+
+
+_PSEUDO_TAGS = frozenset({"p", "div", "span", "strong", "b", "dt", "em"})
+
+
+_CONTAINER = re.compile(
+    r"^(?:(?:current|lab|group)\s+)?(?:members?|people|team|personnel)$", re.IGNORECASE
+)
+
+
+def _is_section(heading: str) -> bool:
+    """A heading that names one kind of member (a peer of the others), not the whole list."""
+    return bool(_UG_HEAD.match(heading) or _MEMBER_HEAD.match(heading)) and not _CONTAINER.match(
+        heading
+    )
+
+
+def _heading_rank(tag: str, text: str) -> int:
+    """1-6 for an ``<h1>``-``<h6>``, 7 for a short bold/paragraph line that is a section name
+    ("Postdocs"), else 0."""
+    if len(tag) == 2 and tag[0] == "h" and tag[1] in "123456":
+        return int(tag[1])
+    return 7 if tag in _PSEUDO_TAGS and len(text) <= 45 and _is_heading_text(text) else 0
+
+
+def scan_members(html: str) -> MemberScan:
+    """Walk the page in order, tracking the stack of section headings, and collect the people
+    listed under them (see ``MemberScan``)."""
+    tree = LexborHTMLParser(html)
+    tree.strip_tags(["script", "style", "noscript", "template"], recursive=True)
+    scan = MemberScan()
+    stack: list[tuple[int, str]] = []
+    seen: dict[str, set[str]] = {"ug": set(), "alumni": set(), "members": set()}
+    shown: list[str] = []
+    last_pseudo = ""
+    raw_heading = ""
+    body = tree.body
+    nodes = body.traverse(include_text=False) if body is not None else ()
+    for node in nodes:
+        text = " ".join(node.text(deep=True, separator=" ").split())
+        rank = _heading_rank(node.tag or "", text) if text else 0
+        name = name_of(text) if text else None
+        if rank and not (rank < 7 and name is not None and not _is_heading_text(text)):
+            if rank == 7 and text == last_pseudo:
+                continue  # <p><b>Postdocs</b></p>: the same heading seen twice
+            last_pseudo = text if rank == 7 else ""
+            while stack and (stack[-1][0] >= rank or (rank == 7 and _is_section(stack[-1][1]))):
+                stack.pop()
+            stack.append((rank, _clean_heading(text)))
+            scan.has_member_heading = scan.has_member_heading or _is_heading_text(text)
+            if (
+                scan.ug_heading is None
+                and _UG_HEAD.match(_clean_heading(text))
+                and not any(_ALUMNI.search(h) for _, h in stack)
+            ):
+                scan.ug_heading = text
+            if _UG_HEAD.match(_clean_heading(text)) and not _ALUMNI.search(text):
+                raw_heading = text if not raw_heading or scan.heading is None else raw_heading
+            continue
+        if name is None or not stack or not (rank or _is_item_node(node)):
+            continue
+        heads = [h for _, h in stack]
+        ug_context = any(_UG_HEAD.match(h) for h in heads)
+        member_context = ug_context or any(_MEMBER_HEAD.match(h) for h in heads)
+        alumni = any(_ALUMNI.search(h) for h in heads)
+        role = _ROLE_UG.search(text[len(name) :]) is not None
+        if ug_context or (member_context and role):
+            kind = "alumni" if alumni else "ug"
+            if name not in seen[kind]:
+                seen[kind].add(name)
+                (scan.undergrad_alumni if alumni else scan.undergrads).append(name)
+                if not alumni and ug_context and scan.heading is None:
+                    scan.heading = raw_heading or next(h for h in heads if _UG_HEAD.match(h))
+                if not alumni and scan.heading is not None and len(shown) < 6:
+                    shown.append(text)
+        if (
+            member_context
+            and not alumni
+            and not any(_NOT_CURRENT.search(h) for h in heads)
+            and name not in seen["members"]
+        ):
+            seen["members"].add(name)
+            scan.members.append(name)
+    if scan.heading is not None:
+        scan.evidence = " ".join([scan.heading, *shown])
+    return scan
+
+
+# ---- the lab's own words -----------------------------------------------------------------
+
+_ABOUT = re.compile(
+    r"\b(?:research|study|studies|investigat\w+|develop\w+|explor\w+|interested in|focus\w*|"
+    r"work on|aims? to|our lab|our group|the lab|laboratory)\b",
+    re.IGNORECASE,
+)
+_RESEARCH_HEAD = re.compile(
+    r"research\s+(?:areas?|interests?|themes?|topics?|directions?|projects?|focus)|"
+    r"^research$|what we do|our research|areas of (?:research|interest)",
+    re.IGNORECASE,
+)
+
+
+def title_of(html: str) -> str | None:
+    """The page ``<title>`` (whitespace collapsed, at most 120 characters), or its first
+    ``<h1>``."""
+    tree = LexborHTMLParser(html)
+    for selector in ("title", "h1"):
+        node = tree.css_first(selector)
+        if node is not None:
+            text = " ".join(node.text(deep=True, separator=" ").split())
+            if text:
+                return text[:120]
+    return None
+
+
+def first_heading(html: str) -> str | None:
+    """The text of the first ``<h1>`` (collapsed, at most 120 characters), or None."""
+    node = LexborHTMLParser(html).css_first("h1")
+    text = " ".join(node.text(deep=True, separator=" ").split()) if node is not None else ""
+    return text[:120] or None
+
+
+def about_of(html: str, text: str) -> str | None:
+    """A sentence of the lab's own description of its research: the meta description if it has
+    one, else the first sentence of the page text that talks about research (at most
+    ``ABOUT_MAX`` characters, verbatim from the visible text when it is one)."""
+    tree = LexborHTMLParser(html)
+    for selector in ('meta[name="description"]', 'meta[property="og:description"]'):
+        node = tree.css_first(selector)
+        content = " ".join((node.attributes.get("content") or "").split()) if node else ""
+        if len(content) >= 40:
+            return content[:ABOUT_MAX]
+    for sentence in re.split(r"(?<=[.!?])\s+", text):
+        if 60 <= len(sentence) <= ABOUT_MAX and _ABOUT.search(sentence):
+            return sentence
+    return None
+
+
+def themes_of(html: str) -> tuple[str, ...]:
+    """Up to ``MAX_THEMES`` short items (headings or list entries, at most 70 characters) listed
+    under the lab's own "Research" / "Research areas" heading."""
+    tree = LexborHTMLParser(html)
+    out: list[str] = []
+    if tree.body is None:  # pragma: no cover - lexbor always creates a body
+        return ()
+    active: int | None = None
+    for node in tree.body.traverse(include_text=False):
+        tag = node.tag or ""
+        text = " ".join(node.text(deep=True, separator=" ").split())
+        if len(tag) == 2 and tag[0] == "h" and tag[1] in "123456":
+            level = int(tag[1])
+            if _RESEARCH_HEAD.search(text) and len(text) <= 40:
+                active = level
+            elif active is not None and level <= active:
+                active = None
+            elif active is not None and 3 <= len(text) <= 70 and text not in out:
+                out.append(text)
+        elif (
+            active is not None
+            and tag == "li"
+            and 3 <= len(text) <= 70
+            and text not in out
+            and not _has_inner(node, "li")
+        ):
+            out.append(text)
+    return tuple(out[:MAX_THEMES])
+
+
+def text_of(html: str) -> str:
+    """The page's visible text (``page_text``)."""
+    return page_text(html)
+
+
+def segments(html: str) -> list[str]:
+    """The page's visible text one block at a time (paragraph, list item, heading, table
+    cell...), each a verbatim slice of ``text_of(html)``; sentences are never joined across
+    blocks."""
+    tree = LexborHTMLParser(html)
+    tree.strip_tags(["script", "style", "noscript", "template"], recursive=True)
+    for node in tree.css(BLOCK_TAGS):
+        node.insert_before("\n")
+        node.insert_after("\n")
+    body = tree.body
+    raw = body.text() if body is not None else ""
+    return [" ".join(line.split()) for line in raw.split("\n") if line.strip()]

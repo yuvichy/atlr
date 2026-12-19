@@ -98,7 +98,7 @@ from atelier.collectors.discovery import (
     extract_from_page,
 )
 from atelier.collectors.faculty import collect_faculty, link_publications
-from atelier.collectors.fetch import DEFAULT_DELAY, MAX_BYTES, Fetcher, page_text
+from atelier.collectors.fetch import DEFAULT_DELAY, MAX_BYTES, FetchedPage, Fetcher, page_text
 from atelier.collectors.inbox import InboxMessage, inbox_source, mark_seen, read_inbox
 from atelier.collectors.listings import attach_listed_people
 from atelier.collectors.openalex import (
@@ -134,6 +134,7 @@ from atelier.collectors.public import (
     load_sources,
 )
 from atelier.dedupe import fold_cycles, fold_into_catalogue
+from atelier.enrich import labcrawl
 from atelier.enrich.connections import apply_connections
 from atelier.enrich.contacts import CONTACTS_FILE, load_contacts, read_contacts, save_contacts
 from atelier.enrich.digest import LABEL as DIGEST_LABEL
@@ -164,6 +165,7 @@ from atelier.models import (
     canonical_url,
     from_snapshot,
 )
+from atelier.netguard import public_url
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
 from atelier.profile import Profile, Researchers, load_profile
 from atelier.rank import rank, unverified
@@ -300,6 +302,11 @@ class Paths:
     recommend: Path
     fit: Path
     page_checks: Path
+
+    @property
+    def labcrawl(self) -> Path:
+        """The lab-site crawl cache, next to the state file."""
+        return self.state.with_name("labcrawl.json")
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -1837,6 +1844,56 @@ def run_one_liners(
     with run_lock(paths.lock, holder="one-liners"):
         state = load_state(paths.state, today=today, warnings=[])
         index, _ = regenerate_site(paths, state, [], today=today, now=env.now)
+    return index
+
+
+def run_labcrawl(
+    paths: Paths,
+    env: Env,
+    *,
+    budget: int | None = None,
+    workers: int = 8,
+    max_age_days: int = labcrawl.MAX_AGE_DAYS,
+    force: bool = False,
+) -> Path:
+    """``atelier labcrawl``: read each person's lab website (``atelier.enrich.labcrawl``) for
+    what it says about undergraduates and for accuracy checks, attach the result to the saved
+    items, save the cache and the state, then regenerate the site. At most ``budget`` due labs
+    are read (all by default); ``force`` rereads fresh ones too. The AI step (model haiku, no
+    tools) is used only when the runner is available."""
+    warnings: list[str] = []
+    today = env.today
+    items = load_state(paths.state, today=today, warnings=warnings)
+    cache = labcrawl.load_cache(paths.labcrawl, warnings=warnings, today=today)
+    wanted = [
+        t for t in labcrawl.targets(items) if force or labcrawl.due(cache, t, today, max_age_days)
+    ]
+    if budget is not None:
+        wanted = wanted[:budget]
+    fetcher = Fetcher(env.client, 0.0, sleep=env.sleep)
+    gate = labcrawl.HostGate(env.delay, sleep=env.sleep)
+    env.log(f"lab sites: reading {len(wanted)} labs")
+    done = 0
+
+    def get(url: str) -> FetchedPage:
+        return fetcher.page("lab-site", url, allow=public_url)
+
+    fresh = labcrawl.crawl_labs(
+        wanted,
+        get,
+        today,
+        gate=gate,
+        workers=workers,
+        ask=env.runner,
+        progress=lambda line: env.log(line),
+    )
+    cache = {**cache, **fresh}
+    done = len(fresh)
+    labcrawl.save_cache(paths.labcrawl, cache)
+    items = labcrawl.attach(items, cache)
+    env.log(f"save state ({done} labs read)")
+    save_state(paths.state, items)
+    index, _ = regenerate_site(paths, items, warnings, today=today, now=env.now)
     return index
 
 

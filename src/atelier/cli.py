@@ -9,6 +9,7 @@ check coverage, and install the background jobs.
     atelier serve [--port N] [--no-ai] [--claude PATH]
     atelier calendar --write PATH [--port N]
     atelier profile [--budget N]
+    atelier labcrawl [--budget N] [--workers N] [--max-age DAYS] [--force] [--no-ai]
     atelier dismiss [--undo] ID
     atelier check [--known PATH]
     atelier install [--port N] [--hour H] [--minute M] [--uv PATH] [--claude PATH] [--no-load]
@@ -76,6 +77,7 @@ from atelier.pipeline import (
     regenerate_site,
     run_contacts,
     run_full,
+    run_labcrawl,
     run_light,
     run_lock,
     run_one_liners,
@@ -340,6 +342,31 @@ def cmd_one_liners(args: argparse.Namespace, hooks: Hooks) -> int:
     except ValueError as exc:
         return _err(str(exc))
     print(f"site written: {index}" if index else "nothing to write")
+    return 0
+
+
+def cmd_labcrawl(args: argparse.Namespace, hooks: Hooks) -> int:
+    paths = _paths(args)
+    try:
+        with run_lock(paths.lock, holder="labcrawl"):
+            if not paths.state.exists():
+                return _err("no results yet; run `atelier run` first")
+            env = _env(args, hooks)
+            try:
+                index = run_labcrawl(
+                    paths,
+                    env,
+                    budget=args.budget,
+                    workers=args.workers,
+                    max_age_days=args.max_age,
+                    force=args.force,
+                )
+            finally:
+                env.client.close()
+                env.openalex.close()
+    except LockBusy as exc:
+        return _err(f"skipped: {exc}")
+    print(f"site written: {index}")
     return 0
 
 
@@ -703,6 +730,18 @@ def build_parser() -> argparse.ArgumentParser:
     ol.add_argument("--chunk", type=int, default=60, help="people per save")
     ol.add_argument("--limit", type=int, help="stop after about this many new lines")
     ol.set_defaults(func=cmd_one_liners, no_tools=True)
+
+    lab = sub.add_parser(
+        "labcrawl",
+        help="read each lab's own website for undergraduates and accuracy, then rewrite the site",
+    )
+    lab.add_argument("--budget", type=int, help="labs read this time (default: all that are due)")
+    lab.add_argument("--workers", type=int, default=8, help="labs read in parallel")
+    lab.add_argument("--max-age", type=int, default=30, help="days before a lab is read again")
+    lab.add_argument("--force", action="store_true", help="read every lab again")
+    lab.add_argument("--claude", help="absolute path of the claude CLI")
+    lab.add_argument("--no-ai", action="store_true", help="read pages with code only")
+    lab.set_defaults(func=cmd_labcrawl, no_tools=True, model="haiku")
 
     contacts = sub.add_parser(
         "contacts", help="read profile pages for emails and lab links, then rewrite the site"

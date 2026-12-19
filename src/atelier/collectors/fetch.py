@@ -35,7 +35,7 @@ MAX_BYTES = 5 * 1024 * 1024  # decoded body cap per response; larger pages are r
 _NON_TEXT_TAGS = ["script", "style", "noscript", "template"]
 # Elements that break a line when rendered: they get spaces around them so words in adjacent
 # blocks do not run together, while inline tags (<b>, <em>, <a>) add no space at all.
-_BLOCK_TAGS = (
+BLOCK_TAGS = (
     "address,article,aside,blockquote,br,dd,div,dl,dt,figcaption,figure,footer,form,"
     "h1,h2,h3,h4,h5,h6,header,hr,li,main,nav,ol,p,pre,section,table,td,th,tr,ul"
 )
@@ -48,7 +48,7 @@ def page_text(html: str) -> str:
     markup joined as rendered, and all whitespace runs collapsed."""
     tree = LexborHTMLParser(html)
     tree.strip_tags(_NON_TEXT_TAGS, recursive=True)
-    for node in tree.css(_BLOCK_TAGS):
+    for node in tree.css(BLOCK_TAGS):
         node.insert_before(" ")
         node.insert_after(" ")
     body = tree.body  # lexbor always creates one; typed optional

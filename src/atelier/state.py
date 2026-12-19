@@ -15,6 +15,9 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from atelier.models import (
+    LAB_CHECKS,
+    LAB_SIGNALS,
+    LAB_STATUSES,
     UNDERGRAD_POLICIES,
     Contacts,
     DeadlineClaim,
@@ -22,6 +25,7 @@ from atelier.models import (
     DigestItem,
     Enrichment,
     Grant,
+    LabCrawl,
     LabProfile,
     Opportunity,
     OppType,
@@ -265,6 +269,49 @@ def profile_from_json(raw: object) -> LabProfile | None:
     return LabProfile(**values)
 
 
+def lab_crawl_to_json(crawl: LabCrawl) -> dict[str, Any]:
+    """The JSON object for one lab crawl (date ISO, tuples as lists)."""
+    out: dict[str, Any] = _plain(crawl)
+    return out
+
+
+def lab_crawl_from_json(raw: object) -> LabCrawl | None:
+    """The lab crawl stored in ``raw`` (None for null). Raises KeyError/ValueError/TypeError
+    when a required field is missing or has the wrong type or an unknown signal or status."""
+    if raw is None:
+        return None
+    obj = _obj(raw, "lab crawl")
+    signal, status = _text(obj["signal"], "signal"), _text(obj["status"], "status")
+    if signal not in LAB_SIGNALS:
+        raise ValueError(f"unknown lab signal {signal!r}")
+    if status not in LAB_STATUSES:
+        raise ValueError(f"unknown lab status {status!r}")
+    check = _text(obj.get("lab_check", "unverified"), "lab check")
+    if check not in LAB_CHECKS:
+        raise ValueError(f"unknown lab check {check!r}")
+    members = _opt_int(obj.get("members"), "lab crawl members")
+    return LabCrawl(
+        lab_url=_text(obj["lab_url"], "lab crawl url"),
+        checked=date.fromisoformat(_text(obj["checked"], "lab crawl checked")),
+        status=status,
+        signal=signal,
+        evidence=_opt_text(obj.get("evidence"), "lab crawl evidence"),
+        source_url=_opt_text(obj.get("source_url"), "lab crawl source_url"),
+        undergrads=_opt_int(obj.get("undergrads", 0), "lab crawl undergrads") or 0,
+        alumni_undergrads=_opt_int(obj.get("alumni_undergrads", 0), "lab crawl alumni") or 0,
+        members=members,
+        pages=_opt_int(obj.get("pages", 0), "lab crawl pages") or 0,
+        read=_str_tuple(obj.get("read", []), "lab crawl read"),
+        title=_opt_text(obj.get("title"), "lab crawl title"),
+        about=_opt_text(obj.get("about"), "lab crawl about"),
+        themes=_str_tuple(obj.get("themes", []), "lab crawl themes"),
+        flags=_str_tuple(obj.get("flags", []), "lab crawl flags"),
+        by=_text(obj.get("by", "code"), "lab crawl by"),
+        lab_name=_opt_text(obj.get("lab_name"), "lab crawl lab_name"),
+        lab_check=check,
+    )
+
+
 def extras_to_json(extras: Enrichment) -> dict[str, Any]:
     """The JSON object for one enrichment (dates ISO, tuples as lists)."""
     out: dict[str, Any] = _plain(extras)
@@ -357,6 +404,8 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
             value = profile_from_json(value)
         elif f.name == "extras":
             value = extras_from_json(value)
+        elif f.name == "lab_crawl":
+            value = lab_crawl_from_json(value)
         elif f.name in ("former_ids", "merged_ids"):
             value = _str_tuple(value, f.name)
         elif f.name == "link_status":

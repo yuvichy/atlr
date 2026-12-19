@@ -42,6 +42,8 @@ final class ThemeBridge: NSObject, WKScriptMessageHandler {
                                didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame,
               let url = message.webView?.url, isSite(url),
+              message.frameInfo.securityOrigin.host == "127.0.0.1",
+              message.frameInfo.securityOrigin.port == 8765,
               let word = message.body as? String,
               let theme = PageTheme(rawValue: word) else { return }
         NSApp.appearance = theme.appearance

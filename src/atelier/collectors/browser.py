@@ -74,6 +74,7 @@ PROFILE_DIR = Path("local") / "browser-profile"
 CONFIG_FILE = Path("local") / "browser.toml"
 QUEUE_FILE = Path("local") / "needs_human.json"
 PAGES_FILE = Path("local") / "browser-pages.json"
+CONTACTS_PATH = Path("data") / "contacts.json"  # atelier.enrich.contacts.CONTACTS_FILE
 MIN_DELAY = 10.0
 MAX_PAGES_CAP = 15
 STORED_DAYS = 14
@@ -236,12 +237,65 @@ def saved_page_source(url: str, sources: Iterable[Source]) -> tuple[Source, str]
     return (best[1], best[2]) if best is not None else None
 
 
-def registry_urls(path: Path) -> frozenset[str]:
-    """``queue_urls`` of the registry at ``path``; none when it cannot be read."""
+def registry_urls(path: Path, *, contacts: Path | None = None) -> frozenset[str]:
+    """``queue_urls`` of the registry at ``path`` (none when it cannot be read), plus the
+    bot-walled profile pages in the contacts cache at ``contacts`` (``contact_pages``)."""
+    extra = contact_pages(contacts) if contacts is not None else frozenset()
     try:
-        return queue_urls(load_sources(path))
+        return queue_urls(load_sources(path)) | extra
     except (OSError, ValueError):
+        return extra
+
+
+# The source name of queued profile pages (``atelier.enrich.contacts``).
+CONTACTS_SOURCE = "Contacts"
+
+
+def contact_pages(path: Path) -> frozenset[str]:
+    """Profile pages the contacts cache (``data/contacts.json``) marks bot-walled: the only
+    profile pages the queue may hold. An unreadable cache gives none."""
+    try:
+        people = json.loads(path.read_text(encoding="utf-8"))["people"]
+        urls = {
+            e["contacts"]["page_url"]
+            for e in people.values()
+            if isinstance(e, dict) and e.get("blocked") is True
+        }
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return frozenset()
+    return frozenset(
+        u for u in urls if isinstance(u, str) and urlsplit(u).scheme in ("http", "https")
+    )
+
+
+def queue_contact_pages(path: Path, urls: Iterable[str], today: date) -> None:
+    """Add bot-walled profile pages to the unblock queue (people-list priority); a page
+    already queued keeps its first_seen. Nothing is written when there are none."""
+    wanted = list(dict.fromkeys(urls))
+    if not wanted:
+        return
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        entries = [NeedsHuman(**e) for e in raw["pages"]]
+    except (OSError, ValueError, KeyError, TypeError):
+        entries = []
+    old = {e.url: e for e in entries}
+    for url in wanted:
+        first = old[url].first_seen if url in old else today.isoformat()
+        entry = NeedsHuman(
+            url, urlsplit(url).hostname or "", "bot check", first, 2, CONTACTS_SOURCE
+        )
+        entries = [e for e in entries if e.url != url] + [entry]
+    save_queue(path, entries)
+
+
+def stored_contact_pages(path: Path, today: date) -> dict[str, str]:
+    """Fresh pages read by ``atelier unblock`` (by URL), for profile pages still walled."""
+    return {
+        url: page.html
+        for url, page in load_pages(path).items()
+        if page.origin == UNBLOCKED and fresh(page, today)
+    }
 
 
 def _queue_entry(e: Any, allowed: Collection[str]) -> NeedsHuman | None:
@@ -1206,7 +1260,7 @@ def unblock(
     login marker; cookies stay in the profile. Passwords are typed by the user into the page
     and never touched here. Ctrl-C closes the window, keeps what passed, and re-raises."""
     profile_dir, queue_path, pages_path = root / PROFILE_DIR, root / QUEUE_FILE, root / PAGES_FILE
-    queue = load_queue(queue_path, queue_urls(sources))
+    queue = load_queue(queue_path, queue_urls(sources) | contact_pages(root / CONTACTS_PATH))
     items = unblock_order(queue)
     summary = {"done": 0, "still_blocked": len(queue), "timed_out": 0}
     if not items:

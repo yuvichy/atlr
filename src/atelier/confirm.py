@@ -279,7 +279,7 @@ def scan_deadlines(text: str, today: date) -> Scan:
             scan.maybe = True
     closed = CLOSED.search(text)
     if closed:
-        scan.closed = _sentence_at(text, closed.start(), closed.end(), spans)
+        scan.closed = _sentence_at(text, closed.start(), closed.end(), spans, start=closed.start())
     return scan
 
 
@@ -342,18 +342,22 @@ def _extra_tags(sentence: str) -> list[str]:
 
 def code_facts(text: str) -> list[Fact]:
     """The eligibility stated in ``text``, each tag with the first sentence that gives it.
-    A tag that no single sentence gives (it came from combining sentences) is left out."""
+    A tag that no single sentence gives (it came from combining sentences) is left out. The
+    extra tags (UChicago-only, GPA, all undergraduates) join the page's own reading; a second
+    class-year reading ("all undergraduates" beside "2nd–3rd years") does not."""
     whole = list(eligibility_tags(text))
-    spans = _spans(text)
-    own = [
-        (span, [*eligibility_tags(text[span[0] : span[1]]), *_extra_tags(text[span[0] : span[1]])])
-        for span in spans
-    ]
-    for _span, tags in own:
-        whole += [t for t in tags if t not in whole]
+    owned: list[tuple[tuple[int, int], list[str]]] = []
+    for span in _spans(text):
+        sentence = text[span[0] : span[1]]
+        extras = _extra_tags(sentence)
+        owned.append((span, [*eligibility_tags(sentence), *extras]))
+        for tag in extras:
+            second_reading = tag == _YEARS_TAG_ALL and any(_kind(w) == "years" for w in whole)
+            if tag not in whole and not second_reading:
+                whole.append(tag)
     facts: list[Fact] = []
     for tag in whole:
-        for span, tags in own:
+        for span, tags in owned:
             if tag in tags:
                 facts.append(Fact(_kind(tag), tag, _window(text, span, span[0], span[1]), "code"))
                 break
@@ -570,9 +574,17 @@ def read_text(
     *,
     current: date | None = None,
     runner: Runner | None = None,
+    named: bool = True,
 ) -> PageReading:
     """The reading of one page's ``text``: code first, then the AI for what code left open
-    (a deadline it could not settle, class years it did not find)."""
+    (a deadline it could not settle, class years it did not find). A page that does not name the
+    program (``named`` false: a hub, a listing) can only confirm the date the item already has;
+    nothing else on it is taken to be about this program."""
+    if not named:
+        scan = scan_deadlines(text, today)
+        if current is not None and current in scan.strong:
+            return PageReading(today, url, current, scan.strong[current], "code")
+        return PageReading(today, url)
     scan = scan_deadlines(text, today)
     facts = code_facts(text)
     upcoming = {d: q for d, q in scan.strong.items() if d >= today}
@@ -751,10 +763,13 @@ def confirm_pages(
             except SourceFailure:
                 failed += 1
                 continue
-            if item.origin != "catalogue" and not _names(item, html):
+            named = _names(item, html)
+            if not named and item.origin != "catalogue":
                 continue
             text = _content_text(html) or page_text(html)
-            reading = read_text(item.title, text, url, today, current=item.deadline, runner=runner)
+            reading = read_text(
+                item.title, text, url, today, current=item.deadline, runner=runner, named=named
+            )
             if best is None or _richer(reading) > _richer(best):
                 best = reading
             if reading.deadline is not None and reading.facts:

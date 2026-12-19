@@ -32,7 +32,7 @@ class SourceFailure(Exception):
     """Raised when a data source cannot be fetched or parsed."""
 
 
-ORIGINS = ("parser", "openalex", "ai", "directory")
+ORIGINS = ("parser", "openalex", "ai", "directory", "catalogue")
 
 
 UndergradPolicy = Literal["welcomes", "no", "not_mentioned"]
@@ -189,6 +189,24 @@ class Opportunity:
     ``faculty_note`` ("primary appointment elsewhere: Westbrook University"), as do core
     joint appointees ("Argonne joint appointment"). The site pins non-core people in a
     separate group at the bottom.
+
+    Opportunity-catalogue fields (``atelier.catalogue``, the AISafety.com feed; None/False on
+    everything else, so the site degrades gracefully): ``category`` (one of
+    ``catalogue.CATEGORIES``), ``organisation``, ``description`` (one line), ``eligibility``
+    (free text), ``first_year`` ("yes", "no" or "unclear": can a first-year apply this
+    cycle?), ``verified`` (ISO date the official page was read, or "unverified"),
+    ``open_status`` (one of ``catalogue.OPEN_STATUSES``; "next_year" is the watchlist),
+    ``cadence`` (when an undated program recurs), ``page_changed`` (the date the page check saw
+    the official page change since it was last read: re-verify the date), ``opp_type`` (one of
+    the configured opportunity types, e.g. "hackathon"; ``catalogue.infer_opp_type`` fills it
+    for other items when the site data is written) and ``apply_url`` (the direct application
+    page, when known) with ``apply_source`` ("page": read on the official page; "search":
+    found by a web search, e.g. for a page that blocks automated reading).
+    Site-only fields, set when the site data is written (``atelier.recommend``) and never
+    saved in the state: ``rec_level`` ("red": act this week, "yellow": worth a look, or None),
+    ``rec_why`` (one-line reason), ``application`` (one of the user's chosen applications),
+    ``stage`` (its stage, e.g. "not started") and ``kit`` (the file name of its kit in
+    ``local/applications/``; never its contents).
     """
 
     id: str
@@ -231,6 +249,23 @@ class Opportunity:
     faculty_check: str | None = None
     faculty_status: str | None = None
     faculty_note: str | None = None
+    category: str | None = None
+    organisation: str | None = None
+    description: str | None = None
+    eligibility: str | None = None
+    first_year: str | None = None
+    verified: str | None = None
+    open_status: str | None = None
+    cadence: str | None = None
+    page_changed: date | None = None
+    rec_level: str | None = None
+    rec_why: str | None = None
+    application: bool = False
+    stage: str | None = None
+    kit: str | None = None
+    opp_type: str | None = None
+    apply_url: str | None = None
+    apply_source: str | None = None
 
 
 def from_snapshot(

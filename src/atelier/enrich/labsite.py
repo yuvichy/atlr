@@ -507,6 +507,7 @@ class MemberScan:
     has_member_heading: bool = False
     alumni_evidence: str | None = None
     alumni_first: str | None = None
+    ug_first: str | None = None
     heading: str | None = None
     evidence: str | None = None
 
@@ -603,6 +604,8 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
                 (scan.undergrad_alumni if alumni else scan.undergrads).append(name)
                 if not alumni and ug_context and scan.heading is None:
                     scan.heading = raw_heading or next(h for h in heads if _UG_HEAD.match(h))
+                if not alumni and scan.ug_first is None:
+                    scan.ug_first = text
                 if not alumni and scan.heading is not None and len(shown) < 6:
                     shown.append(text)
                 if alumni and len(shown_alumni) < 4:

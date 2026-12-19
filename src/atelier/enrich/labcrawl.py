@@ -421,7 +421,7 @@ def _listing(pages: Sequence[Page]) -> tuple[int, int, Page | None, str | None]:
         if first is None and page.scan.evidence and page.scan.undergrads:
             first = page
             quote = _verbatim(page.scan.evidence[: labsite.QUOTE_MAX], page)
-            quote = quote or _verbatim(page.scan.heading, page)
+            quote = quote or _verbatim(page.scan.ug_first, page)
     return len(now), len(before), first, quote
 
 

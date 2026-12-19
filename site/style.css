@@ -52,7 +52,7 @@
   color-scheme: dark;
   --bg: #1e2023;       /* 12.9:1 with ink  graphite paper, a faint cool cast, never black or blue (v14) */
   --ink: #e3e5e8;      /* 12.9:1  soft off-white, not glaring */
-  --ink-2: #dcdfe2;    /*  12.2:1  (7.2 on the focused cell) */
+  --ink-2: #cdd0d4;    /*  10.6:1  (6.7 on the cursor row, 6.2 on the focused cell) */
   --ink-3: #b0b5bb;    /*  7.9:1  (4.9 on the focused cell) */
   --faint: #585d63;    /*  decoration only */
   --rule: #3b3f44;
@@ -82,7 +82,7 @@
   color-scheme: dark;
   --bg: #1e2023;       /* 12.9:1 with ink  graphite paper, a faint cool cast, never black or blue (v14) */
   --ink: #e3e5e8;      /* 12.9:1  soft off-white, not glaring */
-  --ink-2: #dcdfe2;    /*  12.2:1  (7.2 on the focused cell) */
+  --ink-2: #cdd0d4;    /*  10.6:1  (6.7 on the cursor row, 6.2 on the focused cell) */
   --ink-3: #b0b5bb;    /*  7.9:1  (4.9 on the focused cell) */
   --faint: #585d63;    /*  decoration only */
   --rule: #3b3f44;

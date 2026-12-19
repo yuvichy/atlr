@@ -32,7 +32,7 @@ class SourceFailure(Exception):
     """Raised when a data source cannot be fetched or parsed."""
 
 
-ORIGINS = ("parser", "openalex", "ai", "directory", "catalogue")
+ORIGINS = ("parser", "openalex", "ai", "directory", "catalogue", "reporter")
 
 
 UndergradPolicy = Literal["welcomes", "no", "not_mentioned"]

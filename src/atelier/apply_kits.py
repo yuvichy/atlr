@@ -40,6 +40,8 @@ MAX_TEXT = 2000
 MAX_TOTAL_BYTES = 4_000_000
 
 _DUE = re.compile(r"^\s*[-*+]\s+\*\*due:?\*\*:?\s*(.*)$", re.IGNORECASE)
+_AIM = re.compile(r"^\s*[-*+]\s+\*\*aim:?\*\*:?\s*(.*)$", re.IGNORECASE)
+MAX_NOTE = 1000
 _DATED = re.compile(r"^(\d{4})-(\d{2})-(\d{2})-")
 _HEADING = re.compile(r"^(#{1,6})\s+(.*)$")
 _ESCAPED = re.compile(r"\\([\\*_`#\[\]()!|-])")
@@ -125,6 +127,11 @@ def _blocks(lines: list[str]) -> list[dict[str, Any]]:
     return out[:MAX_BLOCKS]
 
 
+def _without_stamps(lines: list[str]) -> list[str]:
+    """Without the Due and Aim lines: the page shows them formatted, and a copy leaves them out."""
+    return [ln for ln in lines if not (_DUE.match(ln) or _AIM.match(ln))]
+
+
 def _split(text: str) -> tuple[str, list[tuple[str, list[str]]]]:
     """The H1 title and each ``##`` section as (title, lines), in file order."""
     title = ""
@@ -160,15 +167,11 @@ def _chicago() -> tzinfo:
         return timezone(timedelta(hours=-6))
 
 
-def _due(name: str, glance: list[str]) -> tuple[str | None, bool]:
-    """The instant the kit is due, as ISO 8601 with an offset, and whether the kit said so.
-
-    ``- **Due:** 2026-12-19T18:00-06:00`` in "At a glance" is exact; only its first token is read
-    (text after it is for you). Without a usable one (no line, no offset, not ISO) the filename's
-    day ends at 23:59 Chicago time. No filename date either: no due instant.
-    """
+def _stamp(pattern: re.Pattern[str], glance: list[str]) -> tuple[str | None, str]:
+    """The first line of ``pattern`` whose first word is an ISO 8601 instant with an offset: that
+    instant (normalised) and the words after it."""
     for line in glance:
-        m = _DUE.match(line)
+        m = pattern.match(line)
         words = plain(m.group(1)).split() if m else []
         if not words:
             continue
@@ -177,19 +180,36 @@ def _due(name: str, glance: list[str]) -> tuple[str | None, bool]:
         except ValueError:
             continue
         if at.tzinfo is not None:
-            return at.isoformat(), True
+            return at.isoformat(), " ".join(words[1:])[:300]
+    return None, ""
+
+
+def _due(name: str, glance: list[str]) -> tuple[str | None, bool, str]:
+    """The instant the kit is due, as ISO 8601 with an offset, whether the kit said so, and the
+    words after it.
+
+    ``- **Due:** 2026-12-19T18:00-06:00`` in "At a glance" is exact; only its first token is read
+    (text after it is for you). Without a usable one (no line, no offset, not ISO) the filename's
+    day ends at 23:59 Chicago time. No filename date either: no due instant.
+    """
+    at, rest = _stamp(_DUE, glance)
+    if at is not None:
+        return at, True, rest
     day = _deadline(name)
     if day is None:
-        return None, False
+        return None, False, ""
     d = date.fromisoformat(day)
-    return datetime(d.year, d.month, d.day, 23, 59, tzinfo=_chicago()).isoformat(), False
+    return datetime(d.year, d.month, d.day, 23, 59, tzinfo=_chicago()).isoformat(), False, ""
 
 
 def _note(lines: list[str]) -> str:
     for line in lines:
         m = re.match(r"^\s*[-*+]\s+\*\*deadline:?\*\*:?\s*(.*)$", line, re.IGNORECASE)
         if m:
-            return plain(m.group(1))[:300]
+            text = plain(m.group(1), MAX_NOTE + 200)
+            if len(text) <= MAX_NOTE:
+                return text
+            return text[:MAX_NOTE].rsplit(" ", 1)[0] + "…"
     return ""
 
 
@@ -200,7 +220,8 @@ def parse_kit(name: str, text: str) -> dict[str, Any]:
         keyed.setdefault(sec_title.lower(), lines)
     slug = name.removesuffix(".md")
     glance = _find(keyed, "at a glance")
-    due, exact = _due(name, glance)
+    due, exact, due_note = _due(name, glance)
+    aim, _ = _stamp(_AIM, glance)
     return {
         "slug": slug,
         "name": name,
@@ -208,11 +229,13 @@ def parse_kit(name: str, text: str) -> dict[str, Any]:
         "deadline": _deadline(name),
         "due": due,
         "due_exact": exact,
+        "due_note": due_note,
+        "aim": aim,
         "deadline_note": _note(glance),
         "form_url": _first_url(_find(keyed, "submit steps"))
         or _first_url([ln for ln in glance if "link:" in ln.lower()]),
         "sections": [
-            {"title": sec_title, "blocks": _blocks(lines)}
+            {"title": sec_title, "blocks": _blocks(_without_stamps(lines))}
             for sec_title, lines in sections[:MAX_SECTIONS]
         ],
     }

@@ -108,13 +108,13 @@ def _read(folder: Path, name: str) -> str:
         raise KitError(f"{name} is not UTF-8 text") from None
 
 
-def plain(text: str) -> str:
+def plain(text: str, limit: int = MAX_LINE) -> str:
     """Markdown inline marks removed: bold, code, links (their text kept), escapes."""
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = text.replace("**", "").replace("__", "").replace("`", "")
     text = re.sub(r"\\([\\*_`#\[\]()!-])", r"\1", text)
     text = re.sub(r"\s+\*$", "", text.rstrip())
-    return clean_text(text).strip()[:MAX_LINE]
+    return clean_text(text).strip()[:limit]
 
 
 def _limit(text: str) -> str:

@@ -746,8 +746,8 @@ td.rating { white-space: nowrap; }
 .td-row.is-done { background: none; box-shadow: none; min-height: 36px; }
 .td-row.is-done .td-name { font-size: 13.5px; font-weight: 400; }
 /* missed: dimmed with ink-3 (not opacity, which would cut contrast), no strike: it is not done */
-/* clearly dimmer than done (--ink-3): 72% ink-3 over the page colour, 3.4:1 light, 3.9:1 dark */
-.td-missed { --miss: color-mix(in srgb, var(--ink-3) 72%, var(--bg)); }
+/* dimmer than done (--ink-3, 5.7:1): 89% ink-3 over the page colour, 4.5:1 light, 5.4:1 dark */
+.td-missed { --miss: color-mix(in srgb, var(--ink-3) 89%, var(--bg)); }
 .td-missed .td-sh, .td-missed .td-n, .td-missed .td-hint { color: var(--miss); }
 .td-row.lv-missed .td-name, .td-row.lv-missed .td-date, .td-row.lv-missed .td-left { color: var(--miss); }
 .td-row.lv-missed .td-left { font-style: italic; }
@@ -783,10 +783,19 @@ td.rating { white-space: nowrap; }
 .kit-body h4 { margin: 10px 0 2px; font-size: 13px; }
 .kit-body pre { margin: 4px 0; font: 12.5px/1.45 var(--mono); white-space: pre-wrap; }
 .kit-body code { font: 12.5px var(--mono); background: var(--here); padding: 0 3px; border-radius: 2px; }
-.td-toast { position: fixed; right: 72px; top: 18px; z-index: 50;
-  background: var(--ink); color: var(--bg); padding: 7px 14px; border-radius: 4px; font-size: 13px;
+.td-toast { position: fixed; right: 72px; top: 5px; z-index: 50;
+  background: var(--ink); color: var(--bg); padding: 4px 12px; border-radius: 4px; font-size: 13px;
   opacity: 0; pointer-events: none; transition: opacity .15s; }
 .td-toast.on { opacity: 1; }
 @media (max-width: 1100px) {
   .td-row { grid-template-columns: 26px minmax(0, 1fr) 140px 220px; }
 }
+.td-aim { margin-left: 8px; font-weight: 400; font-size: 12px; font-style: italic; color: var(--ink-3); }
+.td-row.lv-urgent .td-aim, .td-row.lv-tomorrow .td-aim { color: var(--ink-2); }
+.kit-duenote { font-size: 12px; }
+/* the sticky header covers the edge of the card scrolling under it and fades into the page */
+.kit-head::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 14px; pointer-events: none;
+  background: linear-gradient(var(--bg), transparent); }
+/* the top band lines up with the list's centred column */
+body[data-tab="todo"] #lens-strip { max-width: 980px; margin-left: auto; margin-right: auto; }
+body[data-tab="todo"] .strip-count:empty { display: none; }

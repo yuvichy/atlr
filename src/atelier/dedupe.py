@@ -32,6 +32,11 @@ once undated and again per cycle, and some cohorts of one application separately
 else the latest), and items with the same deadline fold into the first. Catalogue entries and
 people are never folded here; tracks with different names ("Research Track", "Applied Track")
 stay apart.
+
+An undated item with no cycle under its exact base name also folds into the next of its wider
+cycles (``_wider_cycle``): an item on the same URL whose name matches (``TIDECAMP`` and ``TIDECAMP5``,
+"CQMX Quiet Machines Fellowship" and its spelled-out name), or a dated item on its own site whose
+title has a year and whose base name contains all of its two or more base words ("Lantern Field School (LFSX)" and "Redacted Program 2027").
 """
 
 import re
@@ -237,6 +242,32 @@ def _absorb(target: Opportunity, copy: Opportunity) -> Opportunity:
     )
 
 
+def _urls(item: Opportunity) -> set[str]:
+    return {u.split("#")[0].rstrip("/") for u in item.source_urls}
+
+
+def _wider_cycle(undated: Opportunity, dated: Opportunity) -> bool:
+    """Whether ``dated`` is a cycle of the program ``undated`` lists, beyond an exact base name."""
+    if _urls(undated) & _urls(dated):
+        return _names_match(name_tokens(undated.title), name_tokens(dated.title))
+    words = base_tokens(undated.title)
+    return (
+        len(words) >= MIN_SHARED
+        and words < base_tokens(dated.title)
+        and bool(_YEAR.search(dated.title))
+        and bool(_hosts(undated) & _hosts(dated))
+    )
+
+
+def _first_by_date(items: list[Opportunity], indices: Iterable[int]) -> dict[date, int]:
+    first: dict[date, int] = {}
+    for n in indices:
+        day = items[n].deadline
+        assert day is not None
+        first.setdefault(day, n)
+    return first
+
+
 def fold_cycles(items: list[Opportunity], *, today: date) -> tuple[list[Opportunity], int]:
     """``items`` with the undated listing of a program folded into its next cycle and cohorts
     of one application (same deadline) folded into the first, and how many were folded."""
@@ -263,6 +294,15 @@ def fold_cycles(items: list[Opportunity], *, today: date) -> tuple[list[Opportun
             for n in members:
                 if items[n].deadline is None:
                     target_of.setdefault(n, nxt)
+    keyed = [n for n, item in enumerate(items) if _cycle_key(item) is not None]
+    for n in keyed:
+        if items[n].deadline is not None or n in target_of:
+            continue
+        wider = [
+            m for m in keyed if items[m].deadline is not None and _wider_cycle(items[n], items[m])
+        ]
+        if wider:
+            target_of[n] = _next_cycle(_first_by_date(items, wider), today)
     if not target_of:
         return items, 0
     out = list(items)

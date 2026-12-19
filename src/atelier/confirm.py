@@ -228,7 +228,7 @@ def _find_dates(text: str, today: date) -> list[tuple[int, int, date]]:
 
 
 _CUE = re.compile(
-    r"\b(?:(?:application|applications|apply|applicants?|submission|submit|nomination|proposal)s?"
+    r"\b(?:(?:application|applications|apply|applicants?|submission|submit|nomination)s?"
     r"\b[^.;!?]{0,50}?\b(?:deadline|due|close[sd]?|by|until|before|no\s+later\s+than|received)"
     r"|deadlines?|apply\s+by|due(?:\s+date)?)\b",
     re.IGNORECASE,
@@ -237,7 +237,7 @@ _NOT_DEADLINE = re.compile(
     r"\b(?:notif\w*|decisions?|interviews?|recommend\w*|letters?|references?|reports?|begins?"
     r"|starts?|started|held|takes?\s+place|orientation|webinars?|info(?:rmation)?\s+sessions?"
     r"|workshops?|housing|deposit|offers?|runs?|final|poster|presentations?|travel"
-    r"|reimbursement|early|priority|extended|previous|past|last\s+year)\b",
+    r"|reimbursement|proposals?|investigators?|early|priority|extended|previous|past|last\s+year)\b",
     re.IGNORECASE,
 )
 _ANY_CUE = re.compile(r"\b(?:deadline|due|apply|applications?|closes?|submit)\b", re.IGNORECASE)
@@ -325,6 +325,18 @@ _NEGATED = re.compile(r"\b(?:not|n't|no|never|except|other\s+than)\b", re.IGNORE
 _YEARS_TAG_ALL = "1st–4th years"
 
 
+# Where in a long sentence each kind of fact is stated: its quote is cut around there.
+_ANCHORS = {
+    "years": re.compile(
+        r"\b(?:first|second|third|fourth|1st|2nd|3rd|4th|freshm|sophom|junior|senior|undergrad)",
+        re.IGNORECASE,
+    ),
+    "citizenship": re.compile(r"citizen|permanent\s+resident|international", re.IGNORECASE),
+    "gpa": re.compile(r"GPA", re.IGNORECASE),
+    "uchicago": re.compile(r"chicago", re.IGNORECASE),
+}
+
+
 def _kind(tag: str) -> str:
     if _YEAR_TAG.match(tag):
         return "years"
@@ -372,7 +384,11 @@ def code_facts(text: str) -> list[Fact]:
     for tag in whole:
         for span, tags in owned:
             if tag in tags:
-                quote = _window(text, span, span[0], span[1])
+                kind = _kind(tag)
+                sentence = text[span[0] : span[1]]
+                hit = _ANCHORS[kind].search(sentence) if kind in _ANCHORS else None
+                anchor = span[0] + (hit.start() if hit else 0)
+                quote = _window(text, span, anchor, anchor + 1)
                 if _kind(tag) == "major":
                     break  # the major reading is too loose to show as a limit
                 if _kind(tag) == "citizenship" and _BOTH.search(quote):
@@ -511,7 +527,7 @@ def _obj(value: object, key: str) -> dict[str, Any] | None:
     return inner if isinstance(inner, dict) else None
 
 
-def validate_ai(answer: dict[str, Any], page: str) -> AiReading:
+def validate_ai(answer: dict[str, Any], page: str, today: date) -> AiReading:
     """Keep only the claims of ``answer`` whose quote is on ``page`` (and mentions what it
     claims); everything else is dropped silently."""
     out = AiReading()
@@ -522,7 +538,10 @@ def validate_ai(answer: dict[str, Any], page: str) -> AiReading:
             when = date.fromisoformat(str(dl.get("date")))
         except ValueError:
             when = None
-        if quote and when and _quote_mentions_date(_norm(quote), when):
+        # a quote with no year leaves the year to the model: only a date in the coming months
+        yearless = not re.search(r"\b20\d\d\b", quote or "")
+        near = when is not None and 0 <= (when - today).days <= MAX_INFERRED_DAYS
+        if quote and when and _quote_mentions_date(_norm(quote), when) and (near or not yearless):
             out.deadline = (when, quote)
     closed = _obj(answer, "closed")
     if closed is not None:
@@ -578,7 +597,7 @@ def ask_ai(runner: Runner, title: str, page: str, today: date) -> AiReading | No
     except RunnerError:
         return None
     answer = _object(text)
-    return validate_ai(answer, page) if answer is not None else None
+    return validate_ai(answer, page, today) if answer is not None else None
 
 
 # ---- reading a page -----------------------------------------------------------------------

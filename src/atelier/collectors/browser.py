@@ -49,6 +49,7 @@ import _thread
 import json
 import os
 import re
+import signal
 import threading
 import time
 import tomllib
@@ -91,7 +92,7 @@ UNBLOCK_HINT = "run `atelier unblock`"
 CHALLENGE_GRACE = 15.0  # seconds a non-interactive challenge may take to clear by itself
 MAX_TABS = 10
 WAYBACK_API = "https://archive.org/wayback/available"
-WAYBACK_MAX_AGE_DAYS = 60
+WAYBACK_MAX_AGE_DAYS = 548  # 18 months
 WAYBACK = "Wayback Machine"
 
 BrowserStatus = Literal["ok", "failed", "needs_human", "skipped"]
@@ -635,6 +636,7 @@ class _Run:
     clock: Callable[[], float]
     stored_used: list[str] = field(default_factory=list)
     snapshots: dict[str, date] = field(default_factory=dict)
+    last_live: Mapping[str, date] = field(default_factory=dict)
 
 
 def _note_for(reason: str, source: Source) -> str:
@@ -668,6 +670,9 @@ def _fallback(url: str, source: Source, reason: str, run: _Run) -> str:
         return stored.html
     run.queue = queue_page(run.queue, url, reason, run.today, source)
     snapshot = wayback_snapshot(run.fetcher, url, run.today) if reason == "bot check" else None
+    live = run.last_live.get(source.name)
+    if snapshot is not None and live is not None and snapshot[0] <= live:
+        snapshot = None  # older than what the last live read gave: keep those items instead
     if snapshot is not None:
         run.stored_used.append(
             f"{url} from a Wayback Machine snapshot of {snapshot[0]} (possibly stale)"
@@ -780,6 +785,7 @@ def read_sources(
     today: date,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
+    last_live: Mapping[str, date] | None = None,
 ) -> BrowserPages:
     """Read every ``fetch = "browser"`` source headlessly, one page at a time.
 
@@ -790,7 +796,9 @@ def read_sources(
     loaded. ``queue_path`` is rewritten at the end (pages read fine leave the queue). A source
     with pages the user saved in the last ``STORED_DAYS`` days (``atelier ingest``) is served
     from those copies; only its configured URLs that no saved copy stands for are read (a
-    source saved completely is not opened and leaves the queue).
+    source saved completely is not opened and leaves the queue). ``last_live`` maps a source
+    name to the day its items were last read live: a Wayback snapshot dated on or before that day
+    is never used (the earlier live items are kept instead).
     """
     wanted = [s for s in sources if s.fetch == "browser"]
     if not wanted:
@@ -803,6 +811,7 @@ def read_sources(
         today,
         fetcher,
         clock,
+        last_live=last_live or {},
     )
     results: list[BrowserResult] = []
     to_read: list[tuple[Source, tuple[str, ...], dict[str, StoredPage]]] = []
@@ -1022,7 +1031,14 @@ def headless_tab(
         yield window.tab()
 
 
-BrowserStep = Callable[[list[Source], PageFetcher], BrowserPages]
+class BrowserStep(Protocol):
+    def __call__(
+        self,
+        sources: list[Source],
+        fetcher: PageFetcher,
+        *,
+        last_live: Mapping[str, date] | None = None,
+    ) -> BrowserPages: ...
 
 
 def browser_step(
@@ -1036,7 +1052,12 @@ def browser_step(
     the polite HTTP fetcher (robots.txt decisions and the Wayback Machine fallback)."""
     profile_dir = root / PROFILE_DIR
 
-    def step(sources: list[Source], fetcher: PageFetcher) -> BrowserPages:
+    def step(
+        sources: list[Source],
+        fetcher: PageFetcher,
+        *,
+        last_live: Mapping[str, date] | None = None,
+    ) -> BrowserPages:
         return read_sources(
             sources,
             lambda: headless_tab(profile_dir),
@@ -1046,6 +1067,7 @@ def browser_step(
             queue_path=root / QUEUE_FILE,
             pages_path=root / PAGES_FILE,
             today=today(),
+            last_live=last_live,
         )
 
     return step
@@ -1210,6 +1232,15 @@ class HardLimit:
             self._interrupt()
 
     def __enter__(self) -> Self:
+        # interrupt_main is a no-op while SIGINT is ignored (background jobs, nohup), which
+        # would leave a stuck window open; on the main thread, restore Python's handler for
+        # the life of the block.
+        self._saved_handler: Any = None
+        if threading.current_thread() is threading.main_thread():
+            handler = signal.getsignal(signal.SIGINT)
+            if handler in (signal.SIG_IGN, signal.SIG_DFL, None):
+                self._saved_handler = handler
+                signal.signal(signal.SIGINT, signal.default_int_handler)
         self._active = True
         self._timer.start()
         return self
@@ -1218,6 +1249,8 @@ class HardLimit:
         with self._lock:
             self._active = False
         self._timer.cancel()
+        if self._saved_handler is not None:
+            signal.signal(signal.SIGINT, self._saved_handler)
 
 
 def _headed_session(

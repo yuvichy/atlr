@@ -133,6 +133,8 @@ from atelier.collectors.public import (
     enrich_contacts,
     load_sources,
 )
+from atelier.collectors.reporter import SOURCE as REPORTER_SOURCE
+from atelier.collectors.reporter import by_department, collect_reporter
 from atelier.confirm import (
     DEFAULT_BUDGET as CONFIRM_BUDGET,
 )
@@ -161,6 +163,7 @@ from atelier.faculty_check import (
 from atelier.fit import FitConfig, config_json, load_fit
 from atelier.fit import annotate as annotate_fit
 from atelier.links import LinkCache, apply_links, check_links, load_links, save_links
+from atelier.me.ratings import export_ratings
 from atelier.models import (
     Coverage,
     LabProfile,
@@ -174,7 +177,16 @@ from atelier.models import (
 )
 from atelier.netguard import safe_url
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
+from atelier.people_dedupe import (
+    Merge,
+    PeopleReport,
+    dedupe_people,
+    save_report,
+    split_conflicts,
+)
 from atelier.profile import Profile, Researchers, load_profile
+from atelier.program_dedupe import ProgramMerge, fold_programs
+from atelier.program_dedupe import save_report as save_program_report
 from atelier.rank import rank, unverified
 from atelier.recommend import LABEL as RECOMMEND_LABEL
 from atelier.recommend import annotate, load_recommend
@@ -201,6 +213,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FULL_INTERVAL_DAYS = 14
 AI_SOURCE = "AI discovery"
 DEDUPE_UNIT = "Opportunity dedupe"
+PEOPLE_DEDUPE_UNIT = "People dedupe"
 INBOX_SOURCE = "Listserv inbox"
 DSI_HOST = "datascience.uchicago.edu"
 MAX_CONSECUTIVE_AI_FAILURES = 2
@@ -310,6 +323,10 @@ class Paths:
     fit: Path
     page_checks: Path
     readings: Path
+    people_dedupe: Path
+    program_dedupe: Path
+    program_dedupe_light: Path
+    me: Path
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -338,6 +355,10 @@ class Paths:
             fit=root / "fit.toml",
             page_checks=root / "data" / "page_checks.json",
             readings=root / "data" / "readings.json",
+            people_dedupe=root / "data" / "people_dedupe.json",
+            program_dedupe=root / "data" / "program_dedupe.json",
+            program_dedupe_light=root / "data" / "program_dedupe_light.json",
+            me=root / "local" / "me",
         )
 
 
@@ -363,6 +384,7 @@ class Env:
     setup_warnings: list[str] = field(default_factory=list)
     browser: BrowserStep | None = None
     links: httpx.Client | None = None
+    reporter: httpx.Client | None = None
     clock: Callable[[], float] = time.monotonic
 
 
@@ -790,6 +812,8 @@ class _Run:
     seen: list[InboxMessage] = field(default_factory=list)
     rate_limited: bool = False
     browser: BrowserPages | None = None
+    people_merges: list[Merge] = field(default_factory=list)  # ``dedupe_people`` this run
+    people_groups: dict[str, list[Opportunity]] = field(default_factory=dict)  # survivor: originals
 
     def step(self, name: str) -> None:
         self.env.log(name)
@@ -817,7 +841,17 @@ class _Run:
 # ---- collection -------------------------------------------------------------------------------
 
 
-def _collect_browser(run: _Run) -> None:
+def _live_days(previous: list[Opportunity]) -> dict[str, date]:
+    """For each source, the latest day an item of it was read from the live page (never a copy)."""
+    days: dict[str, date] = {}
+    for item in previous:
+        if item.source_snapshot is None and not item.saved_copy:
+            for name in item.sources:
+                days[name] = max(days.get(name, item.last_checked), item.last_checked)
+    return days
+
+
+def _collect_browser(run: _Run, previous: list[Opportunity]) -> None:
     """Render the ``fetch = "browser"`` sources in Chrome (opt-in; at human pace). Without the
     browser step, the sources with pages the user saved (``atelier ingest``) are still served
     from those copies."""
@@ -831,11 +865,43 @@ def _collect_browser(run: _Run) -> None:
     nothing = BrowserPages()
     run.browser, _ = _guard(
         "Browser",
-        lambda: step(run.sources, run.fetcher),
+        lambda: step(run.sources, run.fetcher, last_live=_live_days(previous)),
         nothing,
         run.failed,
         run.warnings,
     )
+
+
+def _collect_reporter(run: _Run) -> list[Opportunity]:
+    """NIH RePORTER PIs: they only add people (unfunded faculty are missing), and never replace
+    a directory, whatever the directories returned. Off without ``env.reporter``."""
+    client = run.env.reporter
+    if client is None:
+        return []
+    no_people: list[Opportunity] = []
+    people, ok = _guard(
+        REPORTER_SOURCE,
+        lambda: collect_reporter(client, run.env.today, warnings=run.warnings, sleep=run.env.sleep),
+        no_people,
+        run.failed,
+        run.warnings,
+    )
+    if not ok:
+        run.unavailable.add(REPORTER_SOURCE)
+    depts = by_department(people)
+    top = ", ".join(f"{d} {n}" for d, n in depts.most_common(5))
+    run.coverage.append(
+        Coverage(
+            REPORTER_SOURCE,
+            "https://reporter.nih.gov/",
+            "ok" if ok and people else "failed" if not ok else "empty",
+            len(people),
+            "UChicago principal investigators with an NIH project in the last two fiscal years "
+            "(adds people; unfunded faculty are missing, so directories stay primary)"
+            + (f". Largest departments: {top}" if top else ""),
+        )
+    )
+    return people
 
 
 def _collect_people(run: _Run, previous: list[Opportunity]) -> None:
@@ -891,6 +957,7 @@ def _collect_people(run: _Run, previous: list[Opportunity]) -> None:
     _add(run.failed, *oa_failed)
     run.unavailable.update(oa_failed)
     run.rate_limited = any("HTTP 429" in w for w in run.warnings)
+    labs = labs + _collect_reporter(run)
 
     run.step(FULL_STEPS[3])
     people, _ = _guard(
@@ -1213,6 +1280,83 @@ def _check_faculty(run: _Run, previous: list[Opportunity]) -> None:
     )
 
 
+def _fold_programs(
+    items: list[Opportunity],
+    report: Path,
+    today: date,
+    failed: list[str],
+    warnings: list[str],
+) -> tuple[list[Opportunity], int]:
+    """Fold one program listed by several sources into one row (``atelier.program_dedupe``),
+    write the report (the full run's ``data/program_dedupe.json``; a light run writes
+    ``data/program_dedupe_light.json`` so it never overwrites the full run's) and return the items and how many rows were removed."""
+    none: list[ProgramMerge] = []
+    (out, merges), _ = _guard(
+        "Program dedupe", lambda: fold_programs(items, today=today), (items, none), failed, warnings
+    )
+    _guard(
+        "Program dedupe report",
+        lambda: save_program_report(report, merges, today),
+        None,
+        failed,
+        warnings,
+    )
+    return out, sum(len(m.ids) - 1 for m in merges)
+
+
+def _dedupe_people(run: _Run, previous: list[Opportunity], *, last: bool = False) -> None:
+    """Fold records of one cross-listed person into one (``atelier.people_dedupe``). Runs after
+    the faculty check (directory data) and again after the contacts step (emails and lab pages,
+    ``last``): merges the new emails contradict are undone first (``split_conflicts``), then
+    the report (``data/people_dedupe.json``) and the coverage row are written."""
+    known = {i for p in previous for i in (p.id, *p.former_ids)}
+    listings = _listing_urls(run.sources)
+    apart: set[str] = set()
+    if last:
+        run.items, split = split_conflicts(run.items, run.people_groups)
+        apart = {o.id for s in split for o in run.people_groups[s]}
+        run.people_merges = [m for m in run.people_merges if m.survivor not in split]
+    items = run.items
+    before = {i.id: i for i in items}
+    empty = PeopleReport((), ())
+    (run.items, report), _ = _guard(
+        "People dedupe",
+        lambda: dedupe_people(items, previous_ids=known, listing_urls=listings, apart=apart),
+        (items, empty),
+        run.failed,
+        run.warnings,
+    )
+    run.people_merges += report.merges
+    for m in report.merges:
+        run.people_groups[m.survivor] = [
+            o for i in m.ids for o in run.people_groups.get(i, [before[i]])
+        ]
+    if not last:
+        return
+    _guard(
+        "People dedupe report",
+        lambda: save_report(
+            run.paths.people_dedupe, run.people_merges, report.ambiguous, run.env.today
+        ),
+        None,
+        run.failed,
+        run.warnings,
+    )
+    removed = sum(len(m.ids) - 1 for m in run.people_merges)
+    if removed or report.ambiguous:
+        run.coverage.append(
+            Coverage(
+                PEOPLE_DEDUPE_UNIT,
+                "",
+                "ok",
+                removed,
+                f"{removed} duplicate rows of cross-listed people folded into one; "
+                f"{len(report.ambiguous)} same-name pairs left apart without proof they are one "
+                "person (data/people_dedupe.json)",
+            )
+        )
+
+
 def _hidden_summary(hidden: list[Hidden], items: list[Opportunity]) -> str | None:
     shown = sum(unverified(i) for i in items)
     if not hidden and not shown:
@@ -1259,7 +1403,7 @@ def _sweep_succeeded(run: _Run) -> bool:
         return s.automation == "auto" and not s.gated
 
     if any(s.kind is OppType.LAB and fetchable(s) for s in run.sources):
-        others = {DEDUPE_UNIT, *(f.source for f in FEEDS)}
+        others = {DEDUPE_UNIT, PEOPLE_DEDUPE_UNIT, *(f.source for f in FEEDS)}
         return any(row.status == "ok" and row.unit not in others for row in run.coverage)
     parsed = [
         s.name
@@ -1411,7 +1555,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             "profiles and digests"
         )
 
-    _collect_browser(run)
+    _collect_browser(run, previous)
     _collect_people(run, previous)
     hintless = _collect_public(run)
     _collect_inbox(run, previous)
@@ -1426,6 +1570,10 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     )
     run.items, folded = fold_into_catalogue(run.items, today=today, listing_urls=listing)
     run.items, repeats = fold_cycles(run.items, today=today)
+    run.items, programs = _fold_programs(
+        run.items, run.paths.program_dedupe, today, run.failed, run.warnings
+    )
+    repeats += programs
     if any(CATALOGUE_SOURCE in i.sources for i in run.items):
         run.coverage.append(
             Coverage(
@@ -1436,10 +1584,12 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
                 f"{folded} cop{'y' if folded == 1 else 'ies'} of catalogued programs (feeds, listings, "
                 f"AI finds) merged into their catalogue entries; {repeats} repeat "
                 f"listing{'' if repeats == 1 else 's'} of one program (an undated listing and its "
-                "cycles, or cohorts of one application) folded into one",
+                "cycles, cohorts of one application, or one program listed by several "
+                "sources: data/program_dedupe.json) folded into one",
             )
         )
     _check_faculty(run, previous)
+    _dedupe_people(run, previous)
     run.step(FULL_STEPS[14])
     merged = run.items
     source_hosts = frozenset((urlsplit(s.url).hostname or "").lower() for s in sources)
@@ -1501,6 +1651,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     )
     cache = _enrich(run, cache, profile_budget)
     _contacts(run)
+    _dedupe_people(run, previous, last=True)
     run.step(FULL_STEPS[24])
     run.items = rank(run.items, profile)
     _ai_unavailable(run)
@@ -1621,6 +1772,7 @@ def regenerate_site(
         out_dir=paths.site,
         now=now,
         health=feed_health(paths),
+        ratings=export_ratings(paths.me / "ratings.json"),
     )
     return index, last
 
@@ -1657,6 +1809,7 @@ def run_light(paths: Paths, env: Env) -> Path:
     merged = merge_duplicates(fresh, listing_urls=_listing_urls(sources), today=today)
     merged, _ = fold_into_catalogue(merged, today=today, listing_urls=_listing_urls(sources))
     merged, _ = fold_cycles(merged, today=today)
+    merged, _ = _fold_programs(merged, paths.program_dedupe_light, today, failed, warnings)
     found = {f.id: f for f in merged}
     items: list[Opportunity] = []
     for item in previous:

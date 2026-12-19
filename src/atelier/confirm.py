@@ -237,7 +237,7 @@ _NOT_DEADLINE = re.compile(
     r"\b(?:notif\w*|decisions?|interviews?|recommend\w*|letters?|references?|reports?|begins?"
     r"|starts?|started|held|takes?\s+place|orientation|webinars?|info(?:rmation)?\s+sessions?"
     r"|workshops?|housing|deposit|offers?|runs?|final|poster|presentations?|travel"
-    r"|reimbursement|proposals?|investigators?|early|priority|extended|previous|past|last\s+year)\b",
+    r"|reimbursement|receipts?|proposals?|investigators?|early|priority|extended|previous|past|last\s+year)\b",
     re.IGNORECASE,
 )
 _ANY_CUE = re.compile(r"\b(?:deadline|due|apply|applications?|closes?|submit)\b", re.IGNORECASE)

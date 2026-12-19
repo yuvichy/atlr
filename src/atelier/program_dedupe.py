@@ -12,8 +12,8 @@ that differ in brackets ("($5,500 stipend)", "(final deadline)"), plurals, acron
 * two items are one program when their core names match and they share a site, or (different
   sites) one name equals or contains the other with at least three words; an item with a
   different year in its title is another cycle; two catalogue entries are never folded;
-* deadlines at most 14 days apart (a missing, placeholder or event date counts as "close"), or
-  the same page (one page listing several dates folds, and the safe date is kept unconfirmed
+* deadlines at most 14 days apart (on one site a missing date is no obstacle; on different
+  sites both must be dated and close, or both name the same organisation), or the same page (one page listing several dates folds, and the safe date is kept unconfirmed
   with every claim, as ``normalize.merge_duplicates`` does).
 
 The primary is the catalogue entry, else the item with the most trustworthy date, else the
@@ -37,12 +37,12 @@ from atelier.dedupe import (
     CYCLE_WORDS,
     MONTHS,
     STOP_WORDS,
-    _dates_close,
     _hosts,
     _urls,
+    name_tokens,
 )
 from atelier.models import DeadlineClaim, DeadlineKind, Opportunity, OppType
-from atelier.normalize import claims_of, merge_duplicates
+from atelier.normalize import TITLE_DEADLINE_DAYS, claims_of, merge_duplicates
 from atelier.state import atomic_write_json
 
 MERGED_CAP = 32
@@ -136,19 +136,45 @@ def _same_name(a: set[str], b: set[str], *, one_site: bool) -> bool:
     return len(small) >= 3
 
 
-def same_program(a: Opportunity, b: Opportunity) -> bool:
-    """Whether two eligible items are one program."""
+def _days(item: Opportunity) -> set[date]:
+    return {c.deadline for c in claims_of(item)}
+
+
+def _close(a: set[date], b: set[date]) -> bool:
+    return min(abs((x - y).days) for x in a for y in b) <= TITLE_DEADLINE_DAYS
+
+
+def _org(item: Opportunity) -> set[str]:
+    return name_tokens(item.organisation or "")
+
+
+def same_program(
+    a: Opportunity,
+    b: Opportunity,
+    days_a: set[date] | None = None,
+    days_b: set[date] | None = None,
+) -> bool:
+    """Whether two eligible items are one program. ``days_*`` are the dates each item's page
+    lists (default its own). On one site a missing date is no obstacle; on different sites
+    the dates must both exist and be close, or both items name the same organisation."""
     if _catalogued(a) and _catalogued(b):
         return False
     ya, yb = _years(a), _years(b)
     if ya and yb and not ya & yb:
         return False
-    ta, tb = core_tokens(a.title), core_tokens(b.title)
     same_page = bool(_urls(a) & _urls(b))
     one_site = same_page or bool(_hosts(a) & _hosts(b))
-    if not _same_name(ta, tb, one_site=one_site):
+    if not _same_name(core_tokens(a.title), core_tokens(b.title), one_site=one_site):
         return False
-    return same_page or _dates_close(a, b)
+    da = _days(a) if days_a is None else days_a
+    db = _days(b) if days_b is None else days_b
+    if same_page:
+        return True
+    if one_site:
+        return not da or not db or _close(da, db)
+    if da and db and _close(da, db):
+        return True
+    return bool(_org(a)) and _org(a) == _org(b)
 
 
 def _trust(item: Opportunity) -> tuple[bool, int, bool, int, str]:
@@ -170,21 +196,26 @@ class ProgramMerge:
     titles: tuple[str, ...]
 
 
-def _components(count: int, pairs: Iterable[tuple[int, int]]) -> list[list[int]]:
-    root = list(range(count))
-
-    def find(n: int) -> int:
-        while root[n] != n:
-            root[n] = root[root[n]]
-            n = root[n]
-        return n
-
-    for a, b in pairs:
-        root[find(b)] = find(a)
-    groups: dict[int, list[int]] = {}
-    for n in range(count):
-        groups.setdefault(find(n), []).append(n)
-    return [g for g in groups.values() if len(g) > 1]
+def _clusters(items: list[Opportunity], cand: list[int]) -> list[list[int]]:
+    """Groups of candidates in which *every* pair is the same program (complete link: a chain
+    A~B~C never glues A to C). An item joins the first group it matches throughout; the most
+    trustworthy item starts a group. A page that lists several dates counts them all when
+    its items are compared."""
+    ordered = sorted(cand, key=lambda n: _trust(items[n]))
+    page = {n: _urls(items[n]) for n in cand}
+    days = {
+        n: set().union(*(_days(items[m]) for m in cand if page[m] & page[n])) | _days(items[n])
+        for n in cand
+    }
+    groups: list[list[int]] = []
+    for n in ordered:
+        for group in groups:
+            if all(same_program(items[n], items[m], days[n], days[m]) for m in group):
+                group.append(n)
+                break
+        else:
+            groups.append([n])
+    return [g for g in groups if len(g) > 1]
 
 
 def _keep_deadlines(merged: Opportunity, group: list[Opportunity], today: date) -> Opportunity:
@@ -234,13 +265,7 @@ def fold_programs(
     """``items`` with every program listed more than once folded into one row (see the module
     docstring), and the folds made. The list is returned as is when nothing folds."""
     cand = [n for n, i in enumerate(items) if _eligible(i)]
-    pairs = [
-        (a, b)
-        for x, a in enumerate(cand)
-        for b in cand[x + 1 :]
-        if same_program(items[a], items[b])
-    ]
-    groups = _components(len(items), pairs)
+    groups = _clusters(items, cand)
     if not groups:
         return items, []
     out = list(items)

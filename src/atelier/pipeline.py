@@ -313,6 +313,7 @@ class Paths:
     page_checks: Path
     people_dedupe: Path
     program_dedupe: Path
+    program_dedupe_light: Path
     me: Path
 
     @classmethod
@@ -343,6 +344,7 @@ class Paths:
             page_checks=root / "data" / "page_checks.json",
             people_dedupe=root / "data" / "people_dedupe.json",
             program_dedupe=root / "data" / "program_dedupe.json",
+            program_dedupe_light=root / "data" / "program_dedupe_light.json",
             me=root / "local" / "me",
         )
 
@@ -1216,17 +1218,22 @@ def _check_faculty(run: _Run, previous: list[Opportunity]) -> None:
 
 
 def _fold_programs(
-    items: list[Opportunity], paths: Paths, today: date, failed: list[str], warnings: list[str]
+    items: list[Opportunity],
+    report: Path,
+    today: date,
+    failed: list[str],
+    warnings: list[str],
 ) -> tuple[list[Opportunity], int]:
     """Fold one program listed by several sources into one row (``atelier.program_dedupe``),
-    write ``data/program_dedupe.json`` and return the items and how many rows were removed."""
+    write the report (the full run's ``data/program_dedupe.json``; a light run writes
+    ``data/program_dedupe_light.json`` so it never overwrites the full run's) and return the items and how many rows were removed."""
     none: list[ProgramMerge] = []
     (out, merges), _ = _guard(
         "Program dedupe", lambda: fold_programs(items, today=today), (items, none), failed, warnings
     )
     _guard(
         "Program dedupe report",
-        lambda: save_program_report(paths.program_dedupe, merges, today),
+        lambda: save_program_report(report, merges, today),
         None,
         failed,
         warnings,
@@ -1500,7 +1507,9 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     )
     run.items, folded = fold_into_catalogue(run.items, today=today, listing_urls=listing)
     run.items, repeats = fold_cycles(run.items, today=today)
-    run.items, programs = _fold_programs(run.items, run.paths, today, run.failed, run.warnings)
+    run.items, programs = _fold_programs(
+        run.items, run.paths.program_dedupe, today, run.failed, run.warnings
+    )
     repeats += programs
     if any(CATALOGUE_SOURCE in i.sources for i in run.items):
         run.coverage.append(
@@ -1737,7 +1746,7 @@ def run_light(paths: Paths, env: Env) -> Path:
     merged = merge_duplicates(fresh, listing_urls=_listing_urls(sources), today=today)
     merged, _ = fold_into_catalogue(merged, today=today, listing_urls=_listing_urls(sources))
     merged, _ = fold_cycles(merged, today=today)
-    merged, _ = _fold_programs(merged, paths, today, failed, warnings)
+    merged, _ = _fold_programs(merged, paths.program_dedupe_light, today, failed, warnings)
     found = {f.id: f for f in merged}
     items: list[Opportunity] = []
     for item in previous:

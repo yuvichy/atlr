@@ -307,7 +307,7 @@ class SmartFilters:
         max_cached: int = MAX_CACHED,
     ) -> None:
         self.path = cache_path
-        self._runner = runner
+        self.runner = runner
         self._guard = _new_guard(runner)
         self._guard_since = clock()
         self._clock = clock
@@ -383,7 +383,7 @@ class SmartFilters:
             hit = self._load().get(interest)
         if hit is not None:
             return Expansion(interest, list(hit["terms"]), True, "cache")
-        if self._runner is None:
+        if self.runner is None:
             return self._fallback(interest, "AI expansion is off")
         if not self._busy.acquire(blocking=False):
             raise Busy("another expansion is running; try again in a moment")
@@ -394,7 +394,7 @@ class SmartFilters:
 
     def _ask(self, interest: str) -> Expansion:
         if not self._guard.available and self._clock() - self._guard_since >= RETRY_AI_AFTER:
-            self._guard, self._guard_since = _new_guard(self._runner), self._clock()
+            self._guard, self._guard_since = _new_guard(self.runner), self._clock()
         if not self._guard.available:
             return self._fallback(interest, f"AI expansion unavailable: {self._guard.reason}")
         self._take_rate_slot()

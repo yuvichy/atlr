@@ -12,7 +12,7 @@
 <nav id="pages" class="pages" aria-label="Pages">
   <div class="side-head"><span class="brand">atlr</span><span id="updated" class="dim side-updated"></span></div>
   <button id="jump-open" class="jump-open" type="button" aria-keyshortcuts="Meta+K"><span>jump to…</span><kbd>⌘K</kbd></button>
-  <div class="tabs" role="tablist" aria-orientation="vertical" aria-label="Pages (number keys 1 to 6)">
+  <div class="tabs" role="tablist" aria-orientation="vertical" aria-label="Pages (number keys 1 to 7)">
     <button id="tab-people" class="tab" role="tab" type="button" tabindex="-1" aria-selected="true" aria-controls="panel-people" aria-keyshortcuts="1"><span class="tab-k" aria-hidden="true">1</span><span class="tab-name">People</span><span class="tab-n" id="count-people"></span></button>
     <button id="tab-deadlines" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-deadlines" aria-keyshortcuts="2"><span class="tab-k" aria-hidden="true">2</span><span class="tab-name">To do</span><span class="tab-n" id="count-deadlines"></span></button>
     <button id="tab-starred" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-starred" aria-keyshortcuts="3"><span class="tab-k" aria-hidden="true">3</span><span class="tab-name">Starred</span><span class="tab-n" id="count-starred"></span></button>
@@ -20,6 +20,8 @@
     <span class="side-sep" aria-hidden="true"></span>
     <button id="tab-new" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-new" aria-keyshortcuts="5"><span class="tab-k" aria-hidden="true">5</span><span class="tab-name">New</span><span class="tab-n" id="count-new"></span></button>
     <button id="tab-coverage" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-coverage" aria-keyshortcuts="6"><span class="tab-k" aria-hidden="true">6</span><span class="tab-name">Coverage</span><span class="tab-n" id="issues" hidden></span></button>
+    <span class="side-sep" aria-hidden="true"></span>
+    <button id="tab-you" class="tab" role="tab" type="button" tabindex="-1" aria-selected="false" aria-controls="panel-you" aria-keyshortcuts="7"><span class="tab-k" aria-hidden="true">7</span><span class="tab-name">You</span><span class="tab-n" id="count-you"></span></button>
   </div>
   <div class="side-foot"><button id="help-open" class="plain" type="button">? keys</button></div>
 </nav>
@@ -28,6 +30,7 @@
   <div class="toolbar" id="toolbar" data-tb-row="1" role="toolbar" aria-label="Search, sort and toggles">
     <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search: name, topic, paper, note" aria-label="Search" aria-describedby="search-example"><span id="search-example" class="search-example">e.g. <span class="ex-q">neuro imaging</span> · both words</span></label>
     <button id="sort" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort">sort</button>
+    <button id="tier" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Fit tier filter" hidden>fit</button>
     <button id="pin" class="toggle tb" type="button" aria-pressed="true"></button>
     <button id="talks" class="toggle tb" type="button" aria-pressed="false" hidden></button>
     <span class="bar-right">
@@ -52,6 +55,7 @@
     <section id="panel-status" class="panel" role="tabpanel" aria-labelledby="tab-status" hidden></section>
     <section id="panel-new" class="panel" role="tabpanel" aria-labelledby="tab-new" hidden></section>
     <section id="panel-coverage" class="panel" role="tabpanel" aria-labelledby="tab-coverage" hidden></section>
+    <section id="panel-you" class="panel" role="tabpanel" aria-labelledby="tab-you" hidden></section>
   </div>
   <aside id="detail" class="detail" aria-label="Details of the current row" hidden></aside>
 </main>
@@ -96,6 +100,16 @@
     <p class="entry-actions"><button type="submit" class="plain">save</button> <button id="lens-delete" type="button" class="plain">delete filter</button> <button id="lens-cancel" type="button" class="plain">cancel</button> <span class="dim lens-keys">Enter: suggest terms · ⌫ removes one · ⌘Enter saves · Esc cancels</span></p>
   </form>
 </div>
+<div id="you-dialog" class="overlay" role="dialog" aria-modal="true" aria-labelledby="you-heading" hidden>
+  <form id="you-form" class="dialog-box entry-box" novalidate>
+    <h2 id="you-heading">Edit</h2>
+    <p id="you-rule" class="dim lens-rule"></p>
+    <label class="field" id="you-name-field"><span id="you-name-label">name</span><input id="you-name" type="text" autocomplete="off" maxlength="120"></label>
+    <label class="field"><span id="you-text-label">text</span><textarea id="you-text" rows="10" maxlength="20000"></textarea></label>
+    <p id="you-error" class="msg error" role="alert"></p>
+    <p class="entry-actions"><button type="submit" class="plain">save</button> <button id="you-delete" type="button" class="plain">delete</button> <button id="you-cancel" type="button" class="plain">cancel</button> <span class="dim" id="you-keys">⌘Enter saves · Esc cancels</span></p>
+  </form>
+</div>
 <div id="help" class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
   <div class="dialog-box help-box" tabindex="-1" id="help-box">
     <h2 id="help-title">Keys</h2>
@@ -111,7 +125,8 @@
       <dt>o</dt><dd>sort by the column the cursor is in; again reverses. Clicking a header does the same.</dd>
       <dt>p</dt><dd>starred rows first (on) or sorted with the rest (off)</dd>
       <dt>[ ] · 0 · e</dt><dd>previous / next smart filter · all (no filter) · edit the current filter (or make one)</dd>
-      <dt>1 – 6 · Tab</dt><dd>the pages, numbered in the sidebar: 1 People · 2 To do · 3 Starred · 4 Status · 5 New · 6 Coverage (⌘1–⌘6 in the Mac app) · Tab steps through them</dd>
+      <dt>1 – 7 · Tab</dt><dd>the pages, numbered in the sidebar: 1 People · 2 To do · 3 Starred · 4 Status · 5 New · 6 Coverage · 7 You (⌘1–⌘7 in the Mac app) · Tab steps through them</dd>
+      <dt>You (7)</dt><dd>j k sections · ↑↓ rows · Enter edits the row, or shows that fit tier in People · n adds an interest or a story (in that section) · ⌘Enter saves in the editor. The toolbar's “fit” menu narrows People, Starred and To do to core, maybe or off-topic; off-topic rows only sink, and nothing is hidden unless you pick a tier.</dd>
       <dt>⌘↑ ⌘↓</dt><dd>previous / next page in the sidebar, from anywhere but a text box</dd>
       <dt>⌘K</dt><dd>jump to a page, a person or a program by typing part of its name (letters in order are enough: “okfr” finds Okafor) · ↑↓ choose · Enter goes there</dd>
       <dt>j k</dt><dd>on Status: j ↓ next section, k ↑ previous; the rail on the left marks where you are · c copies the path on the row</dd>

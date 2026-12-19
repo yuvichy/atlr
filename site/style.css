@@ -403,7 +403,7 @@ a.lk-broken { text-decoration-line: line-through; text-decoration-color: var(--i
 
 /* ---- v7: the Status page (rail + one column, see site-v6-DESIGN.md "v7") --------------- */
 kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3px; padding: 1px 4px; color: var(--ink-2); background: var(--bg); white-space: nowrap; }
-#panel-status { height: 100%; }
+#panel-status, #panel-you { height: 100%; }
 .st-wrap { display: flex; align-items: flex-start; min-height: 100%; }
 .rail {
   position: sticky; top: 0; flex: 0 0 auto; width: 200px; align-self: flex-start;
@@ -560,6 +560,20 @@ tr.is-done td.program { text-decoration: line-through; text-decoration-color: va
 .kit-limit { display: block; color: var(--ink-3); font-size: 12px; }
 .kit-need .kit-done { color: var(--ink-3); }
 .no-drafts { margin-top: 16px; }
+
+/* ---- v10: fit tiers and the You page (DESIGN.md "v10") -----------------------------------
+   The tier is a word, not a colour: core is ink, maybe and off-topic are ink-3 (5.7:1 on white,
+   4.6:1 on the cursor tint), off-topic also italic so the two read apart without colour. */
+td.fit { color: var(--ink-3); white-space: nowrap; }
+.you-col .first { display: block; margin-top: 2px; color: var(--ink-2); }
+td.fit.fit-core { color: var(--ink); }
+td.fit.fit-off-topic { font-style: italic; }
+.you-col .st-todo > li { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }
+.you-col .st-todo .opt-tag { white-space: pre; }
+.you-col .you-item b { font-weight: 600; color: var(--ink); }
+.you-col .you-item .first { display: block; margin-top: 2px; color: var(--ink-2); }
+.you-col .dim { color: var(--ink-3); }
+#you-text { width: 100%; box-sizing: border-box; font: inherit; line-height: 1.5; resize: vertical; }
 
 /* v8c: below 1180px the sidebar folds to its number keys (56px), so the table keeps its
    columns; the names and counts come back from 1180px. */

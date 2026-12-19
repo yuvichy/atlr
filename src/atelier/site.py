@@ -125,9 +125,11 @@ def build_payload(
     warnings: list[str],
     now: datetime,
     health: list[str] | None = None,
+    fit: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """``health``: feed-health items (e.g. pages waiting for `atelier unblock`), shown on the
-    Coverage tab apart from failures and warnings and never counted as issues."""
+    Coverage tab apart from failures and warnings and never counted as issues. ``fit``: the
+    You page's interests and exclusions (``atelier.fit.config_json``), left out when None."""
     payload: dict[str, Any] = {
         "coverage": [
             _coverage_json(c) for c in sorted(coverage, key=lambda c: (c.unit, c.url, c.status))
@@ -138,6 +140,8 @@ def build_payload(
         "needs_check": [{"name": name, "url": url} for name, url in needs_check],
         "warnings": list(warnings),
     }
+    if fit is not None:
+        payload["fit"] = fit
     cleaned: dict[str, Any] = _clean(payload)
     cleaned["generated_at"] = now.isoformat()
     return cleaned
@@ -171,6 +175,7 @@ def write_site(
     out_dir: Path,
     now: datetime,
     health: list[str] | None = None,
+    fit: dict[str, Any] | None = None,
 ) -> Path:
     """Write ``data.json`` and ``data.js`` into ``out_dir`` (copying the static UI there when
     it is not the repo's ``site/``) and return the path of ``index.html``.
@@ -200,6 +205,7 @@ def write_site(
         warnings=warnings,
         now=now,
         health=health or [],
+        fit=fit,
     )
     _atomic_write(
         out_dir / "data.json",

@@ -156,6 +156,7 @@ from atelier.fit import annotate as annotate_fit
 from atelier.links import LinkCache, apply_links, check_links, load_links, save_links
 from atelier.models import (
     Coverage,
+    LabProfile,
     Opportunity,
     OppType,
     SourceFailure,
@@ -1753,6 +1754,85 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
         failed=failed,
         drop=_stale_after_ai_backfill if ai.successes else _stale_after_backfill,
     )
+    return index
+
+
+ONE_LINER_TIERS = ("core", "non_tenure_line", "unverified", "elsewhere")
+
+
+def run_one_liners(
+    paths: Paths,
+    env: Env,
+    *,
+    thin_min_works: int = 2,
+    chunk: int = 60,
+    limit: int | None = None,
+) -> Path | None:
+    """Fill the missing one-liners only (no collection, no profiling), core faculty first, then
+    the other appointment kinds. Each chunk of ``chunk`` people is saved at once, under the run
+    lock and merged into whatever is on disk, so an interruption loses at most one chunk.
+    People with no summary are written from their recent works when they have at least
+    ``thin_min_works``; anyone with less is left empty. Returns the site index (None when
+    nothing changed)."""
+    ai = GuardedRunner(env.runner)
+    if not ai.available:
+        raise ValueError("`atelier one-liners` needs the AI step (it cannot run with --no-ai)")
+    warnings: list[str] = []
+    today = env.today
+    items = load_state(paths.state, today=today, warnings=warnings)
+    cache = load_profiles(paths.profiles, warnings=warnings, today=today)
+    labs = [i for i in items if i.type is OppType.LAB]
+    rank_of = {t: n for n, t in enumerate(ONE_LINER_TIERS)}
+    labs.sort(key=lambda i: (rank_of.get(str(i.faculty_status), 99), -i.score, i.id))
+    done = 0
+    changed_any = False
+    for start in range(0, len(labs), chunk):
+        if limit is not None and done >= limit:
+            break
+        if not ai.available:
+            break
+        part = labs[start : start + chunk]
+        _, new = write_one_liners(
+            ai, part, cache, budget=chunk, thin_min_works=thin_min_works, warnings=warnings
+        )
+        changed = {pid: p for pid, p in new.items() if cache.get(pid) != p}
+        loaded = cache
+        cache = new
+        if not changed:
+            continue
+        done += len(changed)
+        changed_any = True
+        with run_lock(paths.lock, holder="one-liners"):
+            # A concurrent run may have written fresher profiles since ours were loaded: add
+            # only the one-liner fields to the on-disk profile, and skip anyone whose
+            # on-disk profile is no longer the one the line was written from.
+            disk = load_profiles(paths.profiles, warnings=[], today=today)
+            merged: dict[str, LabProfile] = {}
+            for pid, mine in changed.items():
+                theirs = disk.get(pid)
+                if theirs != loaded.get(pid):
+                    continue
+                merged[pid] = (
+                    mine
+                    if theirs is None
+                    else replace(theirs, one_liner=mine.one_liner, one_liner_key=mine.one_liner_key)
+                )
+            disk.update(merged)
+            save_profiles(paths.profiles, disk)
+            state = load_state(paths.state, today=today, warnings=[])
+            state = [
+                replace(i, profile=merged[i.id]) if i.type is OppType.LAB and i.id in merged else i
+                for i in state
+            ]
+            save_state(paths.state, state)
+        env.log(f"saved {done} lines so far (tier chunk {start // chunk + 1})")
+    for w in warnings:
+        env.log(f"warning: {w}")
+    if not changed_any:
+        return None
+    with run_lock(paths.lock, holder="one-liners"):
+        state = load_state(paths.state, today=today, warnings=[])
+        index, _ = regenerate_site(paths, state, [], today=today, now=env.now)
     return index
 
 

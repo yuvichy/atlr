@@ -77,6 +77,7 @@ from atelier.pipeline import (
     run_full,
     run_light,
     run_lock,
+    run_one_liners,
     run_profiles,
 )
 from atelier.server import DEFAULT_PORT, AtelierServer, TrackingStore, feed_text, make_server
@@ -98,7 +99,12 @@ def real_env(args: argparse.Namespace) -> Env:
     runner = None
     if not getattr(args, "no_ai", False):
         executable = getattr(args, "claude", None) or shutil.which("claude") or "claude"
-        runner = partial(default_runner, executable=executable)
+        extra: dict[str, Any] = {}
+        if getattr(args, "model", None):
+            extra["model"] = args.model
+        if getattr(args, "no_tools", False):
+            extra["tools"] = ()
+        runner = partial(default_runner, executable=executable, **extra)
     client = httpx.Client(
         headers={"User-Agent": USER_AGENT},
         timeout=30.0,
@@ -312,6 +318,27 @@ def cmd_profile(args: argparse.Namespace, hooks: Hooks) -> int:
     except LockBusy as exc:
         return _err(f"skipped: {exc}")
     print(f"site written: {index}")
+    return 0
+
+
+def cmd_one_liners(args: argparse.Namespace, hooks: Hooks) -> int:
+    paths = _paths(args)
+    try:
+        if not paths.state.exists():
+            return _err("no results yet; run `atelier run` first")
+        env = _env(args, hooks)
+        try:
+            index = run_one_liners(
+                paths, env, thin_min_works=args.thin_min_works, chunk=args.chunk, limit=args.limit
+            )
+        finally:
+            env.client.close()
+            env.openalex.close()
+    except LockBusy as exc:
+        return _err(f"skipped: {exc}")
+    except ValueError as exc:
+        return _err(str(exc))
+    print(f"site written: {index}" if index else "nothing to write")
     return 0
 
 
@@ -591,6 +618,16 @@ def _ranged(low: int, high: int) -> Callable[[str], int]:
     return parse
 
 
+_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]:-]*")
+
+
+def _model_name(value: str) -> str:
+    """A claude model alias or id; anything else (a leading dash would read as a flag) is refused."""
+    if not _MODEL.fullmatch(value):
+        raise argparse.ArgumentTypeError(f"not a model alias or id: {value!r}")
+    return value
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="atelier", description=__doc__.split("\n\n")[0])
     parser.add_argument(
@@ -649,6 +686,23 @@ def build_parser() -> argparse.ArgumentParser:
     profile.add_argument("--budget", type=int, default=60, help="people profiled this time")
     profile.add_argument("--claude", help="absolute path of the claude CLI")
     profile.set_defaults(func=cmd_profile)
+
+    ol = sub.add_parser("one-liners", help="fill missing one-liners only, saving as it goes")
+    ol.add_argument(
+        "--model",
+        type=_model_name,
+        help="claude model alias for this step (default: the CLI default)",
+    )
+    ol.add_argument("--claude", help="absolute path of the claude CLI")
+    ol.add_argument(
+        "--thin-min-works",
+        type=int,
+        default=2,
+        help="min recent works to write a line without a summary (0: off)",
+    )
+    ol.add_argument("--chunk", type=int, default=60, help="people per save")
+    ol.add_argument("--limit", type=int, help="stop after about this many new lines")
+    ol.set_defaults(func=cmd_one_liners, no_tools=True)
 
     contacts = sub.add_parser(
         "contacts", help="read profile pages for emails and lab links, then rewrite the site"

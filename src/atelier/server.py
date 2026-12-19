@@ -23,6 +23,8 @@ Security:
 
 ``GET /api/kit?name=<file>`` (v8) returns one application kit from ``local/applications`` as
 the To do page's panel shows it (see ``atelier.kits``): one plain ``.md`` name, no path.
+``GET /api/kits`` lists them all as typed blocks for the To do page's Apply list (see
+``atelier.apply_kits``).
 
 Two more routes (v7): ``GET /api/status`` returns ``local/status.json`` as the Status tab shows
 it (see ``atelier.status``), read on every request. ``GET /api/inbox`` lists the screenshots
@@ -66,6 +68,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from atelier.apply_kits import list_kits
 from atelier.calendar_feed import CALENDAR_PATH, build_calendar
 from atelier.inbox import MAX_UPLOAD, Inbox, UnsupportedType, UploadError
 from atelier.kits import KitError, load_kit
@@ -153,6 +156,7 @@ def local_now() -> datetime:
 
 API_INBOX = "/api/inbox"
 API_KIT = "/api/kit"
+API_KITS = "/api/kits"
 API_EXPAND = "/api/expand"
 API_SMART = "/api/smart_filters"
 API_ME = "/api/me"
@@ -711,6 +715,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == API_KIT:
             self._get_kit()
             return
+        if path == API_KITS:
+            self._get_kits()
+            return
         if path == API_INBOX:
             if self.server.inbox is None:
                 self._send(HTTPStatus.NOT_FOUND, b"not found\n")
@@ -960,6 +967,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(status, {"error": str(exc)})
             return
         self._json(HTTPStatus.OK, kit)
+
+    def _get_kits(self) -> None:
+        """``GET /api/kits``: every kit in ``local/applications`` for the To do page's Apply
+        list (atelier.apply_kits). Read-only; the same Host and Origin checks as ``/api/kit``
+        (and as the read side of ``/api/me``): a page on another origin cannot read it."""
+        if not self._same_origin(required=False):
+            self._send(HTTPStatus.FORBIDDEN, b"forbidden origin\n")
+            return
+        # no kits folder configured: an empty list, so the page's request is never a 404
+        kits = [] if self.server.kits_dir is None else list_kits(self.server.kits_dir)
+        self._json(HTTPStatus.OK, {"kits": kits})
 
     def do_PUT(self) -> None:
         if not self._guard():

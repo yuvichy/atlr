@@ -94,7 +94,8 @@ def _read(folder: Path, name: str) -> str:
         raise KitError(f"{name} is not a plain file (symbolic links are not followed)") from None
     try:
         info = os.fstat(fd)
-        if not stat.S_ISREG(info.st_mode):
+        # one name, ours: a hard link to a file elsewhere or a file another user planted is not a kit
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_uid != os.getuid():
             raise KitError(f"{name} is not a plain file (symbolic links are not followed)")
         if info.st_size > MAX_KIT_BYTES:
             raise KitError(f"{name} is too large (over {MAX_KIT_BYTES // 1024} KB)")
@@ -107,13 +108,13 @@ def _read(folder: Path, name: str) -> str:
         raise KitError(f"{name} is not UTF-8 text") from None
 
 
-def plain(text: str) -> str:
+def plain(text: str, limit: int = MAX_LINE) -> str:
     """Markdown inline marks removed: bold, code, links (their text kept), escapes."""
     text = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", text)
     text = text.replace("**", "").replace("__", "").replace("`", "")
     text = re.sub(r"\\([\\*_`#\[\]()!-])", r"\1", text)
     text = re.sub(r"\s+\*$", "", text.rstrip())
-    return clean_text(text).strip()[:MAX_LINE]
+    return clean_text(text).strip()[:limit]
 
 
 def _limit(text: str) -> str:

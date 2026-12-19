@@ -112,6 +112,7 @@ class Catalogue:
     entries: tuple[Entry, ...]
     page_check: PageCheckConfig
     opp_types: tuple[OppTypeDef, ...] = DEFAULT_OPP_TYPES
+    aisafety_feed: bool = False
 
 
 def entry_id(slug: str) -> str:
@@ -247,6 +248,15 @@ def _opp_types(raw: object) -> tuple[OppTypeDef, ...]:
     return tuple(out)
 
 
+def _feeds(raw: object) -> bool:
+    """``[feeds] aisafety = true`` switches on the AISafety.com collector."""
+    if raw is None:
+        return False
+    if not isinstance(raw, dict) or not isinstance(raw.get("aisafety", False), bool):
+        raise ValueError("feeds: aisafety must be true or false")  # noqa: TRY004
+    return bool(raw.get("aisafety", False))
+
+
 def _page_check(raw: object) -> PageCheckConfig:
     if raw is None:
         return PageCheckConfig()
@@ -282,7 +292,7 @@ def load_catalogue(path: Path) -> Catalogue:
         if e.id in seen:
             raise ValueError(f"duplicate id {e.id!r} in {path.name}")
         seen.add(e.id)
-    return Catalogue(entries, _page_check(raw.get("page_check")), types)
+    return Catalogue(entries, _page_check(raw.get("page_check")), types, _feeds(raw.get("feeds")))
 
 
 def _after_verified(changed: date | None, verified: str) -> date | None:

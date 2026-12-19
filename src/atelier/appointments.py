@@ -7,7 +7,7 @@ to pin non-core people in a separate group at the bottom, whatever the sort.
 Values (``STATUSES``), decided from data only, first match wins:
 
 * "unverified": found only through OpenAlex and passed only its affiliation test, or kept for
-  the user's tracking (``faculty_check`` "affiliation" or "tracked");
+  the user's tracking (``faculty_check`` "affiliation", "tracked" or "kept");
 * "elsewhere": the profile summary names another institution as the primary academic home
   ("his main academic home is Westbrook University"), or every directory the person
   is on is an outside one (``FacultyStatus.outside_directories``, e.g. TTIC-only). The place
@@ -60,7 +60,7 @@ GROUP = {
     UNVERIFIED: 2,
 }
 
-UNVERIFIED_CHECKS = frozenset({"affiliation", "tracked"})
+UNVERIFIED_CHECKS = frozenset({"affiliation", "tracked", "kept"})
 UNVERIFIED_NOTE = "unverified: not in a UChicago faculty directory"
 
 _HOME = re.compile(

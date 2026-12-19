@@ -19,7 +19,8 @@ Everyone else is hidden, never deleted: hidden people are written to
 ``data/openalex_unmatched.json`` (``save_unmatched``) so a later run or the user can recover
 them. User state wins over the check: a hidden person the user tracks (star, status, note,
 dates, follow-up; ``tracked_ids``) stays visible as "tracked", labelled unverified. A
-not-for-me alone never keeps anyone. If OpenAlex could not say where an author works this run
+not-for-me alone never keeps anyone. If the tracking file cannot be read, nobody is hidden
+that run: everyone who would be is kept as "kept", labelled unverified, with a warning. If OpenAlex could not say where an author works this run
 (a failed lookup), last run's verdict for that id is reused.
 """
 
@@ -41,7 +42,8 @@ from atelier.state import STATE_VERSION, atomic_write_json, load_versioned
 LISTED = "listed"
 AFFILIATION = "affiliation"
 TRACKED = "tracked"
-CHECKS = (LISTED, AFFILIATION, TRACKED)
+KEPT = "kept"  # the tracking file could not be read: nobody is hidden this run
+CHECKS = (LISTED, AFFILIATION, TRACKED, KEPT)
 UNVERIFIED_LABEL = "unverified: not in a UChicago faculty directory"
 
 NO_NAME = "no usable name"
@@ -155,7 +157,7 @@ def check_people(
     institutions: Mapping[str, frozenset[str]],
     h_indexes: Mapping[str, int | None],
     config: FacultyCheck,
-    tracked: Collection[str],
+    tracked: Collection[str] | None,
     previous: Mapping[str, str | None],
     today: date,
 ) -> tuple[list[Opportunity], list[Hidden]]:
@@ -166,7 +168,8 @@ def check_people(
     UChicago work ids per author URL (``collect_labs``); ``institutions``: last known
     institutions per author URL (``author_institutions``; a missing URL is unknown);
     ``previous``: last run's ``faculty_check`` per id, reused when the lookup failed;
-    ``tracked``: ids the user tracks (``tracked_ids``).
+    ``tracked``: ids the user tracks (``tracked_ids``; None when the tracking file could not
+    be read: nobody is hidden, see ``KEPT``).
     """
     out = list(items)
     index: dict[str, set[int]] = {}
@@ -206,8 +209,8 @@ def check_people(
             reason = LOW_H_INDEX
         else:
             reason = NOT_VERIFIED
-        if check is None and _ids(item) & set(tracked):
-            check = TRACKED
+        if check is None:
+            check = _keep(item, tracked)
         if check is None:
             hidden.append(_hidden(item, reason, works, last, today))
             gone.add(i)
@@ -216,8 +219,20 @@ def check_people(
     return [item for i, item in enumerate(out) if i not in gone], hidden
 
 
+def _keep(item: Opportunity, tracked: Collection[str] | None) -> str | None:
+    """Why a person who fails the check is still shown: tracked, or kept because the
+    tracking file could not be read (``tracked`` None); None when they are hidden."""
+    if tracked is None:
+        return KEPT
+    return TRACKED if _ids(item) & set(tracked) else None
+
+
 def hide_unchecked(
-    items: list[Opportunity], *, config: FacultyCheck, tracked: Collection[str], today: date
+    items: list[Opportunity],
+    *,
+    config: FacultyCheck,
+    tracked: Collection[str] | None,
+    today: date,
 ) -> tuple[list[Opportunity], list[Hidden]]:
     """After ``carry_over``: an OpenAlex-only person carried from an earlier run without a
     faculty check (state written before the check existed, or a run whose OpenAlex topics
@@ -229,10 +244,11 @@ def hide_unchecked(
         stale = item.faculty_check is None or (
             item.faculty_check == AFFILIATION and not config.show_unverified
         )
+        check = _keep(item, tracked)
         if not is_openalex_only(item) or not stale:
             keep.append(item)
-        elif _ids(item) & set(tracked):
-            keep.append(replace(item, faculty_check=TRACKED))
+        elif check is not None:
+            keep.append(replace(item, faculty_check=check))
         else:
             reason = NOT_CHECKED if item.faculty_check is None else HIDDEN_UNVERIFIED
             hidden.append(_hidden(item, reason, 0, None, today))
@@ -244,11 +260,11 @@ def hide_unchecked(
 _TRACKING_KEYS = ("level", "app", "note", "dates", "follow", "star")
 
 
-def tracked_ids(path: Path, warnings: list[str]) -> set[str]:
+def tracked_ids(path: Path, warnings: list[str]) -> set[str] | None:
     """Ids the user tracks in ``local/tracking.json`` (saved by ``atelier serve``): a record
     with a star, status, application status, note, date or follow-up. A not-for-me alone does
-    not count. An unreadable file gives no ids and a warning (the faculty check may then hide
-    a tracked person; they stay in ``data/openalex_unmatched.json``)."""
+    not count. A missing file gives no ids; an unreadable one gives None and a warning (the
+    faculty check then hides nobody that run, so a tracked person is never lost)."""
     if not path.exists():
         return set()
     try:
@@ -259,9 +275,10 @@ def tracked_ids(path: Path, warnings: list[str]) -> set[str]:
     except (OSError, ValueError, KeyError, TypeError) as exc:
         warnings.append(
             f"Faculty check: could not read your tracking file ({type(exc).__name__}); "
-            "people you track may be hidden (see data/openalex_unmatched.json)"
+            "nobody found only through OpenAlex is hidden this run (they are shown at the "
+            "bottom as unverified)"
         )
-        return set()
+        return None
     return {
         str(i)
         for i, rec in records.items()

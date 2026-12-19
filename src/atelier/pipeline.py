@@ -618,7 +618,7 @@ class _Run:
     items: list[Opportunity] = field(default_factory=list)
     coauthors: dict[str, set[str]] = field(default_factory=dict)
     author_works: dict[str, set[str]] = field(default_factory=dict)
-    tracked: set[str] = field(default_factory=set)
+    tracked: set[str] | None = field(default_factory=set)
     hidden: list[Hidden] = field(default_factory=list)
     seen: list[InboxMessage] = field(default_factory=list)
     rate_limited: bool = False

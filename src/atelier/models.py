@@ -182,7 +182,8 @@ class Opportunity:
     the item then shows the earliest (upcoming) date as unconfirmed. Empty when they agree.
     ``faculty_check`` (OpenAlex-only people; ``atelier.faculty_check``) says why the person is
     shown: "listed" (name on a UChicago people page), "affiliation" (OpenAlex says UChicago,
-    unverified) or "tracked" (kept for the user's tracking, unverified). None for everyone else.
+    unverified), "tracked" (kept for the user's tracking, unverified) or "kept" (the tracking
+    file could not be read, so nobody was hidden; unverified). None for everyone else.
     ``faculty_status`` (people only; ``atelier.appointments``): "core", "elsewhere", "adjunct",
     "emeritus", "visiting", "non_tenure_line" or "unverified"; non-core people carry a short
     ``faculty_note`` ("primary appointment elsewhere: Westbrook University"), as do core

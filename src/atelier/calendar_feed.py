@@ -137,7 +137,7 @@ def _event(item: dict[str, Any], due: date, stage: str, stamp: str) -> list[str]
     lines = []
     if link:
         lines.append(f"Apply: {link}")
-    lines.append(f"Stage: {stage}")
+    lines.append(f"Stage: {stage[:_MAX_TEXT]}")
     if item.get("deadline_kind") == "unconfirmed":
         lines.append("The date is not confirmed; check the official page.")
     out = [

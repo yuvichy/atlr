@@ -624,7 +624,8 @@ class _Handler(BaseHTTPRequestHandler):
         try:
             text = feed_text(self.server.site_dir / "data.json", self.server.store)
         except (OSError, ValueError) as exc:
-            self._send(HTTPStatus.INTERNAL_SERVER_ERROR, f"calendar unavailable: {exc}\n".encode())
+            print(f"atelier serve: calendar unavailable: {exc}", file=sys.stderr)
+            self._send(HTTPStatus.INTERNAL_SERVER_ERROR, b"calendar unavailable\n")
             return
         self._send(HTTPStatus.OK, text.encode("utf-8"), "text/calendar; charset=utf-8")
 

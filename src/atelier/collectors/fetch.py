@@ -6,7 +6,7 @@ configurable delay, and the User-Agent is generic (no email or personal details)
 robots.txt is enforced by an in-house matcher (no ``robotparser``): ``*`` and ``$`` wildcards,
 longest-match precedence with Allow winning ties, groups for ``research-atelier`` overriding the
 ``*`` group. Redirects are followed manually (max 5) with a robots check on every hop, including
-other hosts. A missing robots.txt (4xx) allows everything; an unreachable one or a 5xx disallows
+other hosts. Bodies over MAX_BYTES (decoded) are refused. A missing robots.txt (4xx) allows everything; an unreachable one or a 5xx disallows
 everything. Limitations: no percent-encoding normalization, no Crawl-delay support (we use our
 own delay), and only the longest-match rule decides (no per-line ordering).
 
@@ -29,6 +29,7 @@ from atelier.tls import ssl_context
 USER_AGENT = "research-atelier/0.1"
 DEFAULT_DELAY = 1.0
 MAX_REDIRECTS = 5
+MAX_BYTES = 5 * 1024 * 1024  # decoded body cap per response; larger pages are refused
 _NON_TEXT_TAGS = ["script", "style", "noscript", "template"]
 # Elements that break a line when rendered: they get spaces around them so words in adjacent
 # blocks do not run together, while inline tags (<b>, <em>, <a>) add no space at all.
@@ -142,7 +143,25 @@ class Fetcher:
         if self._requested and self._delay > 0:
             self._sleep(self._delay)
         self._requested = True
-        return self._client.get(url, headers={"User-Agent": USER_AGENT}, follow_redirects=False)
+        headers = {"User-Agent": USER_AGENT}
+        with self._client.stream("GET", url, headers=headers, follow_redirects=False) as resp:
+            declared = resp.headers.get("content-length", "")
+            if declared.isdigit() and int(declared) > MAX_BYTES:
+                raise SourceFailure(f"response larger than {MAX_BYTES} bytes for {url}")
+            body = bytearray()
+            for chunk in resp.iter_bytes():  # decoded, so a compression bomb is capped too
+                body += chunk
+                if len(body) > MAX_BYTES:
+                    raise SourceFailure(f"response larger than {MAX_BYTES} bytes for {url}")
+        # The body is already decoded: drop the encoding headers so it is not decoded twice.
+        kept = [
+            (k, v)
+            for k, v in resp.headers.multi_items()
+            if k.lower() not in ("content-encoding", "content-length")
+        ]
+        return httpx.Response(
+            resp.status_code, headers=kept, content=bytes(body), request=resp.request
+        )
 
     def _fetch(
         self,

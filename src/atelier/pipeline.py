@@ -133,6 +133,8 @@ from atelier.collectors.public import (
     enrich_contacts,
     load_sources,
 )
+from atelier.collectors.reporter import SOURCE as REPORTER_SOURCE
+from atelier.collectors.reporter import by_department, collect_reporter
 from atelier.dedupe import fold_cycles, fold_into_catalogue
 from atelier.enrich.connections import apply_connections
 from atelier.enrich.contacts import CONTACTS_FILE, load_contacts, read_contacts, save_contacts
@@ -352,6 +354,7 @@ class Env:
     setup_warnings: list[str] = field(default_factory=list)
     browser: BrowserStep | None = None
     links: httpx.Client | None = None
+    reporter: httpx.Client | None = None
     clock: Callable[[], float] = time.monotonic
 
 
@@ -821,6 +824,37 @@ def _collect_browser(run: _Run) -> None:
     )
 
 
+def _collect_reporter(run: _Run) -> list[Opportunity]:
+    """NIH RePORTER PIs: they only add people (unfunded faculty are missing), and never replace
+    a directory, whatever the directories returned. Off without ``env.reporter``."""
+    client = run.env.reporter
+    if client is None:
+        return []
+    people, ok = _guard(
+        REPORTER_SOURCE,
+        lambda: collect_reporter(client, run.env.today, warnings=run.warnings, sleep=run.env.sleep),
+        [],
+        run.failed,
+        run.warnings,
+    )
+    if not ok:
+        run.unavailable.add(REPORTER_SOURCE)
+    depts = by_department(people)
+    top = ", ".join(f"{d} {n}" for d, n in depts.most_common(5))
+    run.coverage.append(
+        Coverage(
+            REPORTER_SOURCE,
+            "https://reporter.nih.gov/",
+            "ok" if ok and people else "failed" if not ok else "empty",
+            len(people),
+            "UChicago principal investigators with an NIH project in the last two fiscal years "
+            "(adds people; unfunded faculty are missing, so directories stay primary)"
+            + (f". Largest departments: {top}" if top else ""),
+        )
+    )
+    return people
+
+
 def _collect_people(run: _Run, previous: list[Opportunity]) -> None:
     env, today = run.env, run.env.today
     run.step(FULL_STEPS[1])
@@ -874,6 +908,7 @@ def _collect_people(run: _Run, previous: list[Opportunity]) -> None:
     _add(run.failed, *oa_failed)
     run.unavailable.update(oa_failed)
     run.rate_limited = any("HTTP 429" in w for w in run.warnings)
+    labs = labs + _collect_reporter(run)
 
     run.step(FULL_STEPS[3])
     people, _ = _guard(

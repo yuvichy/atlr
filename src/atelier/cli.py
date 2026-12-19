@@ -58,6 +58,7 @@ from atelier.collectors.fetch import USER_AGENT
 from atelier.collectors.openalex import load_api_key
 from atelier.collectors.openalex import make_client as openalex_client
 from atelier.collectors.public import load_sources
+from atelier.collectors.reporter import make_client as reporter_client
 from atelier.collectors.saved import IngestSummary, ingest
 from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
@@ -124,6 +125,7 @@ def real_env(args: argparse.Namespace) -> Env:
         now=now,
         client=client,
         openalex=openalex_client(key),
+        reporter=reporter_client(),
         runner=runner,
         links=make_link_client(),
         openalex_keyed=key is not None,

@@ -24,6 +24,7 @@ Paths default to the repository layout (``--root``); ``--sources``, ``--profile`
 import argparse
 import json
 import logging
+import math
 import os
 import re
 import shutil
@@ -50,6 +51,7 @@ from atelier.collectors.browser import (
     browser_step,
     health_line,
     load_browser_config,
+    load_queue,
     queue_listing,
     registry_urls,
     unblock,
@@ -60,10 +62,19 @@ from atelier.collectors.fetch import make_client as page_client
 from atelier.collectors.openalex import load_api_key
 from atelier.collectors.openalex import make_client as openalex_client
 from atelier.collectors.public import load_sources
+from atelier.collectors.reporter import make_client as reporter_client
 from atelier.collectors.saved import IngestSummary, ingest
+from atelier.confirm import CALL_TIMEOUT
+from atelier.confirm import DEFAULT_BUDGET as CONFIRM_BUDGET
+from atelier.confirm import DEFAULT_MAX_AGE as CONFIRM_MAX_AGE
+from atelier.confirm import DEFAULT_MINUTES as CONFIRM_MINUTES
 from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
+from atelier.me.service import DEFAULT_CALIBRATE, DEFAULT_WORKERS, MeError, RunnerFor
+from atelier.me.suggest import SuggestError
+from atelier.me.wiring import build_service
+from atelier.meaning_search import MEANING_MODEL, MeaningSearch
 from atelier.models import Status
 from atelier.netguard import pinned_transport
 from atelier.normalize import apply_status
@@ -71,11 +82,13 @@ from atelier.pipeline import (
     ROOT,
     CachingTransport,
     Env,
+    GuardedRunner,
     LockBusy,
     Paths,
     is_due,
     load_last_run,
     regenerate_site,
+    run_confirm,
     run_contacts,
     run_full,
     run_labcrawl,
@@ -83,6 +96,14 @@ from atelier.pipeline import (
     run_lock,
     run_one_liners,
     run_profiles,
+)
+from atelier.refresh_health import (
+    REFRESH_FILE,
+    RunTracker,
+    notify_once,
+    osascript_notify,
+    summarize,
+    tracked_run,
 )
 from atelier.server import DEFAULT_PORT, AtelierServer, TrackingStore, feed_text, make_server
 from atelier.smart_filters import EXPAND_TIMEOUT, SmartFilters
@@ -108,6 +129,8 @@ def real_env(args: argparse.Namespace) -> Env:
             extra["model"] = args.model
         if getattr(args, "no_tools", False):
             extra["tools"] = ()
+        if getattr(args, "ai_timeout", None):
+            extra["timeout"] = args.ai_timeout
         runner = partial(default_runner, executable=executable, **extra)
     client = httpx.Client(
         headers={"User-Agent": USER_AGENT},
@@ -127,6 +150,7 @@ def real_env(args: argparse.Namespace) -> Env:
         now=now,
         client=client,
         openalex=openalex_client(key),
+        reporter=reporter_client(),
         runner=runner,
         links=make_link_client(),
         openalex_keyed=key is not None,
@@ -182,6 +206,10 @@ class Hooks:
     server_running: Callable[[int], bool] = server_running
     browser_login: Callable[[str, Path], int] = field(
         default=lambda site, profile: browser_login(site, profile)
+    )
+    notify: Callable[[str, str], None] = osascript_notify
+    runner_factory: Callable[[str, str], Runner] = field(
+        default=lambda exe, model: partial(default_runner, executable=exe, model=model, tools=())
     )
     unblock: Callable[[Path, Path], dict[str, int]] = field(
         default=lambda root, registry: unblock(root, load_sources(registry), today=date.today())
@@ -271,27 +299,53 @@ def _open_site(index: Path, port: int, hooks: Hooks) -> None:
     print(f"opened {url}")
 
 
+def _refresh_path(paths: Paths) -> Path:
+    return paths.tracking.parent / REFRESH_FILE
+
+
+def _now() -> datetime:
+    return datetime.now().astimezone()
+
+
+def _run_counts(paths: Paths, tracker: RunTracker, today: date) -> None:
+    last = load_last_run(paths.last_run, today=today, warnings=[])
+    tracker.sources_failed = len(last.failed) if last else 0
+    allowed = registry_urls(paths.sources, contacts=paths.contacts)
+    tracker.needs_human = len(load_queue(paths.needs_human, allowed))
+
+
 def cmd_run(args: argparse.Namespace, hooks: Hooks) -> int:
     paths = _paths(args)
     if args.dry_run:
         return _dry_run(paths)
+    health = _refresh_path(paths)
     try:
         with run_lock(paths.lock):
-            env = _env(args, hooks)
-            try:
-                light = args.light
-                if args.if_due and not light:
-                    last = load_last_run(paths.last_run, today=env.today, warnings=[])
-                    light = not is_due(last, env.today)
+            notify_once(health, _now(), hooks.notify)  # a stale or interrupted last run
+            with tracked_run(health, _now, hooks.notify) as tracker:
+                env = _env(args, hooks)
+                log = env.log
+
+                def logged(step: str) -> None:
+                    tracker.set_step(step)
+                    log(step)
+
+                env.log = logged
+                try:
+                    light = args.light
+                    if args.if_due and not light:
+                        last = load_last_run(paths.last_run, today=env.today, warnings=[])
+                        light = not is_due(last, env.today)
+                        if light:
+                            print("full run not due yet (every 14 days); doing a light refresh")
                     if light:
-                        print("full run not due yet (every 14 days); doing a light refresh")
-                if light:
-                    index = run_light(paths, env)
-                else:
-                    index = run_full(paths, env, profile_budget=args.profile_budget)
-            finally:
-                env.client.close()
-                env.openalex.close()
+                        index = run_light(paths, env)
+                    else:
+                        index = run_full(paths, env, profile_budget=args.profile_budget)
+                    _run_counts(paths, tracker, env.today)
+                finally:
+                    env.client.close()
+                    env.openalex.close()
     except LockBusy as exc:
         return _err(f"skipped: {exc}")
     except FileNotFoundError as exc:
@@ -300,12 +354,24 @@ def cmd_run(args: argparse.Namespace, hooks: Hooks) -> int:
         return _err(str(exc))
     print(f"site written: {index}")
     paths = _paths(args)
-    health = health_line(paths.needs_human, registry_urls(paths.sources, contacts=paths.contacts))
-    if health:
-        print(f"feed health: {health}")
+    feed = health_line(paths.needs_human, registry_urls(paths.sources, contacts=paths.contacts))
+    if feed:
+        print(f"feed health: {feed}")
     if not args.no_open:
         _open_site(index, args.port, hooks)
     return 0
+
+
+def cmd_health(args: argparse.Namespace, hooks: Hooks) -> int:
+    """Print the refresh health line; ``--notify`` also sends the macOS notification when the
+    last refresh failed or is stale (once per problem). Exit 1 when it is not healthy."""
+    path = _refresh_path(_paths(args))
+    now = _now()
+    summary = summarize(path, now)
+    print(summary["text"])
+    if args.notify:
+        notify_once(path, now, hooks.notify)
+    return 1 if summary["state"] in ("failed", "stale") else 0
 
 
 def cmd_profile(args: argparse.Namespace, hooks: Hooks) -> int:
@@ -368,6 +434,34 @@ def cmd_labcrawl(args: argparse.Namespace, hooks: Hooks) -> int:
                 env.openalex.close()
     except LockBusy as exc:
         return _err(f"skipped: {exc}")
+    print(f"site written: {index}")
+    return 0
+
+
+def cmd_confirm(args: argparse.Namespace, hooks: Hooks) -> int:
+    """Re-read each program's own page to confirm deadlines and who can apply, then rewrite
+    the site (no other collection)."""
+    paths = _paths(args)
+    try:
+        if not paths.state.exists():
+            return _err("no results yet; run `atelier run` first")
+        env = _env(args, hooks)
+        try:
+            index = run_confirm(
+                paths,
+                env,
+                budget=args.budget,
+                max_age=args.max_age,
+                only=args.only,
+                minutes=args.minutes,
+            )
+        finally:
+            env.client.close()
+            env.openalex.close()
+    except LockBusy as exc:
+        return _err(f"skipped: {exc}")
+    except ValueError as exc:
+        return _err(str(exc))
     print(f"site written: {index}")
     return 0
 
@@ -483,7 +577,9 @@ def _inbox_ingest(paths: Paths) -> Callable[[], dict[str, Any]]:
     return run
 
 
-def _expand_runner(args: argparse.Namespace, hooks: Hooks) -> Runner | None:
+def _expand_runner(
+    args: argparse.Namespace, hooks: Hooks, model: str | None = None
+) -> Runner | None:
     """The sandboxed ``claude`` runner for smart-filter expansion, with no tools and its own
     short hard timeout; None (built-in fallback only) with ``--no-ai`` or when ``claude`` is not found."""
     if args.no_ai:
@@ -492,13 +588,59 @@ def _expand_runner(args: argparse.Namespace, hooks: Hooks) -> Runner | None:
     if executable is None:
         return None
     # No tools at all: expansion needs no browsing (--tools "", web tools also denied).
-    return partial(default_runner, executable=executable, timeout=EXPAND_TIMEOUT, tools=())
+    extra = {"model": model} if model else {}
+    return partial(default_runner, executable=executable, timeout=EXPAND_TIMEOUT, tools=(), **extra)
+
+
+def _me_runner_for(args: argparse.Namespace, hooks: Hooks) -> RunnerFor:
+    """Per model alias, a guarded ``claude`` runner with no tools (the materials and people go
+    in the prompt only); None with ``--no-ai`` or when ``claude`` is not found."""
+    executable = None if getattr(args, "no_ai", False) else args.claude or hooks.which("claude")
+    if executable is None:
+        return lambda model: None
+    return lambda model: GuardedRunner(hooks.runner_factory(executable, model))
+
+
+def cmd_me_suggest(args: argparse.Namespace, hooks: Hooks) -> int:
+    service = build_service(_paths(args), _me_runner_for(args, hooks))
+    try:
+        out = service.suggest_now(args.model)
+    except (MeError, SuggestError, ValueError, OSError) as exc:
+        return _err(str(exc))
+    print(f"what you are drawn to: {out['profile']}")
+    for item in out["items"]:
+        print(f"  [{item['status']}] {item['action']}: {item['term']} ({item['source']})")
+    print(f"{len(out['items'])} suggestions saved; approve them on the You page")
+    return 0
+
+
+def cmd_me_rate(args: argparse.Namespace, hooks: Hooks) -> int:
+    service = build_service(_paths(args), _me_runner_for(args, hooks), workers=args.workers)
+    try:
+        text = service.rate_now(
+            mode=args.model,
+            workers=args.workers,
+            calibrate=args.calibrate,
+            limit=args.limit,
+            log=lambda line: print(line, flush=True),
+        )
+    except (MeError, ValueError, OSError) as exc:
+        return _err(str(exc))
+    print(text)
+    return 0
 
 
 def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
     paths = _paths(args)
     store = TrackingStore(paths.tracking, backups=paths.tracking.parent / "backups")
-    smart = SmartFilters(paths.tracking.parent / "smart_filters.json", _expand_runner(args, hooks))
+    # One service, so one claude call runs at a time at one rate; search by meaning asks the
+    # small fast model through its own runner on that service (only run_prompt uses it).
+    smart = SmartFilters(
+        paths.tracking.parent / "smart_filters.json",
+        _expand_runner(args, hooks),
+        quick_runner=_expand_runner(args, hooks, MEANING_MODEL),
+    )
+    meaning = MeaningSearch(smart, paths.tracking.parent / "search_expansions.json")
     try:
         srv = make_server(
             paths.site,
@@ -508,6 +650,8 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
             inbox=Inbox(paths.inbox, ingest=_inbox_ingest(paths)),
             kits_dir=paths.tracking.parent / "applications",
             smart=smart,
+            me=build_service(paths, _me_runner_for(args, hooks)),
+            meaning=meaning,
         )
     except OSError as exc:
         return _err(f"could not listen on 127.0.0.1:{args.port}: {exc}")
@@ -650,6 +794,28 @@ def _ranged(low: int, high: int) -> Callable[[str], int]:
 _MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]:-]*")
 
 
+def _non_negative(value: str) -> int:
+    """A whole number of at least 0."""
+    try:
+        number = int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a whole number: {value!r}") from None
+    if number < 0:
+        raise argparse.ArgumentTypeError(f"cannot be negative: {number}")
+    return number
+
+
+def _positive_minutes(value: str) -> float:
+    """A finite number of minutes above 0."""
+    try:
+        number = float(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"not a number: {value!r}") from None
+    if not math.isfinite(number) or number <= 0:
+        raise argparse.ArgumentTypeError(f"must be a finite number above 0: {value!r}")
+    return number
+
+
 def _model_name(value: str) -> str:
     """A claude model alias or id; anything else (a leading dash would read as a flag) is refused."""
     if not _MODEL.fullmatch(value):
@@ -667,6 +833,9 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--state", help="state file (default: ROOT/data/state.json)")
     parser.add_argument("--site", help="site folder (default: ROOT/site)")
     sub = parser.add_subparsers(dest="command", required=True)
+
+    health = sub.add_parser("health", help="show whether the daily refresh is healthy")
+    health.add_argument("--notify", action="store_true", help="notify once if it is not")
 
     run = sub.add_parser("run", help="collect, rank and write the site")
     run.add_argument("--no-ai", action="store_true", help="skip every claude step")
@@ -690,6 +859,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-browser", dest="browser", action="store_false", help="skip the browser step"
     )
     run.set_defaults(func=cmd_run)
+    health.set_defaults(func=cmd_health)
 
     login = sub.add_parser(
         "browser-login", help="log in once in the atelier Chrome profile (e.g. handshake)"
@@ -745,6 +915,36 @@ def build_parser() -> argparse.ArgumentParser:
     lab.add_argument("--no-ai", action="store_true", help="read pages with code only")
     lab.set_defaults(func=cmd_labcrawl, no_tools=True, model="haiku")
 
+    confirm = sub.add_parser(
+        "confirm",
+        help="re-read each program's page to confirm its deadline and who can apply",
+    )
+    confirm.add_argument("--no-ai", action="store_true", help="code only, no claude step")
+    confirm.add_argument(
+        "--model",
+        type=_model_name,
+        default="haiku",
+        help="claude model alias for the cases code cannot settle (default: %(default)s)",
+    )
+    confirm.add_argument("--claude", help="absolute path of the claude CLI")
+    confirm.add_argument(
+        "--budget", type=_non_negative, default=CONFIRM_BUDGET, help="pages read this time"
+    )
+    confirm.add_argument(
+        "--max-age",
+        type=_non_negative,
+        default=CONFIRM_MAX_AGE,
+        help="days before a page is read again",
+    )
+    confirm.add_argument(
+        "--minutes",
+        type=_positive_minutes,
+        default=CONFIRM_MINUTES,
+        help="stop the run after this long",
+    )
+    confirm.add_argument("--only", help="read only the item with this id")
+    confirm.set_defaults(func=cmd_confirm, no_tools=True, ai_timeout=CALL_TIMEOUT)
+
     contacts = sub.add_parser(
         "contacts", help="read profile pages for emails and lab links, then rewrite the site"
     )
@@ -767,6 +967,29 @@ def build_parser() -> argparse.ArgumentParser:
     )
     serve.add_argument("--claude", help="path to the claude CLI for smart-filter expansion")
     serve.set_defaults(func=cmd_serve)
+
+    me = sub.add_parser("me", help="your materials: suggested fit and per-item ratings")
+    me_sub = me.add_subparsers(dest="me_command", required=True)
+    me_suggest = me_sub.add_parser(
+        "suggest", help="read your uploaded materials and suggest fit.toml edits"
+    )
+    me_suggest.add_argument("--model", type=_model_name, default="sonnet")
+    me_suggest.add_argument("--claude", help="absolute path of the claude CLI")
+    me_suggest.set_defaults(func=cmd_me_suggest)
+    me_rate = me_sub.add_parser(
+        "rate", help="rate every person and opportunity 0-3 with parallel claude calls"
+    )
+    me_rate.add_argument(
+        "--model",
+        choices=("auto", "haiku", "sonnet"),
+        default="auto",
+        help="auto: calibrate Haiku against Sonnet first, then use Haiku only if it holds up",
+    )
+    me_rate.add_argument("--workers", type=_ranged(1, 32), default=DEFAULT_WORKERS)
+    me_rate.add_argument("--calibrate", type=_ranged(5, 200), default=DEFAULT_CALIBRATE)
+    me_rate.add_argument("--limit", type=int, help="rate at most this many this run")
+    me_rate.add_argument("--claude", help="absolute path of the claude CLI")
+    me_rate.set_defaults(func=cmd_me_rate)
 
     cal = sub.add_parser("calendar", help="write the deadline calendar (.ics) to a file")
     cal.add_argument("--write", required=True, metavar="PATH", help="where to write the .ics file")

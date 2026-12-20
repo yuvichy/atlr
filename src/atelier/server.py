@@ -23,6 +23,8 @@ Security:
 
 ``GET /api/kit?name=<file>`` (v8) returns one application kit from ``local/applications`` as
 the To do page's panel shows it (see ``atelier.kits``): one plain ``.md`` name, no path.
+``GET /api/kits`` lists them all as typed blocks for the To do page's Apply list (see
+``atelier.apply_kits``).
 
 Two more routes (v7): ``GET /api/status`` returns ``local/status.json`` as the Status tab shows
 it (see ``atelier.status``), read on every request. ``GET /api/inbox`` lists the screenshots
@@ -38,6 +40,11 @@ expand token, the cached expansions and the limits; ``POST /api/expand`` takes
 the inbox's checks (Origin present and ours, Sec-Fetch-Site, constant-time token) plus
 ``application/json`` only and a ``MAX_EXPAND_BODY`` byte limit; one expansion runs at a time and
 runner calls are rate-limited (both 429 with ``Retry-After``).
+
+Search by meaning (``atelier.meaning_search``): ``POST /api/expand-search`` takes
+``{"query": "..."}`` and returns ``{query, terms: [{term, weight}], cached, source, note}``,
+under exactly the same checks, token and limits as ``POST /api/expand`` (404 without the
+service).
 
 The /api/state contract (Task 10e, revisions from the final review I4): GET returns 200 with
 the v2 state, or 204 when there is none yet, and always an ``ETag`` naming the stored revision
@@ -66,20 +73,35 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from atelier.apply_kits import list_kits
 from atelier.calendar_feed import CALENDAR_PATH, build_calendar
 from atelier.inbox import MAX_UPLOAD, Inbox, UnsupportedType, UploadError
 from atelier.kits import KitError, load_kit
+from atelier.me.materials import MAX_BYTES as ME_MAX_UPLOAD
+from atelier.me.materials import MaterialError, MissingMaterial, UnsupportedMaterial
+from atelier.me.service import MeService
+from atelier.refresh_health import REFRESH_FILE, summarize
 from atelier.smart_filters import MAX_INTEREST, MAX_TERM_CHARS, MAX_TERMS, Busy, RateLimited
 from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.status import empty_status, load_status
 
 if TYPE_CHECKING:  # pragma: no cover - types only
+    from atelier.meaning_search import MeaningSearch
     from atelier.smart_filters import SmartFilters
 
 DEFAULT_PORT = 8765
 MAX_BODY = 5 * 1024 * 1024
 STATE_VERSION = 2
-LIMITS = {"id": 200, "note": 5000, "title": 300, "url": 2000, "items": 20000, "manual": 500}
+LIMITS = {
+    "id": 200,
+    "note": 5000,
+    "title": 300,
+    "url": 2000,
+    "items": 20000,
+    "manual": 500,
+    "moved": 16,
+    "mine_why": 200,
+}
 LEVELS = ("interested", "emailed", "replied")
 APPS = ("planning", "applied", "interview", "decision")
 KINDS = ("person", "position", "funding", "event", "other")
@@ -98,6 +120,10 @@ RECORD_KEYS = frozenset(
         "done",
         "done_at",
         "due",
+        "moved_from",
+        "mine",
+        "mine_why",
+        "mine_at",
     }
 )
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
@@ -131,10 +157,22 @@ STATIC = {
 }
 API_STATE = "/api/state"
 API_STATUS = "/api/status"
+
+
+def local_now() -> datetime:
+    """The clock for the refresh health line (tests replace it)."""
+    return datetime.now().astimezone()
+
+
 API_INBOX = "/api/inbox"
 API_KIT = "/api/kit"
+API_KITS = "/api/kits"
 API_EXPAND = "/api/expand"
+API_EXPAND_SEARCH = "/api/expand-search"
 API_SMART = "/api/smart_filters"
+API_ME = "/api/me"
+ME_MATERIALS = "/api/me/materials"
+ME_MAX_BODY = 64 * 1024
 CALENDAR = CALENDAR_PATH
 MAX_EXPAND_BODY = 1024
 EXPAND_BODY_DEADLINE = 10.0  # seconds for the small JSON body
@@ -235,6 +273,16 @@ def _record(raw: object, item_id: str) -> dict[str, Any]:
         _iso(raw["star_at"], "date")
     if "note" in raw:
         _text(raw["note"], LIMITS["note"], "note")
+    if "mine" in raw and (
+        isinstance(raw["mine"], bool)
+        or not isinstance(raw["mine"], int)
+        or not 0 <= raw["mine"] <= 3
+    ):
+        raise ValueError("your rating is not 0 to 3")
+    if "mine_why" in raw:
+        _text(raw["mine_why"], LIMITS["mine_why"], "rating reason")
+    if raw.get("mine_at") is not None:
+        _iso(raw["mine_at"], "date")
     if "follow" in raw and raw["follow"] not in ("", "off"):
         _day(raw["follow"], "follow-up")
     if "done" in raw and not isinstance(raw["done"], bool):
@@ -243,6 +291,12 @@ def _record(raw: object, item_id: str) -> dict[str, Any]:
         _iso(raw["done_at"], "date")
     if "due" in raw and raw["due"] != "":
         _day(raw["due"], "target date")
+    if "moved_from" in raw:
+        moved = raw["moved_from"]
+        if not isinstance(moved, list) or len(moved) > LIMITS["moved"]:
+            raise ValueError("moved_from is not a short list")
+        for old in moved:
+            _key(old, "moved_from id")
     if "dates" in raw:
         dates = raw["dates"]
         if not isinstance(dates, dict):
@@ -582,13 +636,17 @@ class AtelierServer(ThreadingHTTPServer):
         inbox: Inbox | None = None,
         kits_dir: Path | None = None,
         smart: "SmartFilters | None" = None,
+        me: MeService | None = None,
+        meaning: "MeaningSearch | None" = None,
     ) -> None:
+        self.me = me
         self.site_dir = site_dir
         self.store = store
         self.status_path = status_path
         self.inbox = inbox
         self.kits_dir = kits_dir
         self.smart = smart
+        self.meaning = meaning
         self.smart_token = secrets.token_urlsafe(32)
         self.upload_deadline = UPLOAD_DEADLINE
         self.expand_deadline = EXPAND_BODY_DEADLINE
@@ -680,6 +738,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == API_KIT:
             self._get_kit()
             return
+        if path == API_KITS:
+            self._get_kits()
+            return
         if path == API_INBOX:
             if self.server.inbox is None:
                 self._send(HTTPStatus.NOT_FOUND, b"not found\n")
@@ -688,6 +749,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == API_SMART:
             self._get_smart()
+            return
+        if path == API_ME:
+            self._get_me()
             return
         if path == CALENDAR:
             self._get_calendar()
@@ -751,6 +815,12 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if self._path() == API_EXPAND:
             self._post_expand()
+            return
+        if self._path().startswith(API_ME + "/"):
+            self._post_me(self._path())
+            return
+        if self._path() == API_EXPAND_SEARCH:
+            self._post_expand_search()
             return
         if self._path() != API_INBOX:
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
@@ -846,6 +916,40 @@ class _Handler(BaseHTTPRequestHandler):
         if smart is None:
             self._send(HTTPStatus.NOT_FOUND, b"not found\n")
             return
+
+        def answer(value: object) -> dict[str, Any]:
+            result = smart.expand(value)
+            return {
+                "interest": result.interest,
+                "terms": result.terms,
+                "cached": result.cached,
+                "source": result.source,
+                "note": result.note,
+            }
+
+        self._expansion("interest", answer)
+
+    def _post_expand_search(self) -> None:
+        """``POST /api/expand-search`` with ``{"query": "..."}``: ``_post_expand``'s checks
+        and limits, for ``atelier.meaning_search``."""
+        meaning = self.server.meaning
+        if meaning is None:
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+
+        def answer(value: object) -> dict[str, Any]:
+            result = meaning.expand(value)
+            return {
+                "query": result.query,
+                "terms": result.terms,
+                "cached": result.cached,
+                "source": result.source,
+                "note": result.note,
+            }
+
+        self._expansion("query", answer)
+
+    def _expansion(self, field: str, answer: Callable[[object], dict[str, Any]]) -> None:
         if not self._same_origin(required=True):
             self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden origin"})
             return
@@ -871,9 +975,9 @@ class _Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
                 raise ValueError("the body arrived incomplete")
             body = parse_json(data)
-            if not isinstance(body, dict) or set(body) != {"interest"}:
-                raise ValueError('expected {"interest": "..."}')
-            result = smart.expand(body["interest"])
+            if not isinstance(body, dict) or set(body) != {field}:
+                raise ValueError(f'expected {{"{field}": "..."}}')
+            result = answer(body[field])
         except (ValueError, UnicodeDecodeError) as exc:
             self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
@@ -883,21 +987,14 @@ class _Handler(BaseHTTPRequestHandler):
         except RateLimited as exc:
             self._too_many(exc.retry_after, str(exc))
             return
-        self._json(
-            HTTPStatus.OK,
-            {
-                "interest": result.interest,
-                "terms": result.terms,
-                "cached": result.cached,
-                "source": result.source,
-                "note": result.note,
-            },
-        )
+        self._json(HTTPStatus.OK, result)
 
     def _get_status(self) -> None:
         """``local/status.json`` as the page shows it (atelier.status), read on every request."""
         path = self.server.status_path
         out = load_status(path) if path is not None else empty_status("missing")
+        if path is not None:
+            out["refresh"] = summarize(path.parent / REFRESH_FILE, local_now())
         self._json(HTTPStatus.OK, out)
 
     def _get_kit(self) -> None:
@@ -921,6 +1018,17 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(status, {"error": str(exc)})
             return
         self._json(HTTPStatus.OK, kit)
+
+    def _get_kits(self) -> None:
+        """``GET /api/kits``: every kit in ``local/applications`` for the To do page's Apply
+        list (atelier.apply_kits). Read-only; the same Host and Origin checks as ``/api/kit``
+        (and as the read side of ``/api/me``): a page on another origin cannot read it."""
+        if not self._same_origin(required=False):
+            self._send(HTTPStatus.FORBIDDEN, b"forbidden origin\n")
+            return
+        # no kits folder configured: an empty list, so the page's request is never a 404
+        kits = [] if self.server.kits_dir is None else list_kits(self.server.kits_dir)
+        self._json(HTTPStatus.OK, {"kits": kits})
 
     def do_PUT(self) -> None:
         if not self._guard():
@@ -964,11 +1072,151 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._send(HTTPStatus.NO_CONTENT, etag=revision)
 
+    # -- /api/me: your materials, suggestions and ratings (atelier.me) --
+
+    def _me_service(self, *, write: bool) -> MeService | None:
+        """The service when the request passes the inbox's checks (None after sending the
+        refusal): ``me`` configured, Origin ours (present when writing), and, when writing, the
+        per-process token ``GET /api/me`` hands out (the inbox's token does not open it)."""
+        me = self.server.me
+        if me is None:
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return None
+        if not self._same_origin(required=write):
+            self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden origin"})
+            return None
+        if write:
+            sent = (self.headers.get("X-Atelier-Token") or "").encode()
+            if not hmac.compare_digest(sent, me.token.encode()):
+                self._json(HTTPStatus.FORBIDDEN, {"error": "missing or stale token; reload"})
+                return None
+        return me
+
+    def _get_me(self) -> None:
+        me = self._me_service(write=False)
+        if me is not None:
+            self._json(HTTPStatus.OK, me.state())
+
+    def _me_body(self, limit: int, deadline: float, ctype_want: str) -> bytes | None:
+        """The request body (None after sending the error): the right content type, a length,
+        at most ``limit`` bytes, arriving within ``deadline`` seconds."""
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != ctype_want:
+            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": f"expected {ctype_want}"})
+            return None
+        length = content_length(self.headers.get("Content-Length"))
+        if length is None:
+            self._send(HTTPStatus.LENGTH_REQUIRED, b"content length required\n")
+            return None
+        if length > limit:
+            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "body too large"})
+            return None
+        data = self._read_body(length, deadline)
+        if data is None or len(data) < length:
+            self.close_connection = True
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "the body arrived incomplete"})
+            return None
+        return data
+
+    def _post_me(self, path: str) -> None:
+        me = self._me_service(write=True)
+        if me is None:
+            return
+        if path == ME_MATERIALS:
+            self._post_material(me)
+            return
+        if path not in (f"{API_ME}/suggest", f"{API_ME}/rate", f"{API_ME}/suggestions/apply"):
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+        data = self._me_body(ME_MAX_BODY, self.server.expand_deadline, "application/json")
+        if data is None:
+            return
+        try:
+            body = parse_json(data) if data.strip() else {}
+            ids, action = (
+                (body.get("ids"), body.get("action")) if isinstance(body, dict) else (None, None)
+            )
+            if not isinstance(body, dict) or (
+                path.endswith("/apply") and not (isinstance(action, str) and isinstance(ids, list))
+            ):
+                raise ValueError('expected {"ids": [...], "action": "apply" or "dismiss"}')
+            if path.endswith("/apply"):
+                self._json(HTTPStatus.OK, me.apply(ids, action))  # type: ignore[arg-type]
+                return
+            source = body.get("from", "materials")
+            if source not in ("materials", "corrections"):
+                raise ValueError('"from" is "materials" or "corrections"')
+        except (ValueError, UnicodeDecodeError) as exc:  # MeError is a ValueError
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        started = (
+            me.start_suggest(from_corrections=source == "corrections")
+            if path.endswith("/suggest")
+            else me.start_rate()
+        )
+        self._json(HTTPStatus.ACCEPTED, {"running": True, "started": started})
+
+    def _post_material(self, me: MeService) -> None:
+        """One file as the raw body (``application/octet-stream``) with ``X-Atelier-Filename``
+        (or ``X-Filename``; encodeURIComponent of its name) and ``X-Atelier-Kind`` (or
+        ``X-Kind``): resume, writing or other."""
+        raw_name = self.headers.get("X-Atelier-Filename") or self.headers.get("X-Filename") or ""
+        kind = self.headers.get("X-Atelier-Kind") or self.headers.get("X-Kind") or "other"
+        try:
+            if not _URI_COMPONENT.fullmatch(raw_name):
+                raise ValueError("bad name")
+            name = unquote(raw_name, errors="strict")
+        except ValueError:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "bad file name header"})
+            return
+        data = self._me_body(ME_MAX_UPLOAD, self.server.upload_deadline, "application/octet-stream")
+        if data is None:
+            return
+        try:
+            files = me.materials.add(name, kind, data)
+        except UnsupportedMaterial as exc:
+            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": str(exc)})
+            return
+        except MaterialError as exc:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        except OSError as exc:
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"not saved: {exc}"})
+            return
+        self._json(HTTPStatus.CREATED, {"materials": files})
+
+    def do_DELETE(self) -> None:
+        """``DELETE /api/me/materials/<name>`` (the name encodeURIComponent-ed)."""
+        if not self._guard():
+            return
+        path = self._path()
+        if not path.startswith(ME_MATERIALS + "/"):
+            self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
+            return
+        me = self._me_service(write=True)
+        if me is None:
+            return
+        raw = path[len(ME_MATERIALS) + 1 :]
+        try:
+            if not _URI_COMPONENT.fullmatch(raw):
+                raise ValueError("bad name")
+            files = me.materials.remove(unquote(raw, errors="strict"))
+        except MissingMaterial as exc:
+            self._json(HTTPStatus.NOT_FOUND, {"error": str(exc)})
+            return
+        except ValueError:
+            self._json(HTTPStatus.BAD_REQUEST, {"error": "bad file name"})
+            return
+        except OSError as exc:
+            self._json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": f"not removed: {exc}"})
+            return
+        self._json(HTTPStatus.OK, {"materials": files})
+
     def _not_allowed(self) -> None:
         if self._guard():
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
 
-    do_DELETE = do_OPTIONS = do_PATCH = _not_allowed
+    do_OPTIONS = do_PATCH = _not_allowed
 
 
 def make_server(
@@ -980,11 +1228,14 @@ def make_server(
     inbox: Inbox | None = None,
     kits_dir: Path | None = None,
     smart: "SmartFilters | None" = None,
+    me: MeService | None = None,
+    meaning: "MeaningSearch | None" = None,
 ) -> AtelierServer:
     """A server bound to 127.0.0.1:``port`` (0 picks a free port); ``status_path`` is the
     ``local/status.json`` that ``GET /api/status`` reads; ``kits_dir`` the
     ``local/applications`` folder that ``GET /api/kit`` reads; ``smart`` serves the
-    smart-filter routes (``/api/expand``, ``/api/smart_filters``; 404 without it)."""
+    smart-filter routes (``/api/expand``, ``/api/smart_filters``; 404 without it) and
+    ``meaning`` the search-by-meaning route (``/api/expand-search``; 404 without it)."""
     return AtelierServer(
         port,
         site_dir,
@@ -993,4 +1244,6 @@ def make_server(
         inbox=inbox,
         kits_dir=kits_dir,
         smart=smart,
+        me=me,
+        meaning=meaning,
     )

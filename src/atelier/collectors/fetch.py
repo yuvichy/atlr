@@ -243,7 +243,10 @@ class Fetcher:
             resp = self._get(url)
             if not resp.is_redirect:
                 return resp
-            url = urljoin(url, resp.headers["location"])
+            location = resp.headers.get("location")
+            if not location:
+                raise SourceFailure(f"redirect without a location from {url}")
+            url = urljoin(url, location)
         raise SourceFailure(f"too many redirects for {url}")
 
     def _rules(self, url: str, allow: Callable[[str], bool] | None = None) -> tuple[_Robots, bool]:

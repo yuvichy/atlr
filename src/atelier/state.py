@@ -100,6 +100,7 @@ def _plain(value: Any) -> Any:
 
 def _to_json(item: Opportunity) -> dict[str, Any]:
     out: dict[str, Any] = _plain(item)
+    out["reading"] = None  # site-only: derived from data/readings.json when the site is written
     return out
 
 
@@ -361,7 +362,15 @@ def extras_from_json(raw: object) -> Enrichment | None:
     )
 
 
-_CONTACT_TEXT_FIELDS = ("email", "email_url", "lab_url", "lab_status", "page_url", "title")
+_CONTACT_TEXT_FIELDS = (
+    "email",
+    "email_url",
+    "lab_url",
+    "lab_status",
+    "page_url",
+    "title",
+    "lab_name",
+)
 
 
 def contacts_from_json(raw: object) -> Contacts | None:
@@ -434,6 +443,8 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
             value = _str_tuple(value, f.name)
         elif f.name == "application":
             value = _flag(value, f.name)
+        elif f.name == "reading":
+            continue
         changes[f.name] = value
     return replace(base, **changes)
 

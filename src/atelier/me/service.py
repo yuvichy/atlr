@@ -1,0 +1,297 @@
+"""What the site's "Your materials" section and ``atelier me`` share: the uploaded materials, the
+suggest and rate background jobs (one of each at a time, each in a thread), and applying
+suggestions to ``fit.toml``. Everything outside the folder (the ``claude`` runner, the people to
+rate, regenerating the site, the run lock) is injected, so this module is testable with fakes
+and never imports the server."""
+
+import contextlib
+import secrets
+import threading
+from collections.abc import Callable, Sequence
+from contextlib import AbstractContextManager
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+from atelier.collectors.discovery import Runner, RunnerError
+from atelier.fit import load_fit
+from atelier.me.corrections import (
+    CORRECTIONS_SOURCE,
+    Correction,
+    build_correction_prompt,
+    examples_block,
+    lines_for,
+    parse_correction_items,
+)
+from atelier.me.fitedit import Edit, apply_edits
+from atelier.me.materials import Materials
+from atelier.me.rate import Person, approved_profile, run_rating
+from atelier.me.ratings import RatingStore
+from atelier.me.suggest import (
+    SuggestError,
+    Suggestions,
+    carry_dismissed,
+    load_suggestions,
+    save_suggestions,
+    suggest,
+)
+
+DEFAULT_WORKERS = 8
+DEFAULT_CALIBRATE = 40
+RunnerFor = Callable[[str], Runner | None]
+
+
+class MeError(ValueError):
+    """A request that cannot be served; the message says why, in words for the page."""
+
+
+class MeService:
+    def __init__(
+        self,
+        root: Path,
+        *,
+        fit_path: Path,
+        runner_for: RunnerFor,
+        people: Callable[[], Sequence[Person]],
+        tiers: Callable[[], dict[str, int]],
+        refresh: Callable[[], dict[str, int]],
+        lock: Callable[[], AbstractContextManager[None]],
+        clock: Callable[[], datetime] = datetime.now,
+        workers: int = DEFAULT_WORKERS,
+        calibrate: int = DEFAULT_CALIBRATE,
+        corrections: Callable[[], list[Correction]] = list,
+    ) -> None:
+        self.root = root
+        self.fit_path = fit_path
+        self.runner_for = runner_for
+        self.people = people
+        self.tiers = tiers
+        self.refresh = refresh
+        self.clock = clock
+        self.workers = workers
+        self.calibrate = calibrate
+        self.corrections = corrections
+        self.materials = Materials(root, clock=clock)
+        self.store = RatingStore(root / "ratings.json", lock)
+        self.token = secrets.token_urlsafe(32)
+        self._lock = threading.Lock()
+        self._fit_lock = threading.Lock()
+        self._threads: list[threading.Thread] = []
+        self._jobs: dict[str, dict[str, Any]] = {
+            "suggest": {"running": False, "error": None},
+            "rate": {"running": False, "error": None, "message": None},
+        }
+
+    # -- reading --
+
+    @property
+    def _suggestions_path(self) -> Path:
+        return self.root / "suggestions.json"
+
+    def state(self) -> dict[str, Any]:
+        ratings = self.store.load()
+        ids = {p.id for p in self.people()}
+        with self._lock:
+            jobs = {name: dict(job) for name, job in self._jobs.items()}
+        return {
+            "token": self.token,
+            "materials": self.materials.listing(),
+            "suggestions": load_suggestions(self._suggestions_path),
+            "ratings_summary": {
+                "rated": len(ids & ratings["ratings"].keys()),
+                "total": len(ids),
+                "model": ratings["model"],
+                "running": jobs["rate"]["running"],
+                "calibration": ratings["calibration"],
+            },
+            "jobs": jobs,
+        }
+
+    # -- jobs --
+
+    def _start(self, name: str, work: Callable[[], str | None]) -> bool:
+        with self._lock:
+            if self._jobs[name]["running"]:
+                return False
+            self._jobs[name].update(running=True, error=None)
+            if name == "rate":
+                self._jobs[name]["message"] = "starting"
+
+        def run() -> None:
+            error: str | None = None
+            message: str | None = None
+            try:
+                message = work()
+            except (MeError, SuggestError, ValueError, OSError) as exc:
+                error = str(exc)
+            except Exception as exc:  # noqa: BLE001 - a job must always end
+                error = f"unexpected: {type(exc).__name__}"
+            with self._lock:
+                self._jobs[name].update(running=False, error=error)
+                if name == "rate" and message is not None:
+                    self._jobs[name]["message"] = message
+
+        thread = threading.Thread(target=run, daemon=True)
+        self._threads.append(thread)
+        thread.start()
+        return True
+
+    def wait(self) -> None:
+        """Block until every started job has ended (tests and the CLI)."""
+        for thread in self._threads:
+            thread.join(30)
+
+    def _runner(self, model: str) -> Runner:
+        runner = self.runner_for(model)
+        if runner is None:
+            raise MeError("the claude CLI was not found (or the AI step is off)")
+        return runner
+
+    def start_suggest(self, *, from_corrections: bool = False) -> bool:
+        return self._start(
+            "suggest", self._suggest_corrections if from_corrections else self._suggest
+        )
+
+    def suggest_now(self, model: str = "sonnet") -> Suggestions:
+        """Run the suggestion step here and now (the CLI; the site uses ``start_suggest``)."""
+        fit = load_fit(self.fit_path)
+        out = suggest(
+            self.materials.texts(),
+            fit,
+            self._runner(model) if self.materials.listing() else (lambda p: ""),
+            model=model,
+            now=self.clock(),
+        )
+        with self._fit_lock:  # the user may have acted while the model was thinking
+            previous = load_suggestions(self._suggestions_path)
+            carry_dismissed(out["items"], previous)
+            kept = [
+                i
+                for i in (previous or {}).get("items", [])
+                if i.get("source") == CORRECTIONS_SOURCE and i.get("status") == "pending"
+            ]
+            ids = {i["id"] for i in out["items"]}
+            out["items"] += [i for i in kept if i["id"] not in ids]
+            save_suggestions(self._suggestions_path, out)
+        return out
+
+    def _suggest_corrections(self) -> None:
+        """Pending profile edits from your rating corrections, added to the suggestions (an
+        edit already there, dismissed or not, is not added again). Nothing is applied."""
+        fit = load_fit(self.fit_path)
+        people = {p.id: p for p in self.people()}
+        lines = lines_for(self.corrections(), people, self.store.load()["ratings"])
+        if not lines:
+            raise MeError("Correct a few ratings first (r on a row), then ask for edits")
+        try:
+            output = self._runner("sonnet")(build_correction_prompt(lines, fit))
+        except RunnerError as exc:
+            raise SuggestError(f"the AI step failed: {exc}") from None
+        found = parse_correction_items(output, lines, fit)
+        with self._fit_lock:
+            sug = load_suggestions(self._suggestions_path) or {
+                "version": 1,
+                "created": self.clock().isoformat(),
+                "model": "sonnet",
+                "profile": "",
+                "profile_approved": False,
+                "items": [],
+            }
+            have = {i["id"] for i in sug["items"]}
+            sug["items"] += [i for i in found if i["id"] not in have]
+            save_suggestions(self._suggestions_path, sug)
+
+    def _suggest(self) -> None:
+        self.suggest_now()
+
+    def start_rate(self) -> bool:
+        return self._start("rate", self._rate)
+
+    def _progress(self, line: str) -> None:
+        with self._lock:
+            self._jobs["rate"]["message"] = line
+
+    def _rate(self) -> str:
+        return self.rate_now()
+
+    def rate_now(
+        self,
+        *,
+        mode: str = "auto",
+        workers: int | None = None,
+        calibrate: int | None = None,
+        limit: int | None = None,
+        log: Callable[[str], None] | None = None,
+    ) -> str:
+        """Rate here and now (the CLI; the site uses ``start_rate``); a one-line result."""
+        fit = load_fit(self.fit_path)
+        self._runner("sonnet")
+        profile = approved_profile(load_suggestions(self._suggestions_path))
+        examples = examples_block(
+            self.corrections(), {p.id: p for p in self.people()}, self.store.load()["ratings"]
+        )
+        report = run_rating(
+            list(self.people()),
+            fit,
+            profile,
+            self._runner,
+            self.store,
+            mode=mode,
+            workers=workers or self.workers,
+            calibrate=calibrate or self.calibrate,
+            limit=limit,
+            now=self.clock(),
+            log=log or self._progress,
+            examples=examples,
+        )
+        if report.model is None:
+            return "everything is up to date"
+        with contextlib.suppress(
+            OSError, ValueError
+        ):  # ratings are saved; the next refresh carries them
+            self.refresh()
+        text = f"rated {report.rated} with {report.model}"
+        if report.failed_chunks:
+            text += f"; {report.failed_chunks} chunks failed (run again to retry)"
+        if report.unsaved:
+            text += f"; {report.unsaved} could not be saved"
+        return text
+
+    # -- suggestions --
+
+    def apply(self, ids: list[str], action: str) -> dict[str, Any]:
+        """Apply or dismiss the pending suggestions in ``ids``. Applying edits ``fit.toml``
+        (atomically), approves the profile, regenerates the site and returns the new tier
+        counts; an edit that is refused stays pending and is listed in ``errors``."""
+        if action not in ("apply", "dismiss"):
+            raise MeError("action must be apply or dismiss")
+        if not isinstance(ids, list) or not all(isinstance(i, str) for i in ids):
+            raise MeError("ids must be a list of suggestion ids")
+        with self._fit_lock:
+            sug = load_suggestions(self._suggestions_path)
+            if sug is None:
+                raise MeError("there are no suggestions yet")
+            chosen = [i for i in sug["items"] if i["id"] in ids and i["status"] == "pending"]
+            errors: list[dict[str, str]] = []
+            applied = 0
+            if action == "dismiss":
+                for item in chosen:
+                    item["status"] = "dismissed"
+            else:
+                edits = [Edit(i["action"], i["term"], i.get("group")) for i in chosen]
+                for item, result in zip(chosen, apply_edits(self.fit_path, edits), strict=True):
+                    if result is None:
+                        item["status"] = "applied"
+                        applied += 1
+                    else:
+                        errors.append({"id": item["id"], "error": result})
+                sug["profile_approved"] = True
+            save_suggestions(self._suggestions_path, sug)
+        out = dict(sug)
+        out["errors"] = errors
+        try:
+            out["tiers"] = self.refresh() if applied else self.tiers()
+        except (OSError, ValueError) as exc:
+            out["refresh_error"] = f"the site was not regenerated: {exc}"
+            out["tiers"] = self.tiers()
+        return out

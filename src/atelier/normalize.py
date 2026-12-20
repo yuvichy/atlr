@@ -4,7 +4,7 @@ import re
 import unicodedata
 from collections.abc import Iterable
 from dataclasses import replace
-from datetime import date, timedelta
+from datetime import date
 from urllib.parse import urlsplit
 
 from atelier.models import (
@@ -17,7 +17,6 @@ from atelier.models import (
     canonical_url,
 )
 
-PLACEHOLDER_DAYS = 14
 RECENT_WORKS_CAP = 5
 FORMER_IDS_CAP = 16  # as state.MAX_FORMER_IDS
 # Words that do not tell two programs apart in a title.
@@ -412,25 +411,18 @@ WATCH_STATUSES = frozenset({"next_year", "closed"})
 
 
 def apply_placeholders(items: list[Opportunity], today: date) -> list[Opportunity]:
-    """Give undated items a rolling placeholder deadline of today + 14 days; programs closed
-    for this cycle (``WATCH_STATUSES``) stay undated (a placeholder they had is removed)."""
-    out: list[Opportunity] = []
-    for item in items:
-        if item.open_status in WATCH_STATUSES:
-            if item.deadline_kind == DeadlineKind.PLACEHOLDER:
-                item = replace(item, deadline=None, deadline_kind=DeadlineKind.NONE)
-            out.append(item)
-            continue
-        # kind NONE with a non-None deadline is inconsistent; left untouched.
-        is_undated = item.deadline_kind == DeadlineKind.NONE and item.deadline is None
-        if is_undated or item.deadline_kind == DeadlineKind.PLACEHOLDER:
-            item = replace(
-                item,
-                deadline=today + timedelta(days=PLACEHOLDER_DAYS),
-                deadline_kind=DeadlineKind.PLACEHOLDER,
-            )
-        out.append(item)
-    return out
+    """Drop every placeholder date: an item with no real or unconfirmed date is undated
+    (``DeadlineKind.NONE``, no ``deadline``), never given a made-up one such as today + 14
+    days (which showed as "due Jan 2", sorted among real dates and counted as closing soon).
+    A placeholder written by an earlier run is cleared too. ``today`` is kept for the step
+    signature."""
+    del today
+    return [
+        replace(item, deadline=None, deadline_kind=DeadlineKind.NONE)
+        if item.deadline_kind == DeadlineKind.PLACEHOLDER
+        else item
+        for item in items
+    ]
 
 
 def _status_for(item: Opportunity, today: date) -> Status:

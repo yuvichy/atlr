@@ -32,7 +32,7 @@ class SourceFailure(Exception):
     """Raised when a data source cannot be fetched or parsed."""
 
 
-ORIGINS = ("parser", "openalex", "ai", "directory", "catalogue")
+ORIGINS = ("parser", "openalex", "ai", "directory", "catalogue", "reporter")
 
 
 UndergradPolicy = Literal["welcomes", "no", "not_mentioned"]
@@ -59,6 +59,38 @@ class Grant:
     amount: int | None
     end: date
     url: str
+
+
+@dataclass(frozen=True)
+class Fact:
+    """One thing a program page states about who can apply: ``kind`` ("years", "citizenship",
+    "uchicago", "gpa", "major", "mentor"), the ``tag`` shown in "who can apply", the verbatim
+    ``quote`` it rests on and ``by`` ("code" or "ai")."""
+
+    kind: str
+    tag: str
+    quote: str
+    by: str
+
+
+@dataclass(frozen=True)
+class PageReading:
+    """What re-reading an item's own page (``url``, on ``checked``) showed (``atelier.confirm``).
+    ``deadline`` is the application deadline the page states, with its verbatim ``deadline_quote``
+    (``deadline_by``: "code" or "ai"); ``closed_quote`` is the sentence saying applications are
+    closed. ``first_year`` ("yes", "no" or "unclear") is read from ``facts`` and
+    ``first_year_quote`` is the quote that decides it. Facts always carry a quote found on the
+    page; nothing is recorded without one."""
+
+    checked: date
+    url: str
+    deadline: date | None = None
+    deadline_quote: str | None = None
+    deadline_by: str | None = None
+    closed_quote: str | None = None
+    first_year: str = "unclear"
+    first_year_quote: str | None = None
+    facts: tuple[Fact, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -207,7 +239,8 @@ class Contacts:
     ``lab_status`` ``LAB_FROM_PAGE`` or ``LAB_FROM_SEARCH``. ``page_url`` is the profile page
     read, ``page_read`` whether it was read successfully (so "nothing found" is real), ``title``
     their academic title as printed there, ``research_text`` whether the page describes
-    their research ("research interests", "her lab studies"), ``checked`` the day it was read."""
+    their research ("research interests", "her lab studies"), ``checked`` the day it was read,
+    ``lab_name`` the lab's name as its page titles it (never guessed; see ``atelier.labname``)."""
 
     email: str | None = None
     email_url: str | None = None
@@ -218,6 +251,7 @@ class Contacts:
     page_read: bool = False
     research_text: bool = False
     checked: date | None = None
+    lab_name: str | None = None
 
 
 @dataclass(frozen=True)
@@ -298,8 +332,9 @@ class Opportunity:
     Site-only fields, set when the site data is written (``atelier.recommend``) and never
     saved in the state: ``rec_level`` ("red": act this week, "yellow": worth a look, or None),
     ``rec_why`` (one-line reason), ``application`` (one of the user's chosen applications),
-    ``stage`` (its stage, e.g. "not started") and ``kit`` (the file name of its kit in
-    ``local/applications/``; never its contents).
+    ``stage`` (its stage, e.g. "not started"), ``kit`` (the file name of its kit in
+    ``local/applications/``; never its contents) and ``reading`` (the page re-read that
+    confirmed its deadline and eligibility, ``atelier.confirm``).
     """
 
     id: str
@@ -365,6 +400,7 @@ class Opportunity:
     opp_type: str | None = None
     apply_url: str | None = None
     apply_source: str | None = None
+    reading: PageReading | None = None
 
 
 def from_snapshot(

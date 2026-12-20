@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 from atelier.appointments import group
+from atelier.labname import clean_lab_name
 from atelier.models import LAB_FROM_SEARCH, Coverage, Enrichment, Opportunity
 from atelier.netguard import public_url
 from atelier.search_index import build_blob
@@ -86,6 +87,7 @@ def _item_json(item: Opportunity) -> dict[str, Any]:
     out["extras"] = extras_json(item.extras)
     out["link_status"] = dict(item.link_status)
     out["lab_url"] = lab_url(item)
+    out["lab_name"] = lab_name(item)
     found = item.contacts
     if (
         found is not None
@@ -115,6 +117,15 @@ def lab_url(item: Opportunity) -> str | None:
     return None
 
 
+def lab_name(item: Opportunity) -> str | None:
+    """The lab's clean name, only when it was read from the very link the page shows (a name
+    taken from a different link would name someone else's lab)."""
+    found = item.contacts
+    if found is None or not found.lab_url or found.lab_url != lab_url(item):
+        return None
+    return clean_lab_name(found.lab_name)
+
+
 def _coverage_json(row: Coverage) -> dict[str, Any]:
     return asdict(row)
 
@@ -142,8 +153,10 @@ def build_payload(
     now: datetime,
     health: list[str] | None = None,
     fit: dict[str, Any] | None = None,
+    ratings: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """``health``: feed-health items (e.g. pages waiting for `atelier unblock`), shown on the
+    """``ratings``: ``{item id: {score, why}}`` (``atelier.me.ratings.export_ratings``); every
+    item carries ``rating`` (that object, or null when unrated). ``health``: feed-health items (e.g. pages waiting for `atelier unblock`), shown on the
     Coverage tab apart from failures and warnings and never counted as issues. ``fit``: the
     You page's interests and exclusions (``atelier.fit.config_json``), left out when None."""
     payload: dict[str, Any] = {
@@ -156,6 +169,8 @@ def build_payload(
         "needs_check": [{"name": name, "url": url} for name, url in needs_check],
         "warnings": list(warnings),
     }
+    for item in payload["items"]:
+        item["rating"] = (ratings or {}).get(item["id"])
     if fit is not None:
         payload["fit"] = fit
     cleaned: dict[str, Any] = _clean(payload)
@@ -192,6 +207,7 @@ def write_site(
     now: datetime,
     health: list[str] | None = None,
     fit: dict[str, Any] | None = None,
+    ratings: dict[str, dict[str, Any]] | None = None,
 ) -> Path:
     """Write ``data.json`` and ``data.js`` into ``out_dir`` (copying the static UI there when
     it is not the repo's ``site/``) and return the path of ``index.html``.
@@ -222,6 +238,7 @@ def write_site(
         now=now,
         health=health or [],
         fit=fit,
+        ratings=ratings,
     )
     _atomic_write(
         out_dir / "data.json",

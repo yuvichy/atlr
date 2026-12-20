@@ -78,8 +78,8 @@ func siteColor(light: UInt32, dark: UInt32) -> NSColor {
     }
 }
 
-let paper = siteColor(light: 0xffffff, dark: 0x22201d)
-let ink = siteColor(light: 0x2b2b2b, dark: 0xe6e1d8)
+let paper = siteColor(light: 0xffffff, dark: 0x21201e)
+let ink = siteColor(light: 0x2b2b2b, dark: 0xe8e6e3)
 let ink3 = siteColor(light: 0x666666, dark: 0xa8a398)
 
 /// A calm built-in notice shown when the server cannot be reached. Native views, so it needs
@@ -157,6 +157,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var waitStarted = Date()
     private var retryDelay = firstRetryDelay
     private var retryWork: DispatchWorkItem?
+    private var pendingURL: URL?
+    private var statusItem: NSStatusItem!
+    private var quickAdd: QuickAddPanel!
+    private var notifier: DeadlineNotifier!
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = buildMenu()
@@ -196,10 +200,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         window.tabbingMode = .disallowed
         window.center()
         window.setFrameAutosaveName("AtelierMainWindow")  // restores and remembers size/position
-        window.makeKeyAndOrderFront(nil)
-        window.makeFirstResponder(webView)
+        // `open -g -a atlr --args --background` (a login job) starts in the menu bar only.
+        let background = CommandLine.arguments.contains("--background")
+        if background {
+            NSApp.setActivationPolicy(.accessory)
+        } else {
+            window.makeKeyAndOrderFront(nil)
+            window.makeFirstResponder(webView)
+        }
 
         load()
+        setUpMenuBarAndNotifications()
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
@@ -212,6 +223,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     }
 
     private func showWindow() {
+        NSApp.setActivationPolicy(.regular)  // the Dock icon is back while the window is open
+        if #available(macOS 14, *) { NSApp.activate() } else { NSApp.activate(ignoringOtherApps: true) }
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(offline.isHidden ? webView : offline.retry)
     }
@@ -219,7 +232,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     // MARK: loading and the server-down path
 
     private func load() {
-        webView.load(URLRequest(url: siteURL, cachePolicy: .reloadRevalidatingCacheData,
+        let url = pendingURL ?? siteURL  // a notification clicked while the site was down
+        pendingURL = nil
+        webView.load(URLRequest(url: url, cachePolicy: .reloadRevalidatingCacheData,
                                 timeoutInterval: 10))
     }
 
@@ -239,7 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func showWindowAction(_ sender: Any?) { showWindow() }
 
-    /// View > People … You (⌘1–⌘7): the page is the site URL's fragment; the site switches
+    /// View > People … You (⌘1–⌘8): the page is the site URL's fragment; the site switches
     /// tabs on hashchange (or reads the fragment when it loads), so no JavaScript bridge.
     @objc func showPage(_ sender: NSMenuItem) {
         guard let page = sender.representedObject as? String,
@@ -470,7 +485,75 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         completionHandler(target)
     }
 
+    // MARK: menu bar, notifications and quick add
+
+    private func setUpMenuBarAndNotifications() {
+        let api = SiteAPI(base: siteURL)
+
+        quickAdd = QuickAddPanel(api: api)
+        quickAdd.onSaved = { [weak self] in self?.webView.reload() }  // shows the new entry
+        quickAdd.onClosed = { [weak self] in
+            if let self, !self.window.isVisible { NSApp.hide(nil) }  // focus goes back
+        }
+        let hotKeyWorks = GlobalHotKey.register { [weak self] in
+            Task { @MainActor in self?.quickAdd.toggle() }
+        }
+
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+        if let button = statusItem.button {
+            let image = NSImage(systemSymbolName: "checklist", accessibilityDescription: "atlr")
+            image?.isTemplate = true  // monochrome, follows the menu bar's light and dark
+            button.image = image
+            button.setAccessibilityLabel("atlr")
+            button.toolTip = "atlr"
+        }
+        let menu = NSMenu()
+        let add = NSMenuItem(title: "Quick add…", action: #selector(showQuickAdd(_:)),
+                             keyEquivalent: hotKeyWorks ? " " : "")
+        add.keyEquivalentModifierMask = [.control, .option]  // shown as ⌃⌥Space
+        add.target = self
+        menu.addItem(add)
+        let open = NSMenuItem(title: "Open atlr", action: #selector(showWindowAction(_:)),
+                              keyEquivalent: "")
+        open.target = self
+        menu.addItem(open)
+        if !hotKeyWorks {
+            let note = NSMenuItem(title: "Shortcut ⌃⌥Space is taken by another app", action: nil,
+                                  keyEquivalent: "")
+            note.isEnabled = false
+            menu.addItem(.separator())
+            menu.addItem(note)
+        }
+        menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Quit atlr", action: #selector(NSApplication.terminate(_:)),
+                                keyEquivalent: ""))
+        statusItem.menu = menu
+
+        notifier = DeadlineNotifier(api: api)
+        notifier.onOpen = { [weak self] id in self?.openItem(id) }
+        notifier.start()
+    }
+
+    @objc func showQuickAdd(_ sender: Any?) { quickAdd.toggle() }
+
+    /// A clicked notification: bring atlr up on that item (the site reads "#item=<id>").
+    private func openItem(_ id: String) {
+        guard let url = itemURL(id, base: siteURL) else { return }
+        showWindow()
+        if !offline.isHidden {
+            pendingURL = url
+            return retry(nil)
+        }
+        webView.load(URLRequest(url: url))
+    }
+
     // MARK: NSWindowDelegate
+
+    /// Closing the window leaves atlr running in the menu bar (no Dock icon) so the deadline
+    /// notifications keep coming; Quit is in the menu-bar menu and ⌘Q.
+    func windowWillClose(_ notification: Notification) {
+        NSApp.setActivationPolicy(.accessory)
+    }
 
     func windowDidBecomeKey(_ notification: Notification) {
         if offline.isHidden { window.makeFirstResponder(webView) }
@@ -528,7 +611,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             item("Delete", #selector(NSText.delete(_:)), ""),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
         ]))
-        let pages = [("People", "people"), ("To do", "deadlines"), ("Starred", "starred"), ("Status", "status"), ("New", "new"), ("Coverage", "coverage"), ("You", "you")]
+        let pages = [("People", "people"), ("To do", "todo"), ("Opportunities", "deadlines"), ("Starred", "starred"), ("Status", "status"), ("New", "new"), ("Coverage", "coverage"), ("You", "you")]
         let pageItems: [NSMenuItem] = pages.enumerated().map { i, page in
             let (title, fragment) = page
             let it = item(title, #selector(showPage(_:)), "\(i + 1)", target: self)

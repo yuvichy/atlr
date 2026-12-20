@@ -316,6 +316,8 @@ class Opportunity:
     person's own pages. ``research_active`` (``atelier.researchers``): True with
     ``research_evidence`` (short reasons) when a research signal fired, False only when every
     check answered and none fired, None when unknown (never hidden).
+    ``speakers`` (talks only; ``atelier.collectors.talks``): the display names of the swept
+    people who speak at this event; when set, only they get the talk in their connections.
 
     Opportunity-catalogue fields (``atelier.catalogue``, the AISafety.com feed; None/False on
     everything else, so the site degrades gracefully): ``category`` (one of
@@ -381,6 +383,7 @@ class Opportunity:
     contacts: Contacts | None = None
     research_active: bool | None = None
     research_evidence: tuple[str, ...] = ()
+    speakers: tuple[str, ...] = ()
     category: str | None = None
     organisation: str | None = None
     description: str | None = None

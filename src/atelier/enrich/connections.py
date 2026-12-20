@@ -11,7 +11,9 @@ input order).
 * talks: active EVENT items whose title or evidence quote contains the professor's full
   display name as whole words, exact after normalisation (accents stripped, casefolded,
   punctuation as spaces; the ``normalized_name`` key or the full token sequence). Names of one
-  token and names shared by two swept people never match.
+  token and names shared by two swept people never match. An event that names its
+  ``speakers`` (a talk from ``atelier.collectors.talks``) goes to those people only, by the
+  same name key, never to others named in its text (hosts, labs).
 * funding routes: active FUNDING and POSITION items whose casefolded fields overlap the
   professor's areas (fields and tags), or that are ``general``; at most ``MAX_ROUTES``, highest
   fit score first, ties by id.
@@ -93,14 +95,21 @@ def _collaborators(
 
 def _talks(labs: list[Opportunity], events: list[Opportunity]) -> dict[str, tuple[str, ...]]:
     count = Counter(normalized_name(_name(p)) for p in labs)
-    texts = [(e.id, f" {_tokens(f'{e.title} {e.evidence_quote or ""}')} ") for e in events]
+    texts = [
+        (e.id, f" {_tokens(f'{e.title} {e.evidence_quote or ""}')} ")
+        for e in events
+        if not e.speakers
+    ]
+    spoken = [(e.id, {normalized_name(s) for s in e.speakers}) for e in events if e.speakers]
     out: dict[str, tuple[str, ...]] = {}
     for person in labs:
         key = normalized_name(_name(person))
         names = {n for n in (key, _tokens(_name(person))) if len(n.split()) > 1}
         if count[key] > 1:
             names = set()
-        out[person.id] = tuple(sorted({e for e, text in texts for n in names if f" {n} " in text}))
+        found = {e for e, text in texts for n in names if f" {n} " in text}
+        found |= {e for e, keys in spoken if key in keys and names}
+        out[person.id] = tuple(sorted(found))
     return out
 
 
@@ -142,3 +151,18 @@ def apply_connections(
         )
         out.append(replace(item, extras=extras))
     return out
+
+
+def link_talks(items: list[Opportunity]) -> list[Opportunity]:
+    """Set only ``extras.talks`` on every LAB item, from the active EVENT items (status must be
+    current): used after carry-over and by the light refresh, where the other connections are
+    not recomputed. Same order; other items are returned unchanged."""
+    labs = [i for i in items if i.type is OppType.LAB]
+    events = [i for i in items if i.type is OppType.EVENT and i.status is Status.ACTIVE]
+    talks = _talks(labs, events)
+    return [
+        replace(i, extras=replace(i.extras or Enrichment(), talks=talks[i.id]))
+        if i.type is OppType.LAB
+        else i
+        for i in items
+    ]

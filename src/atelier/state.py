@@ -439,7 +439,7 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
             value = contacts_from_json(value)
         elif f.name == "research_active":
             value = _opt_bool(value, f.name)
-        elif f.name == "research_evidence":
+        elif f.name in ("research_evidence", "speakers"):
             value = _str_tuple(value, f.name)
         elif f.name == "application":
             value = _flag(value, f.name)

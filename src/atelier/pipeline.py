@@ -27,11 +27,14 @@ write the site):
    were first given their own page from its links, ``link_own_pages``), ``rank``,
    ``profile_people``, ``write_one_liners`` (the table's "what they work on" line, cached by
    summary hash), enrichment (OpenAlex author stats,
-   NSF/NIH grants, connections, digest, prestige; rebuilt every run), ``rank`` again;
+   NSF/NIH grants, upcoming talks by swept people from the UChicago events calendar
+   (``collectors.talks``; ``[feeds] uchicago_events`` in the catalogue), connections, digest,
+   prestige; rebuilt every run), ``rank`` again;
 3. ``carry_over`` (with ``unavailable`` = configured sources that failed, were skipped or were
    not run this run, so their items are kept rather than dropped), then ``hide_unchecked``
    (carried OpenAlex-only people without a faculty check are hidden unless tracked);
-4. ``apply_placeholders``, 5. ``rank``, 6. ``apply_status``;
+4. ``apply_placeholders``, 5. ``rank``, 6. ``apply_status``, then past and no-longer-listed
+   talks dropped (``prune_talks``) and talks linked to their speakers again (``link_talks``);
 7. the weekly link check (``atelier.links``: only due links, own budget, cached in
    ``data/links.json``; skipped when ``Env.links`` is None);
 8. ``save_state``, ``save_profiles``, ``write_site``; the state keeps the collectors' URLs and
@@ -43,7 +46,8 @@ write the site):
    faculty directory read), so an offline run leaves the next full run due.
 
 The light refresh re-reads only the public program pages (``collect_public``: no OpenAlex, no
-directories, no AI) and the local catalogue (edits show at once; no page check), updates the deadlines of items it finds again, adds new ones, recomputes
+directories, no AI), the local catalogue (edits show at once; no page check) and the UChicago
+events calendar (talks replaced by a successful read, ``merge_talks``), updates the deadlines of items it finds again, adds new ones, recomputes
 placeholders and status, runs the link check (so links are re-checked about weekly between
 full runs) and regenerates the site. A profile backfill applies cached link results only.
 
@@ -143,6 +147,9 @@ from atelier.collectors.public import (
 )
 from atelier.collectors.reporter import SOURCE as REPORTER_SOURCE
 from atelier.collectors.reporter import by_department, collect_reporter
+from atelier.collectors.talks import HOME as TALKS_HOME
+from atelier.collectors.talks import SOURCE as TALKS_SOURCE
+from atelier.collectors.talks import collect_talks, merge_talks, prune_talks
 from atelier.confirm import (
     DEFAULT_BUDGET as CONFIRM_BUDGET,
 )
@@ -155,7 +162,7 @@ from atelier.confirm import (
 from atelier.confirm import apply_readings, confirm_pages, load_readings, save_readings
 from atelier.dedupe import fold_cycles, fold_into_catalogue
 from atelier.enrich import labcrawl
-from atelier.enrich.connections import apply_connections
+from atelier.enrich.connections import apply_connections, link_talks
 from atelier.enrich.contacts import CONTACTS_FILE, load_contacts, read_contacts, save_contacts
 from atelier.enrich.digest import LABEL as DIGEST_LABEL
 from atelier.enrich.digest import digest_people
@@ -281,6 +288,7 @@ FULL_STEPS = (
     "enrich: one-liners",
     "enrich: OpenAlex author stats",
     "enrich: NSF/NIH grants",
+    "collect: UChicago talks",
     "enrich: connections",
     "enrich: digest",
     "enrich: prestige",
@@ -297,6 +305,7 @@ FULL_STEPS = (
 LIGHT_STEPS = (
     "light: re-check program pages",
     "light: opportunity catalogue",
+    "light: UChicago talks",
     "light: update deadlines",
     "placeholders",
     "rank",
@@ -836,6 +845,7 @@ class _Run:
     hidden: list[Hidden] = field(default_factory=list)
     seen: list[InboxMessage] = field(default_factory=list)
     rate_limited: bool = False
+    talks_feed: bool = False  # ``[feeds] uchicago_events`` in the catalogue
     browser: BrowserPages | None = None
     people_merges: list[Merge] = field(default_factory=list)  # ``dedupe_people`` this run
     people_groups: dict[str, list[Opportunity]] = field(default_factory=dict)  # survivor: originals
@@ -1251,6 +1261,7 @@ def _collect_feeds(run: _Run, catalogue: Catalogue | None) -> None:
     """The AISafety.com feeds (``[feeds] aisafety = true`` in the catalogue): each feed is its
     own source, so a failed one has its items carried over."""
     run.step(FULL_STEPS[11])
+    run.talks_feed = catalogue is not None and catalogue.talks_feed
     if catalogue is None or not catalogue.aisafety_feed:
         return
     nothing: tuple[list[Opportunity], list[str], list[Coverage]] = ([], [], [])
@@ -1267,6 +1278,29 @@ def _collect_feeds(run: _Run, catalogue: Catalogue | None) -> None:
     _add(run.failed, *failed)
     run.unavailable.update(failed)
     run.coverage += coverage
+
+
+def _collect_talks(run: _Run) -> None:
+    """Upcoming talks by the swept people from the UChicago events calendar
+    (``collectors.talks``; ``[feeds] uchicago_events = true`` in the catalogue). A failed read
+    keeps last run's talks (carried over as an unavailable source)."""
+    run.step(FULL_STEPS[20])
+    if not run.talks_feed:
+        return
+    people = [i for i in run.items if i.type is OppType.LAB]
+    nothing: tuple[list[Opportunity], Coverage | None] = ([], None)
+    (found, coverage), _ = _guard(
+        TALKS_SOURCE,
+        lambda: collect_talks(run.page, people, run.env.today),
+        nothing,
+        run.failed,
+        run.warnings,
+    )
+    if coverage is None:  # the read failed
+        run.unavailable.add(TALKS_SOURCE)
+        coverage = Coverage(TALKS_SOURCE, TALKS_HOME, "failed", 0, "calendar feed not read")
+    run.items += found
+    run.coverage.append(coverage)
 
 
 def _count_people(run: _Run, source: Source, found: list[Opportunity]) -> None:
@@ -1546,7 +1580,9 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[20])
+    _collect_talks(run)
+
+    run.step(FULL_STEPS[21])
     # Connections read item status (upcoming talks, open programs): compute it first; the
     # final status is recomputed after carry-over.
     items = run.items
@@ -1558,7 +1594,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[21])
+    run.step(FULL_STEPS[22])
     items, before = run.items, cache
     (run.items, cache), _ = _guard(
         "Digest",
@@ -1576,7 +1612,7 @@ def _enrich(run: _Run, cache: ProfileCache, budget: int) -> ProfileCache:
         run.warnings,
     )
 
-    run.step(FULL_STEPS[22])
+    run.step(FULL_STEPS[23])
     items = run.items
     run.items, _ = _guard(
         "Prestige", lambda: apply_prestige(items), items, run.failed, run.warnings
@@ -1616,7 +1652,7 @@ def _contacts_step(
 
 
 def _contacts(run: _Run) -> None:
-    run.step(FULL_STEPS[23])
+    run.step(FULL_STEPS[24])
     items = run.items
     run.items, _ = _guard(
         "Contacts",
@@ -1756,7 +1792,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     _contacts(run)
     _dedupe_people(run, previous, last=True)
     _thin_people(run)
-    run.step(FULL_STEPS[24])
+    run.step(FULL_STEPS[25])
     run.items = rank(run.items, profile)
     _ai_unavailable(run)
 
@@ -1768,7 +1804,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             "be read, so the next scheduled run will try a full sweep again"
         )
 
-    run.step(FULL_STEPS[25])
+    run.step(FULL_STEPS[26])
     unavailable = run.unavailable | run.unread | set(run.failed)
     items = carry_over(
         previous,
@@ -1789,20 +1825,22 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     summary = _hidden_summary(hidden, items)
     if summary:
         run.warnings.append(summary)
-    run.step(FULL_STEPS[26])
-    items = apply_placeholders(items, today)
     run.step(FULL_STEPS[27])
-    items = rank(items, profile)
+    items = apply_placeholders(items, today)
     run.step(FULL_STEPS[28])
-    items = apply_status(items, today)
+    items = rank(items, profile)
     run.step(FULL_STEPS[29])
+    # Talks are linked again now that carry-over and status are final: past and unlisted
+    # talks are dropped, and talks kept from a failed read still reach their speakers.
+    items = link_talks(prune_talks(apply_status(items, today), today))
+    run.step(FULL_STEPS[30])
     _check_links(paths, env, items, run.failed, run.warnings)
 
-    run.step(FULL_STEPS[30])
+    run.step(FULL_STEPS[31])
     save_state(paths.state, items)
     save_profiles(paths.profiles, cache)
     _save_hidden(paths, hidden, items, today, run.warnings, run.failed)
-    run.step(FULL_STEPS[31])
+    run.step(FULL_STEPS[32])
     needs_check = [
         (s.name, s.url) for s in sources if s.kind is not OppType.LAB and s.name in run.unread
     ]
@@ -1914,6 +1952,21 @@ def run_light(paths: Paths, env: Env) -> Path:
         fresh = catalogue_items(catalogue, today, changed=changed) + fresh
 
     env.log(LIGHT_STEPS[2])
+    talks: list[Opportunity] | None = None  # None: not read (switched off or failed)
+    if catalogue is not None and catalogue.talks_feed:
+        people = [i for i in previous if i.type is OppType.LAB]
+        fetcher = Fetcher(env.client, env.delay, sleep=env.sleep)
+        no_talks: tuple[list[Opportunity], Coverage | None] = ([], None)
+        (found_talks, coverage), _ = _guard(
+            TALKS_SOURCE,
+            lambda: collect_talks(fetcher.text, people, today),
+            no_talks,
+            failed,
+            warnings,
+        )
+        talks = found_talks if coverage is not None else None
+
+    env.log(LIGHT_STEPS[3])
     merged = merge_duplicates(fresh, listing_urls=_listing_urls(sources), today=today)
     merged, _ = fold_into_catalogue(merged, today=today, listing_urls=_listing_urls(sources))
     merged, _ = fold_cycles(merged, today=today)
@@ -1929,6 +1982,8 @@ def run_light(paths: Paths, env: Env) -> Path:
             item = replace(item, status=Status.DISMISSED)
         items.append(item)
     items += [replace(f, new=True) for f in found.values()]
+    if talks is not None:
+        items = merge_talks(items, talks, dismissed=dismissed)
     # State written before the faculty check existed: hide its unchecked OpenAlex-only people.
     items, hidden = hide_unchecked(
         items,
@@ -1937,19 +1992,19 @@ def run_light(paths: Paths, env: Env) -> Path:
         today=today,
     )
 
-    env.log(LIGHT_STEPS[3])
-    items = apply_placeholders(items, today)
     env.log(LIGHT_STEPS[4])
-    items = rank(items, profile)
+    items = apply_placeholders(items, today)
     env.log(LIGHT_STEPS[5])
-    items = apply_status(items, today)
+    items = rank(items, profile)
     env.log(LIGHT_STEPS[6])
-    _check_links(paths, env, items, failed, warnings)
+    items = link_talks(prune_talks(apply_status(items, today), today))
     env.log(LIGHT_STEPS[7])
+    _check_links(paths, env, items, failed, warnings)
+    env.log(LIGHT_STEPS[8])
     save_state(paths.state, items)
     if hidden:
         _save_hidden(paths, hidden, items, today, warnings, failed)
-    env.log(LIGHT_STEPS[8])
+    env.log(LIGHT_STEPS[9])
     saved: list[str] = []
     last = load_last_run(paths.last_run, today=today, warnings=saved)
     when = f"last full sweep {last.full.isoformat()}" if last and last.full else "no full run yet"
@@ -2272,7 +2327,7 @@ def run_contacts(paths: Paths, env: Env, *, budget: int | None = None) -> Path:
         config = replace(config, budget=budget)
     items = load_state(paths.state, today=env.today, warnings=warnings)
     fetcher = Fetcher(env.client, env.delay, sleep=env.sleep)
-    env.log(FULL_STEPS[23])
+    env.log(FULL_STEPS[24])
     items = _contacts_step(paths, env, fetcher, config, items, warnings, openalex_ok=True)
     env.log("save state")
     save_state(paths.state, items)

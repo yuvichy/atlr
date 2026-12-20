@@ -130,6 +130,7 @@ RECORD_KEYS = frozenset(
         "due",
         "moved_from",
         "mine",
+        "mine_fit",
         "mine_why",
         "mine_at",
     }
@@ -321,6 +322,13 @@ def _record(
         or not 0 <= raw["mine"] <= 3
     ):
         raise ValueError("your rating is not 0 to 3")
+    # v9: your rating is on the fit's 1 to 5 scale; ``mine`` (0 to 3) is what older pages saved
+    if "mine_fit" in raw and (
+        isinstance(raw["mine_fit"], bool)
+        or not isinstance(raw["mine_fit"], int)
+        or not 1 <= raw["mine_fit"] <= 5
+    ):
+        raise ValueError("your rating is not 1 to 5")
     if "mine_why" in raw:
         _text(raw["mine_why"], LIMITS["mine_why"], "rating reason")
     if raw.get("mine_at") is not None:

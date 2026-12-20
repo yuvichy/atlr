@@ -1,8 +1,9 @@
-"""Your corrections: the rating you set on a row (``mine`` in the tracking state, 0 to 3, with an
-optional short reason) beats the AI's at once in the page. Here they also teach the next run:
+"""Your corrections: the rating you set on a row (``mine_fit`` in the tracking state, 1 to 5 like
+the fit, with an optional short reason; ``mine``, 0 to 3, from before v9 counts as 1, 2, 4 or 5)
+beats the AI's at once in the page. Here they also teach the next run:
 
 * ``examples_block``: the newest corrections as examples for the rating prompt ("the student
-  rated X 3 because ..."), so the model learns what you mean;
+  rated X 5 of 5 because ..."), so the model learns what you mean;
 * ``build_correction_prompt`` / ``parse_correction_items``: one call that reads the corrections
   and proposes edits to the interests and exclusions, as *pending* suggestions the user must
   approve. A suggestion needs a quote from the corrections or the rated item's own words, like
@@ -27,12 +28,14 @@ MAX_REASON = 200
 MAX_NAME = 80
 
 Line = tuple["Correction", Person, int | None]
+# a rating saved before v9 (``mine``: 0 not a fit ... 3 strong) on the 1 to 5 scale
+LEGACY_FIT = (1, 2, 4, 5)
 
 
 @dataclass(frozen=True)
 class Correction:
     id: str
-    score: int
+    score: int  # 1 to 5
     why: str
     at: str
 
@@ -49,13 +52,22 @@ def read_corrections(path: Path) -> list[Correction]:
     for pid, rec in items.items() if isinstance(items, dict) else []:
         if not isinstance(rec, dict):
             continue
-        score, why, at = rec.get("mine"), rec.get("mine_why", ""), rec.get("mine_at", "")
-        if isinstance(score, bool) or not isinstance(score, int) or not 0 <= score <= 3:
+        score = _fit(rec.get("mine_fit"), 1, 5)
+        if score is None:
+            old = _fit(rec.get("mine"), 0, 3)
+            score = None if old is None else LEGACY_FIT[old]
+        why, at = rec.get("mine_why", ""), rec.get("mine_at", "")
+        if score is None:
             continue
         if not isinstance(why, str) or not isinstance(at, str):
             continue
         out.append(Correction(str(pid), score, squash(redact(why))[:MAX_REASON], at))
     return sorted(out, key=lambda c: (c.at, c.id), reverse=True)
+
+
+def _fit(value: object, low: int, high: int) -> int | None:
+    ok = isinstance(value, int) and not isinstance(value, bool) and low <= value <= high
+    return value if ok and isinstance(value, int) else None
 
 
 def _name(person: Person) -> str:
@@ -64,11 +76,11 @@ def _name(person: Person) -> str:
 
 
 def _line(c: Correction, person: Person, ai: int | None) -> str:
-    said = f" (the AI said {ai})" if ai is not None else ""
+    said = f" (the AI said {ai} of 3)" if ai is not None else ""
     topics = person.data.get("topics") or person.data.get("fields") or []
     about = f" [{squash(redact(', '.join(map(str, topics))))[: MAX_NAME * 2]}]" if topics else ""
     why = f'because "{squash(redact(c.why))[:MAX_REASON]}"' if c.why else "(no reason given)"
-    return f"{json.dumps(_name(person), ensure_ascii=False)}{about}: the student rated {c.score}{said} {why}"
+    return f"{json.dumps(_name(person), ensure_ascii=False)}{about}: the student rated {c.score} of 5{said} {why}"
 
 
 def lines_for(
@@ -99,13 +111,14 @@ def examples_block(
 
 # -- suggested profile edits ----------------------------------------------------------------
 
-RULES = f"""A student corrected the ratings a program gave their entries (3 strong fit ... 0 not a
-fit). Say what the corrections reveal about what they are drawn to or want to avoid, as edits
-to the interests and exclusions below, so future ratings and the table order improve.
+RULES = f"""A student corrected the ratings a program gave their entries (the student's are 5 core
+... 1 off-topic; the program's own are 3 strong fit ... 0 not a fit). Say what the corrections
+reveal about what they are drawn to or want to avoid, as edits to the interests and exclusions
+below, so future ratings and the table order improve.
 - add_interest: a research area or topic the corrections favour that is not in the interests
   below (kind "area", or an adjacent "extension"). A topic the student rated high.
 - remove_interest: a listed term the corrections contradict.
-- add_exclusion: a topic they rated 0 and want to avoid.
+- add_exclusion: a topic they rated 1 and want to avoid.
 - Every item needs a verbatim quote from the correction lines (a reason, or the entry's name or
   topics). If you cannot quote it, leave it out. At most {MAX_ITEMS} items; no padding. Propose
   only what several corrections or one clear reason support."""

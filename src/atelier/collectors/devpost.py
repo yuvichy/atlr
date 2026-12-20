@@ -18,6 +18,7 @@ from dataclasses import replace
 from datetime import date
 from html import unescape
 from typing import Any
+from urllib.parse import urlsplit
 
 from atelier.collectors.fetch import Fetcher
 from atelier.collectors.public import Source
@@ -72,12 +73,16 @@ def _item(entry: dict[str, Any], source: Source, today: date) -> Opportunity | N
     title, url = entry.get("title"), entry.get("url")
     if not isinstance(title, str) or not title.strip() or not isinstance(url, str):
         return None
-    if not url.startswith("https://") or "devpost.com" not in url.split("/")[2]:
+    host = (urlsplit(url).hostname or "").lower()
+    if not url.startswith("https://") or not (
+        host == "devpost.com" or host.endswith(".devpost.com")
+    ):
         return None  # only Devpost's own pages are linked
     period = entry.get("submission_period_dates")
     period = period if isinstance(period, str) else ""
     end = submission_end(period)
-    place = (entry.get("displayed_location") or {}).get("location")
+    located = entry.get("displayed_location")
+    place = located.get("location") if isinstance(located, dict) else None
     themes = tuple(
         t["name"].strip().lower()
         for t in entry.get("themes") or []

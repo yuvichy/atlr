@@ -56,6 +56,7 @@ from atelier.collectors.browser import (
 )
 from atelier.collectors.discovery import Runner, default_runner
 from atelier.collectors.fetch import USER_AGENT
+from atelier.collectors.fetch import make_client as page_client
 from atelier.collectors.openalex import load_api_key
 from atelier.collectors.openalex import make_client as openalex_client
 from atelier.collectors.public import load_sources
@@ -131,6 +132,7 @@ def real_env(args: argparse.Namespace) -> Env:
         openalex_keyed=key is not None,
         setup_warnings=warnings,
         browser=_browser(args, root),
+        fresh_client=page_client,
     )
 
 

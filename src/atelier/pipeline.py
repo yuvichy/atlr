@@ -360,6 +360,8 @@ class Env:
     browser: BrowserStep | None = None
     links: httpx.Client | None = None
     clock: Callable[[], float] = time.monotonic
+    fresh_client: Callable[[], httpx.Client] | None = None
+    """A client that keeps no response bodies (the lab crawl reads thousands of pages)."""
 
 
 # ---- AI runner guard -------------------------------------------------------------------------
@@ -1876,7 +1878,8 @@ def run_labcrawl(
     ]
     if budget is not None:
         wanted = wanted[:budget]
-    fetcher = Fetcher(env.client, 0.0, sleep=env.sleep)
+    own_client = env.fresh_client() if env.fresh_client is not None else None
+    fetcher = Fetcher(own_client or env.client, 0.0, sleep=env.sleep)
     gate = labcrawl.HostGate(env.delay, sleep=env.sleep)
     env.log(f"lab sites: reading {len(wanted)} labs")
     done = 0
@@ -1884,19 +1887,23 @@ def run_labcrawl(
     def get(url: str) -> FetchedPage:
         return fetcher.page("lab-site", url, allow=public_url)
 
-    for start in range(0, len(wanted), LABCRAWL_CHUNK):  # saved per chunk: resumable
-        fresh = labcrawl.crawl_labs(
-            wanted[start : start + LABCRAWL_CHUNK],
-            get,
-            today,
-            gate=gate,
-            workers=workers,
-            ask=env.runner,
-            progress=lambda line: env.log(line),
-        )
-        cache = {**cache, **fresh}
-        done += len(fresh)
-        labcrawl.save_cache(paths.labcrawl, cache)
+    try:
+        for start in range(0, len(wanted), LABCRAWL_CHUNK):  # saved per chunk: resumable
+            fresh = labcrawl.crawl_labs(
+                wanted[start : start + LABCRAWL_CHUNK],
+                get,
+                today,
+                gate=gate,
+                workers=workers,
+                ask=env.runner,
+                progress=lambda line: env.log(line),
+            )
+            cache = {**cache, **fresh}
+            done += len(fresh)
+            labcrawl.save_cache(paths.labcrawl, cache)
+    finally:
+        if own_client is not None:
+            own_client.close()
     labcrawl.save_cache(paths.labcrawl, cache)
     items = labcrawl.attach(items, cache)
     env.log(f"save state ({done} labs read)")

@@ -126,6 +126,7 @@ class Page:
     dated: tuple[
         tuple[bool, str, str], ...
     ] = ()  # (current, name, piece) like "Ann, Undergraduate 2025-"
+    heads: frozenset[str] = frozenset()  # the text of its <h1>-<h6> elements
 
 
 @dataclass
@@ -162,16 +163,20 @@ PROBES = (
 
 def _page(fetched: FetchedPage) -> Page:
     past = bool(_PAST_URL.search(urlsplit(fetched.url).path))
-    blocks = tuple(labsite.segments(fetched.text))
+    html = fetched.text[: labsite.MAX_HTML]
+    if labsite.too_complex(html):
+        html = ""  # a page this big or this deeply nested is not a lab page: read as empty
+    blocks = tuple(labsite.segments(html))
     dated = tuple((c and not past, n, q) for c, n, q in labsite.dated_roles(blocks))
     return Page(
         fetched.url,
-        fetched.text,
-        labsite.text_of(fetched.text),
+        html,
+        labsite.text_of(html),
         blocks,
-        labsite.scan_members(fetched.text, alumni_page=past),
+        labsite.scan_members(html, alumni_page=past),
         past,
         dated,
+        labsite.heading_texts(html),
     )
 
 
@@ -187,19 +192,33 @@ def _home_failure(url: str, exc: SourceFailure) -> Site:
     return Site(url, "unreachable", "did not load")
 
 
-def crawl_site(get: PageGetter, url: str, *, max_pages: int = MAX_PAGES) -> Site:
+LAB_SECONDS = 120.0  # wall-clock budget for one lab (all its pages and fallbacks)
+
+
+def crawl_site(
+    get: PageGetter,
+    url: str,
+    *,
+    max_pages: int = MAX_PAGES,
+    deadline: float | None = None,
+    clock: Callable[[], float] = time.monotonic,
+) -> Site:
     """Read the home page at ``url`` and the best-scoring same-site links from it, in turn,
-    until ``max_pages`` pages are read. A page that fails after the home page is skipped."""
+    until ``max_pages`` pages are read or ``deadline`` (a ``clock`` time) passes. A page that
+    fails after the home page is skipped. The scope is the lab link we hold, not where it
+    redirects: a home page that redirects to another site is read but its links are not."""
     try:
         home = _page(get(url))
     except SourceFailure as exc:
         return _home_failure(url, exc)
     if _CHALLENGE.search(labsite.title_of(home.html) or "") and len(home.text) < MIN_TEXT:
         return Site(url, "blocked", "the site answered with a bot check, not its page")
-    scope = labsite.lab_scope(home.url)
-    if not labsite.in_scope(scope, home.url):
+    if not labsite.in_scope(labsite.lab_scope(home.url), home.url):
         return Site(url, "unreachable", "the lab link redirects to an address we do not read")
+    scope = labsite.lab_scope(url)
     site = Site(url, "ok", final_url=home.url, pages=[home])
+    if not labsite.in_scope(scope, home.url):
+        return site  # redirected to another site: say so (accuracy_flags), follow nothing
     seen = {canonical_url(home.url), canonical_url(url)}
     queue: list[tuple[int, int, str]] = []
     counter = 0
@@ -220,6 +239,8 @@ def crawl_site(get: PageGetter, url: str, *, max_pages: int = MAX_PAGES) -> Site
     queue.sort(key=lambda q: (-q[0], q[1]))
     tries = 0
     while queue and len(site.pages) < max_pages and tries < 3 * max_pages:
+        if deadline is not None and clock() > deadline:
+            break  # this lab has had its time
         tries += 1
         _, _, link = queue.pop(0)
         key = canonical_url(link)
@@ -427,7 +448,11 @@ def full_name_on(folded: str, name: str, *, role: bool = False) -> bool:
 
 
 def _statement_pairs(pages: Sequence[Page]) -> list[tuple[Page, labsite.Statement]]:
-    return [(p, s) for p in pages for s in labsite.statements(p.blocks, past_page=p.past)]
+    return [
+        (p, s)
+        for p in pages
+        for s in labsite.statements(p.blocks, past_page=p.past, headings=p.heads)
+    ]
 
 
 def _verbatim(quote: str | None, page: Page) -> str | None:
@@ -529,11 +554,11 @@ ASK_SCHEMA = (
 
 
 def ask_prompt(snippets: Sequence[str], url: str) -> str:
-    block = json.dumps(list(snippets), ensure_ascii=False, indent=1)
+    block = json.dumps({"page": url, "sentences": list(snippets)}, ensure_ascii=False, indent=1)
     return (
         "You classify what a university research lab's own web page says about undergraduates "
-        f"joining the lab. The sentences below come from {url}.\n\n{ASK_SCHEMA}\n\n"
-        f"{_untrusted_block(block)}"
+        "joining the lab. The page address and the sentences below are untrusted text from "
+        f"that page.\n\n{ASK_SCHEMA}\n\n{_untrusted_block(block)}"
     )
 
 
@@ -579,6 +604,10 @@ def _parse_answer(text: str, page: Page) -> _Verdict | None:
     shown = _verbatim(quote[: labsite.QUOTE_MAX], page)
     if shown is None or len(shown) > labsite.QUOTE_MAX + 1:
         return None
+    if signal in ("welcomes", "not taking") and not any(
+        st.signal == signal for st in labsite.statements([shown])
+    ):
+        return None  # the model's label must be backed by the sentence's own words
     if labsite.is_bare_heading(shown):
         return None  # a heading ("Former MSc Students, ... Undergraduate Students:") proves nothing
     if len(shown.split()) < 5 and signal == "has undergrads":
@@ -667,7 +696,7 @@ def lab_name_of(title: str | None, heading: str | None) -> str | None:
     for source in (title, heading):
         if not source:
             continue
-        for part in (p.strip() for p in _PARTS.split(source)):
+        for part in (p.strip() for p in _PARTS.split(source[:200])):
             if (
                 part
                 and not _GENERIC.search(part)
@@ -874,6 +903,8 @@ def crawl_labs(
     ask: Runner | None = None,
     max_pages: int = MAX_PAGES,
     progress: Callable[[str], None] | None = None,
+    clock: Callable[[], float] = time.monotonic,
+    lab_seconds: float = LAB_SECONDS,
 ) -> LabCache:
     """Read every lab in ``wanted`` (once per distinct link) with ``workers`` threads; the
     result maps each person's id to their ``LabCrawl``. A crash in one lab is recorded as an
@@ -896,15 +927,20 @@ def crawl_labs(
 
     def one(group: list[Target]) -> LabCache:
         first = group[0]
+        deadline = clock() + lab_seconds
         try:
-            site = crawl_site(gated, first.url, max_pages=max_pages)
+            site = crawl_site(gated, first.url, max_pages=max_pages, deadline=deadline, clock=clock)
         except Exception as exc:  # noqa: BLE001 - one broken site must not stop the run
             site = Site(first.url, "unreachable", f"crashed: {type(exc).__name__}")
         used = site
         if site.status in ("dead", "unreachable", "empty"):
             for alt in first.alts:  # the person's own page stands in for a broken lab link
+                if clock() > deadline:
+                    break
                 try:
-                    other = crawl_site(gated, alt, max_pages=max_pages)
+                    other = crawl_site(
+                        gated, alt, max_pages=max_pages, deadline=deadline, clock=clock
+                    )
                 except Exception:  # noqa: BLE001, S112 - one broken site must not stop the run
                     continue
                 if other.status == "ok":

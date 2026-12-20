@@ -43,11 +43,28 @@ BLOCK_TAGS = (
 log = logging.getLogger(__name__)
 
 
+_HIDDEN_STYLE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.IGNORECASE)
+
+
+def drop_hidden(tree: LexborHTMLParser) -> None:
+    """Remove elements a browser would not show (``hidden``, ``aria-hidden="true"``,
+    ``display:none``, ``visibility:hidden``): text planted there is not on the page."""
+    for node in tree.css("[hidden],[aria-hidden],[style]"):
+        attrs = node.attributes
+        if (
+            "hidden" in attrs
+            or (attrs.get("aria-hidden") or "").strip().lower() == "true"
+            or _HIDDEN_STYLE.search(attrs.get("style") or "")
+        ):
+            node.decompose()
+
+
 def page_text(html: str) -> str:
     """Visible body text: scripts and styles removed, blocks separated by a space, inline
     markup joined as rendered, and all whitespace runs collapsed."""
     tree = LexborHTMLParser(html)
     tree.strip_tags(_NON_TEXT_TAGS, recursive=True)
+    drop_hidden(tree)
     for node in tree.css(BLOCK_TAGS):
         node.insert_before(" ")
         node.insert_after(" ")

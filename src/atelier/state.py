@@ -275,6 +275,13 @@ def lab_crawl_to_json(crawl: LabCrawl) -> dict[str, Any]:
     return out
 
 
+def _web_url(value: str, what: str) -> str:
+    """``value`` if it is an http(s) address: the site makes these into links."""
+    if urlsplit(value).scheme not in ("http", "https"):
+        raise ValueError(f"{what} is not an http(s) address")
+    return value
+
+
 def lab_crawl_from_json(raw: object) -> LabCrawl | None:
     """The lab crawl stored in ``raw`` (None for null). Raises KeyError/ValueError/TypeError
     when a required field is missing or has the wrong type or an unknown signal or status."""
@@ -290,13 +297,17 @@ def lab_crawl_from_json(raw: object) -> LabCrawl | None:
     if check not in LAB_CHECKS:
         raise ValueError(f"unknown lab check {check!r}")
     members = _opt_int(obj.get("members"), "lab crawl members")
+    lab_url = _web_url(_text(obj["lab_url"], "lab crawl url"), "lab crawl url")
+    source = _opt_text(obj.get("source_url"), "lab crawl source_url")
+    if source is not None:
+        _web_url(source, "lab crawl source_url")
     return LabCrawl(
-        lab_url=_text(obj["lab_url"], "lab crawl url"),
+        lab_url=lab_url,
         checked=date.fromisoformat(_text(obj["checked"], "lab crawl checked")),
         status=status,
         signal=signal,
         evidence=_opt_text(obj.get("evidence"), "lab crawl evidence"),
-        source_url=_opt_text(obj.get("source_url"), "lab crawl source_url"),
+        source_url=source,
         undergrads=_opt_int(obj.get("undergrads", 0), "lab crawl undergrads") or 0,
         alumni_undergrads=_opt_int(obj.get("alumni_undergrads", 0), "lab crawl alumni") or 0,
         members=members,

@@ -26,10 +26,14 @@ from urllib.parse import unquote, urldefrag, urljoin, urlsplit
 
 from selectolax.lexbor import LexborHTMLParser, LexborNode
 
-from atelier.collectors.fetch import BLOCK_TAGS, page_text
+from atelier.collectors.fetch import BLOCK_TAGS, drop_hidden, page_text
 from atelier.models import canonical_url
 
 QUOTE_MAX = 160
+BLOCK_MAX = 5000  # a longer block is cut: no real paragraph, and it bounds every regex
+MAX_HTML = 1_000_000  # bytes of a page we parse
+MAX_TAGS = 20_000  # more elements than this (or nested deeper) is not a lab page
+MAX_DEPTH = 300
 ABOUT_MAX = 240
 MAX_THEMES = 6
 
@@ -327,6 +331,11 @@ def is_bare_heading(quote: str) -> bool:
     return len(text.split()) <= 12 and bool(_FORMER_START.match(text)) and not text.endswith(".")
 
 
+_INVITING = re.compile(
+    r"\b(?:appl(?:y|ications?)|join|welcome\w*|invit\w+|seeking|looking|recruit\w*|accepting|"
+    r"open\s+to|interested|contact|e-?mail|host\w*|offers?)\b",
+    re.IGNORECASE,
+)
 _REU_HEAD = re.compile(
     r"\bREUs?\b|research experiences? for undergraduates|"
     r"undergraduate research (?:positions?|opportunit\w+|openings?|assistantships?)",
@@ -335,7 +344,11 @@ _REU_HEAD = re.compile(
 
 
 def statements(
-    blocks: Iterable[str], *, past_page: bool = False, year: int | None = None
+    blocks: Iterable[str],
+    *,
+    past_page: bool = False,
+    year: int | None = None,
+    headings: frozenset[str] = frozenset(),
 ) -> list[Statement]:
     """Every explicit sentence about undergraduates in ``blocks`` (the page's text one block
     at a time, see ``segments``), in page order, once each. A sentence that matches both a
@@ -347,7 +360,13 @@ def statements(
     seen: set[str] = set()
     pages = list(blocks)
     for i, text in enumerate(pages):
-        if len(text.split()) <= 8 and _REU_HEAD.search(text) and i + 1 < len(pages):
+        if (
+            text in headings  # a real <h1>-<h6>, not a bold line or a list item
+            and len(text.split()) <= 8
+            and _REU_HEAD.search(text)
+            and i + 1 < len(pages)
+            and _INVITING.search(pages[i + 1])
+        ):
             after = pages[i + 1]
             quote = f"{text.rstrip(':')} {after}"[: QUOTE_MAX + 1]
             quote = quote.rsplit(" ", 1)[0] if len(after.split()) >= 5 else ""
@@ -546,7 +565,7 @@ _NOT_NAME = frozenset(
     }
 )
 _TITLES = re.compile(r"^(?:dr|prof|professor|mr|ms|mrs|mx)\.?\s+", re.IGNORECASE)
-_NAME_END = re.compile(r"\s*(?:[,;|(\u2013\u2014:]|\s-\s|\s+is\s+|\s+was\s+)")
+_NAME_END = re.compile(r"\s{0,3}(?:[,;|(\u2013\u2014:]|\s-\s|\s{1,3}is\s{1,3}|\s{1,3}was\s{1,3})")
 _TOKEN = re.compile(r"[A-Z][\w'’.-]*$|[A-Z]\.$")
 _ITEM_TAGS = frozenset({"li", "tr", "p", "dd", "dt", "figcaption"})
 _CARD_CLASS = re.compile(r"member|person|people|profile|bio|student|card|team", re.IGNORECASE)
@@ -555,7 +574,7 @@ _CARD_CLASS = re.compile(r"member|person|people|profile|bio|student|card|team", 
 def name_of(text: str) -> str | None:
     """The person's name at the start of a list item ("Jane Q. Doe, BS student" -> "Jane Q.
     Doe"), None when the text does not start like a name."""
-    head = _NAME_END.split(_TITLES.sub("", text.strip()), maxsplit=1)[0].strip()
+    head = _NAME_END.split(_TITLES.sub("", text.strip()[:120]), maxsplit=1)[0].strip()
     tokens = head.split()
     if not 2 <= len(tokens) <= 4 or len(head) > 40:
         return None
@@ -701,7 +720,8 @@ _ROLE_LINE = re.compile(
 _GRAD_WORDS = re.compile(r"\b(?:ph\.?d\.?|graduate|masters?|postdoc\w*|doctoral)\b", re.IGNORECASE)
 _FORMER_LINE = re.compile(r"^(?:former|past|previous)\s+\w+\s*:", re.IGNORECASE)
 _UG_IN_PARENS = re.compile(
-    r"(?P<name>(?-i:[A-Z][\w'\u2019.-]*(?:\s+[A-Z][\w'\u2019.-]*){1,2}))\s*\([^)]*undergrad[^)]*\)",
+    r"(?P<name>(?-i:[A-Z][\w'\u2019.-]{0,30}(?:\s+[A-Z][\w'\u2019.-]{0,30}){1,2}))\s*"
+    r"\([^)]{0,80}undergrad[^)]{0,80}\)",
     re.IGNORECASE,
 )
 
@@ -724,6 +744,7 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
     listed under them (see ``MemberScan``)."""
     tree = LexborHTMLParser(html)
     tree.strip_tags(["script", "style", "noscript", "template", "nav", "footer"], recursive=True)
+    drop_hidden(tree)
     scan = MemberScan()
     stack: list[tuple[int, str]] = []
     seen: dict[str, set[str]] = {"ug": set(), "alumni": set(), "members": set()}
@@ -864,7 +885,8 @@ _BIO_UG = re.compile(
 )
 
 _DATED = re.compile(
-    r"(?P<name>(?:[A-Z][\w'\u2019-]+|[A-Z]\.)(?: (?:[A-Z][\w'\u2019-]+|[A-Z]\.)){1,3}),\s+(?:[A-Z][\w.&-]*\s+){0,2}"
+    r"(?P<name>(?:[A-Z][\w'\u2019-]{1,30}|[A-Z]\.)(?: (?:[A-Z][\w'\u2019-]{1,30}|[A-Z]\.)){1,3}),\s+"
+    r"(?:[A-Z][\w.&-]{0,30}\s+){0,2}"
     r"(?i:undergrad(?:uate)?|REU(?:\s+student)?)(?:\s+student)?\s+(?P<y1>20\d\d)"
     r"(?:\s*[-\u2013]\s*(?P<y2>20\d\d|[Pp]resent))?"
 )
@@ -885,7 +907,8 @@ def dated_roles(blocks: Iterable[str], *, year: int | None = None) -> list[tuple
     block. Only dated pieces are read, so an undated name is left to ``scan_members``."""
     this_year = year if year is not None else date.today().year
     out: list[tuple[bool, str, str]] = []
-    for text in blocks:
+    for block in blocks:
+        text = block[:BLOCK_MAX]
         for m in _DATED.finditer(text):
             end = m.group("y2") or m.group("y1")
             current = end.lower() == "present" or int(end) >= this_year
@@ -984,12 +1007,13 @@ def segments(html: str) -> list[str]:
     blocks."""
     tree = LexborHTMLParser(html)
     tree.strip_tags(["script", "style", "noscript", "template"], recursive=True)
+    drop_hidden(tree)
     for node in tree.css(BLOCK_TAGS):
         node.insert_before("\n")
         node.insert_after("\n")
     body = tree.body
     raw = body.text() if body is not None else ""
-    return [" ".join(line.split()) for line in raw.split("\n") if line.strip()]
+    return [" ".join(line.split())[:BLOCK_MAX] for line in raw.split("\n") if line.strip()]
 
 
 def in_past_section(blocks: Iterable[str], quote: str) -> bool:
@@ -1036,3 +1060,39 @@ def listed_as_lead(blocks: Iterable[str], name_in: Callable[[str], bool]) -> boo
                     return True
                 break
     return False
+
+
+_TAG = re.compile(r"<(/?)([a-zA-Z][a-zA-Z0-9]*)[^<>]{0,2000}>")
+_IMPLIED_END = frozenset(
+    {"p", "li", "td", "th", "tr", "dt", "dd", "option", "br", "hr", "img", "input", "meta", "link"}
+)
+
+
+def too_complex(html: str) -> bool:
+    """Whether ``html`` has more than ``MAX_TAGS`` elements or nests deeper than
+    ``MAX_DEPTH``: parsing and walking it is quadratic, so such a page is not read."""
+    depth = count = 0
+    for m in _TAG.finditer(html):
+        tag = m.group(2).lower()
+        if tag in _IMPLIED_END:
+            count += 1
+        elif m.group(1):
+            depth = max(0, depth - 1)
+        elif not m.group(0).endswith("/>"):
+            depth += 1
+            count += 1
+            if depth > MAX_DEPTH:
+                return True
+        if count > MAX_TAGS:
+            return True
+    return False
+
+
+def heading_texts(html: str) -> frozenset[str]:
+    """The text of every ``<h1>``-``<h6>`` (whitespace collapsed, at most 80 characters)."""
+    tree = LexborHTMLParser(html)
+    drop_hidden(tree)
+    out = (
+        " ".join(n.text(deep=True, separator=" ").split()) for n in tree.css("h1,h2,h3,h4,h5,h6")
+    )
+    return frozenset(t for t in out if t and len(t) <= 80)

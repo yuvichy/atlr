@@ -80,7 +80,8 @@ CONTACTS_PATH = Path("data") / "contacts.json"  # atelier.enrich.contacts.CONTAC
 MIN_DELAY = 10.0
 # 15 until 2026-12-19; +3 for the Booth, Chemistry and BSD directories; +6 for walled program
 # pages of the opportunity catalogue (Harlow x2, Devpost, PQRSS, Halden Scholars, APS CUWQ)
-MAX_PAGES_CAP = 24
+# +15 for bsd-data department rosters (2026-12-19)
+MAX_PAGES_CAP = 40
 STORED_DAYS = 14
 NAV_TIMEOUT_MS = 60_000
 IDLE_TIMEOUT_MS = 15_000

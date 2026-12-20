@@ -92,11 +92,13 @@
     return tr;
   }
 
-  // One quiet marker for "this date is not confirmed": a dotted underline. The header of any
-  // page that shows one says so once (UNCONFIRMED_NOTE); rows never repeat it in words.
-  const UNCONFIRMED_NOTE = "dotted = date not confirmed";
+  // One quiet marker for "this date is not confirmed": a "~" hung in the cell's left padding, so
+  // the dates still line up (v9: a dotted underline read as "hover for more", and nothing is
+  // shown on hover). The header of any page that shows one says so once (UNCONFIRMED_NOTE) and
+  // the details panel says it in words.
+  const UNCONFIRMED_NOTE = "~ date not confirmed";
   function unconfirmed(text) {
-    return el("span", "unc", text);
+    return el("span", "unc", text); // the "~" is drawn by the style sheet (.unc::before)
   }
 
   // ---- arrow-key regions ------------------------------------------------------------------

@@ -10,11 +10,12 @@
   --faint: #b9b6b0;    /*  decoration only (link underlines, separators) */
   --rule: #e3e0da;     /*  header rule, panel edge */
   --rule-soft: #efede9;/*  row separators */
-  /* v16, one cursor (DESIGN.md "the cursor"): where you are is a full-row tint and never a bar.
-     One token per theme, --cursor-row (light 1.56:1 off the page, dark 1.56:1). --hover is a whisper. */
-  --hover: #faf9f6;
-  --cursor-row: #d2cfc5;
-  --cursor-strong: #ccc8bf; /* the strong-tint style: one step darker */
+  /* v9 cursor (DESIGN.md 12, "the place you are"): the focused cell is the mark, filled with --focus
+     (1.44:1 off the page, 1.34:1 off its row; was 1.56 for the whole row); the row under it is only a
+     whisper, --cursor-row (1.07:1), so it can be found but is never a deep band. No bar. */
+  --hover: #faf9f6;    /*  the outline cursor style's quiet fill (nothing changes on hover) */
+  --cursor-row: #f8f7f4;
+  --cursor-strong: #d2cfc5; /* the strong-tint style: one step darker than the cell */
   --cursor-style: tint;     /* tint | outline | strong-tint: the one switch for how the cursor looks */
   /* the palette is unchanged; on the darker light cursor row only, the dim and signal text steps one
      shade darker so every text token stays at AA there (ink-3 5.0:1, red 5.6, green 5.4, ochre 5.5) */
@@ -25,7 +26,7 @@
   --here: #f5f3ee;     /*  a quiet tint: chosen rows, the page you are on in the sidebar, chips, the current stage */
   --rule-under: inset 0 -1px 0 var(--ink-3); /* focus on a toolbar control: 1px ink-3, quieter than the
                                                 selected tab's bold text + 2px ink-2 line (v7c) */
-  --focus: #d2cfc5;    /*  the focused cell or link slot, filled edge to edge, the same shade as the cursor row (on-cursor tokens: ink-3 4.8:1) */
+  --focus: #dad7cf;    /*  the focused cell or link slot, filled edge to edge: ink 9.9:1, ink-2 6.2, on-cursor ink-3 5.2, red 5.8, green 5.5, ochre 5.6 */
   --red: #a3302a;      /*  7.0:1  closing soon / follow-up due (v8), always with words */
   --red-bg: #f9e4e0;   /*  the red highlight; red on it 5.71:1 */
   --yellow: #7a5600;   /*  6.65:1  worth a look (v8): ochre text, always with words */
@@ -43,17 +44,18 @@
 }
 
 /* ---- v16: the cursor, one definition for every list, menu and rail ----------------------------
-   Where you are is a full-row tint (--cursor-fill); there is no bar anywhere. --cursor-style picks
+   Where you are is filled with --cursor-fill: the focused cell of a table (its row only whispers,
+   --cursor-row), the item of a menu or the sidebar. There is no bar anywhere. --cursor-style picks
    the look: tint (default), outline (a hairline box on the quiet tint), strong-tint (one step darker).
    Style queries on --cursor-style, so the user's pick is the one-token change in :root. */
-body { --cursor-fill: var(--cursor-row); --cursor-line: none; }
+body { --cursor-fill: var(--focus); --cursor-line: none; }
 @container style(--cursor-style: outline) {
   body { --cursor-fill: var(--hover); --cursor-line: 1.5px solid var(--ink-2); }
 }
 @container style(--cursor-style: strong-tint) {
   body { --cursor-fill: var(--cursor-strong); }
 }
-/* dim and signal text steps one shade darker under the cursor (a no-op in dark) */
+/* dim and signal text steps one shade toward the ink under the cursor, so it stays at AA on the fill */
 .cursor-scope, .grid tr.sel, .tab:focus-visible, .jump-opt[aria-selected="true"], .opt:focus, .st-col .st-row:focus, .page-list .row.sel {
   --ink-3: var(--on-cursor-ink-3); --red: var(--on-cursor-red); --green: var(--on-cursor-green); --yellow: var(--on-cursor-yellow);
 }
@@ -66,22 +68,23 @@ body { --cursor-fill: var(--cursor-row); --cursor-line: none; }
   color-scheme: dark;
   --bg: #21201e;       /* 12.9:1 with ink  warm graphite paper (chroma 0.004, hue 85), never black or blue (v14) */
   --ink: #e8e6e3;      /* 12.9:1  soft off-white, not glaring */
-  --ink-2: #d3d1ce;    /*  10.6:1  (6.7 on the cursor row, 6.2 on the focused cell) */
-  --ink-3: #b7b5b2;    /*  7.9:1  (4.9 on the focused cell) */
+  --ink-2: #d3d1ce;    /*  10.6:1  (4.95 on the focused cell) */
+  --ink-3: #b7b5b2;    /*  7.9:1  (on the focused cell it steps to --on-cursor-ink-3) */
   --faint: #5e5c5a;    /*  decoration only */
   --rule: #413f3d;
   --rule-soft: #2e2d2b;
-  --hover: #2c2b29;    /*  the row under the mouse: one step off the page, no rule */
+  --hover: #2c2b29;    /*  the outline cursor style's quiet fill */
   --here: #383634;     /*  a quiet tint: chosen rows, the page you are on, chips */
-  --focus: #42403e;    /*  the focused cell: the same shade as the cursor row */
-  --cursor-row: #42403e; /*  the cursor: 1.56:1 off the page (chosen 1.34, hover 1.15) */
-  --cursor-strong: #4d4b49; /* the strong-tint style: one step lighter than the cursor row */
-  --on-cursor-ink-3: #b7b5b2; --on-cursor-red: #f5998a; --on-cursor-green: #8fc79d; --on-cursor-yellow: #e3bc5a;
+  --focus: #565451;    /*  the focused cell: 2.16:1 off the page, 2.0 off its row (was 1.58, "looks like nothing") */
+  --cursor-row: #272624; /*  the row under the cell: a whisper, 1.08:1 off the page */
+  --cursor-strong: #5f5d5a; /* the strong-tint style: one step lighter than the cell */
+  /* on the lighter cell the dim and signal text steps one shade lighter: ink-3 4.9:1, red 4.6, green 5.1, gold 5.2 */
+  --on-cursor-ink-3: #d2d0cd; --on-cursor-red: #ffb9ad; --on-cursor-green: #b0e0bb; --on-cursor-yellow: #f2d382;
   --ring: #e8e6e3;     /*  keyboard focus ring: 12.9:1 on the page */
   --track: #292826;    /*  scrollbar track */
   --thumb: #7a7876;    /*  scrollbar thumb 3.7:1 on the page, 3.4 on the track */
   --thumb-hover: #969491; /*  4.8:1 on the track */
-  --red: #f5998a;      /*  7.6:1  (4.7 on the focused cell)  brick turned coral so it reads on dark */
+  --red: #f5998a;      /*  7.6:1  brick turned coral so it reads on dark */
   --red-bg: #4a2622;   /*  red on it 5.7:1 */
   --yellow: #e3bc5a;   /*  9.0:1  ochre turned gold */
   --yellow-bg: #3b3016;/*  yellow on it 7.2:1 */
@@ -96,22 +99,23 @@ body { --cursor-fill: var(--cursor-row); --cursor-line: none; }
   color-scheme: dark;
   --bg: #21201e;       /* 12.9:1 with ink  warm graphite paper (chroma 0.004, hue 85), never black or blue (v14) */
   --ink: #e8e6e3;      /* 12.9:1  soft off-white, not glaring */
-  --ink-2: #d3d1ce;    /*  10.6:1  (6.7 on the cursor row, 6.2 on the focused cell) */
-  --ink-3: #b7b5b2;    /*  7.9:1  (4.9 on the focused cell) */
+  --ink-2: #d3d1ce;    /*  10.6:1  (4.95 on the focused cell) */
+  --ink-3: #b7b5b2;    /*  7.9:1  (on the focused cell it steps to --on-cursor-ink-3) */
   --faint: #5e5c5a;    /*  decoration only */
   --rule: #413f3d;
   --rule-soft: #2e2d2b;
-  --hover: #2c2b29;    /*  the row under the mouse: one step off the page, no rule */
+  --hover: #2c2b29;    /*  the outline cursor style's quiet fill */
   --here: #383634;     /*  a quiet tint: chosen rows, the page you are on, chips */
-  --focus: #42403e;    /*  the focused cell: the same shade as the cursor row */
-  --cursor-row: #42403e; /*  the cursor: 1.56:1 off the page (chosen 1.34, hover 1.15) */
-  --cursor-strong: #4d4b49; /* the strong-tint style: one step lighter than the cursor row */
-  --on-cursor-ink-3: #b7b5b2; --on-cursor-red: #f5998a; --on-cursor-green: #8fc79d; --on-cursor-yellow: #e3bc5a;
+  --focus: #565451;    /*  the focused cell: 2.16:1 off the page, 2.0 off its row (was 1.58, "looks like nothing") */
+  --cursor-row: #272624; /*  the row under the cell: a whisper, 1.08:1 off the page */
+  --cursor-strong: #5f5d5a; /* the strong-tint style: one step lighter than the cell */
+  /* on the lighter cell the dim and signal text steps one shade lighter: ink-3 4.9:1, red 4.6, green 5.1, gold 5.2 */
+  --on-cursor-ink-3: #d2d0cd; --on-cursor-red: #ffb9ad; --on-cursor-green: #b0e0bb; --on-cursor-yellow: #f2d382;
   --ring: #e8e6e3;     /*  keyboard focus ring: 12.9:1 on the page */
   --track: #292826;    /*  scrollbar track */
   --thumb: #7a7876;    /*  scrollbar thumb 3.7:1 on the page, 3.4 on the track */
   --thumb-hover: #969491; /*  4.8:1 on the track */
-  --red: #f5998a;      /*  7.6:1  (4.7 on the focused cell)  brick turned coral so it reads on dark */
+  --red: #f5998a;      /*  7.6:1  brick turned coral so it reads on dark */
   --red-bg: #4a2622;   /*  red on it 5.7:1 */
   --yellow: #e3bc5a;   /*  9.0:1  ochre turned gold */
   --yellow-bg: #3b3016;/*  yellow on it 7.2:1 */
@@ -149,7 +153,6 @@ h1, h2, h3, h4, h5, b, strong, th { font-weight: 400; }
 .unconf { color: var(--ink-2); }
 
 a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
-a:hover { text-decoration-color: var(--ink); }
 ::selection { background: var(--sel); color: var(--ink); }
 .domain { color: var(--ink-3); }
 .nolink { color: var(--ink); }
@@ -177,7 +180,6 @@ a:hover { text-decoration-color: var(--ink); }
   display: block; margin: 2px 0 0; padding: 0; border: 0; background: none; font: inherit; font-size: 12px;
   line-height: 1.35; text-align: left; color: var(--ink-3); cursor: pointer; overflow-wrap: anywhere;
 }
-.side-health:hover { text-decoration: underline; text-underline-offset: 2px; }
 .side-health[data-tone="warn"] { color: var(--yellow); }
 .side-health[data-tone="error"] { color: var(--red); }
 .side-health[data-state="stale"]::before, .side-health[data-state="failed"]::before { content: "! "; }
@@ -186,7 +188,6 @@ a:hover { text-decoration-color: var(--ink); }
   margin: 2px 12px 10px; padding: 3px 6px 3px 8px; border: 1px solid var(--rule); border-radius: 3px;
   background: var(--bg); color: var(--ink-3); font-size: 12px; cursor: pointer; text-align: left;
 }
-.jump-open:hover { border-color: var(--faint); color: var(--ink-2); }
 .jump-open:focus-visible { border-color: var(--ink-3); box-shadow: none; }
 .pages .tabs { display: flex; flex-direction: column; }
 .tab {
@@ -195,7 +196,6 @@ a:hover { text-decoration-color: var(--ink); }
   color: var(--ink-2); text-align: left; white-space: nowrap;
   transition: background-color 160ms ease, box-shadow 160ms ease;
 }
-.tab:hover { color: var(--ink); }
 .tab.active { color: var(--ink); background: var(--here); }
 .tab:focus-visible { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: none; }
 .tab-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
@@ -254,7 +254,6 @@ a:hover { text-decoration-color: var(--ink); }
 
 .plain, .toggle, .menu-btn { border: 0; background: none; padding: 2px 0; cursor: pointer; color: var(--ink); }
 .plain { color: var(--ink-2); }
-.plain:hover, .toggle:hover, .menu-btn:hover { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
 /* v7b: toolbar focus is the tab underline: 2px ink-2 under the control, square; a chip also
    takes the tint. The search box already has its own bottom rule. */
 .top .tb:focus-visible { outline-offset: -2px; box-shadow: var(--rule-under); }
@@ -270,7 +269,6 @@ a:hover { text-decoration-color: var(--ink); }
   flex: 0 0 auto; border: 1px solid var(--rule); border-radius: 0; background: var(--bg);
   padding: 1px 8px; line-height: 20px; cursor: pointer; color: var(--ink-2);
 }
-.chip:hover { border-color: var(--faint); color: var(--ink); }
 .chip .chip-n { color: var(--ink-3); }
 .chip.on { background: var(--here); border-color: var(--faint); color: var(--ink); }
 .chip.on .chip-n { font-weight: 400; }
@@ -298,7 +296,6 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle;
 }
 .grid th.sortable { cursor: pointer; }
-.grid th.sortable:hover { color: var(--ink); }
 .grid th.sorted { color: var(--ink); }
 .grid td {
   height: var(--row-h); padding: 0 8px;
@@ -306,22 +303,21 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle;
   scroll-margin-top: 36px;
 }
-/* v14: hover is a whisper of tint and no rule; the cursor row is two steps off the page and carries the
-   3px rule down its left edge, so the two never read alike (and the rule is shape, not colour). */
-.grid tr[data-key]:not(.sel):not(.picked):hover > td { background: var(--hover); }
-.grid tr.sel > td { background: var(--cursor-fill); }
+/* v9 (2026-12-20): nothing changes under the mouse. The
+   cursor row is only a whisper (--cursor-row); the focused cell below is where you are. */
+.grid tr.sel > td { background: var(--cursor-row); }
 .grid tr.sel { outline: var(--cursor-line); outline-offset: -1.5px; }
 /* v7b: the focused cell is filled edge to edge with --focus, square; a link fills the slot it
    occupies, top to bottom, and keeps its own underline. No ring, no rounding. */
-.grid td.stop[tabindex="0"], .grid a.stop[tabindex="0"] { background: var(--focus); border-radius: 0; box-shadow: none; }
-/* the filled cell and the row tint are the cursor; no ring on top of them */
+.grid td.stop[tabindex="0"], .grid a.stop[tabindex="0"] { background: var(--cursor-fill); border-radius: 0; box-shadow: none; }
+/* the filled cell is the cursor; no ring on top of it */
 .grid td.stop:focus-visible { outline: none; }
 .grid td.links a.stop { display: inline-block; line-height: calc(var(--row-h) - 1px); padding: 0 4px; margin: 0 -4px; }
 /* Chosen rows (⇧↑↓, ⇧-click, ⌘-click): the same tint, and the quieter 3px rule down their
    left edge (the cursor row keeps the bright one), so a choice reads as one bracketed block. */
 .grid tr.picked > td { background: var(--here); }
-/* the cursor row stays the brightest even inside a chosen range */
-.grid tr.sel.picked > td { background: var(--cursor-fill); }
+/* inside a chosen range the cursor row keeps the chosen tint; its filled cell still marks it */
+.grid tr.sel.picked > td { background: var(--here); }
 .grid .stop { cursor: default; }
 .grid td.stop[data-action="star"], .grid td.stop[data-action="level"], .grid td.stop[data-action="app"],
 .grid td.stop[data-action="note"], .grid td.stop[data-action="jump"], .grid a.stop { cursor: pointer; }
@@ -337,6 +333,7 @@ td.dept[data-mark]::before { content: attr(data-mark) " · "; color: var(--ink-3
 td.dept[data-mark]:empty::before { content: attr(data-mark); }
 td.name[data-mark]::after { content: " " attr(data-mark); color: var(--ink-3); }
 td.dept { color: var(--ink-2); }
+td.otype { color: var(--ink-2); } /* v9: the specific opportunity type, a quiet label */
 td.dept.mine { font-style: italic; }
 td.research { color: var(--ink-2); }
 td.matches .hit-n { color: var(--ink-3); }
@@ -402,10 +399,8 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 .note-full { white-space: pre-wrap; }
 .dismiss .cmd { color: var(--ink-2); user-select: all; }
 .jump { border: 0; background: none; padding: 0; color: var(--ink); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
-.jump:hover, .linkish:hover { text-decoration-color: var(--ink); }
 .linkish { border: 0; background: none; padding: 0; color: var(--ink-3); cursor: pointer; text-align: left; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; font-size: 12px; }
 .copy, .act { border: 1px solid var(--rule); border-radius: 0; background: var(--bg); color: var(--ink-2); padding: 0 1ch; cursor: pointer; }
-.copy:hover, .act:hover { border-color: var(--faint); color: var(--ink); }
 
 /* ---- floating: menu, note editor, dialogs ------------------------------------------- */
 .menu {
@@ -414,7 +409,6 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 }
 .opt { padding: 2px 1.5ch; cursor: pointer; white-space: nowrap; }
 .opt.on::before { content: "\2713\00a0"; }
-.opt:hover { background: var(--here); }
 .opt:focus { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; }
 .opt:focus-visible { outline-offset: -2px; }
 .note-editor {
@@ -498,7 +492,6 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
   color: var(--ink-2); text-align: left; white-space: nowrap;
   transition: background-color 160ms ease, box-shadow 160ms ease;
 }
-.rail-item:hover { color: var(--ink); }
 .rail-n { color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .rail-item.on { color: var(--ink); background: var(--here); }
 .rail-item.on .rail-n { font-weight: 400; }
@@ -568,7 +561,7 @@ code.path > span { white-space: nowrap; }
 .drop-main { color: var(--ink); }
 .drop-sub { color: var(--ink-3); font-size: 12px; }
 .st-col .drop:focus { border-color: var(--ink-2); box-shadow: none; }
-body.dropping .drop, .drop:hover { border-color: var(--ink-2); background: var(--here); }
+body.dropping .drop { border-color: var(--ink-2); background: var(--here); }
 body.dropping #views { box-shadow: inset 0 0 0 2px var(--ink-2); }
 .up-log { list-style: none; margin: 0; padding: 0; }
 .up-row { padding: 3px 8px 3px 10px; line-height: 1.5; }
@@ -673,8 +666,7 @@ td.fit.fit-off-topic { font-style: italic; }
   background: var(--here); border: 1px solid transparent; border-radius: 3px; color: var(--ink);
 }
 .term-btn .term-x { color: var(--ink-3); }
-.term-btn:hover { border-color: var(--faint); }
-.term-btn:hover .term-x, .term-btn:focus .term-x { color: var(--ink); }
+.term-btn:focus .term-x { color: var(--ink); }
 .term-btn:focus, .term-btn:focus-visible { box-shadow: none; border-color: var(--ink-2); background: var(--focus); }
 #lens-add { flex: 1 0 14ch; min-width: 14ch; border: 0; padding: 1px 2px; background: transparent; }
 #lens-add:focus { box-shadow: none; }
@@ -761,7 +753,7 @@ td.rating { white-space: nowrap; }
 ::-webkit-scrollbar-thumb {
   background: var(--thumb); background-clip: padding-box; border: 1px solid transparent; min-height: 32px; min-width: 32px;
 }
-::-webkit-scrollbar-thumb:hover, ::-webkit-scrollbar-thumb:active { background: var(--thumb-hover); background-clip: padding-box; }
+::-webkit-scrollbar-thumb:active { background: var(--thumb-hover); background-clip: padding-box; }
 /* the sidebar and the detail panel sit on the page itself: a track that blends in, only the thumb shows */
 .pages::-webkit-scrollbar-track, .jump-list::-webkit-scrollbar-track { border-left: 0; }
 input, textarea { caret-color: var(--ink); }
@@ -791,7 +783,7 @@ td.relevance .rel-tag.rel-mine { color: var(--ink); }
 /* ---- v13: focus floats, nothing is hidden (DESIGN.md decision 81) ------------------------ */
 /* a focused match: a quiet bar in the first cell and a faint tint, lighter than the cursor row */
 .grid tr.is-focus > td { background: color-mix(in srgb, var(--here) 45%, var(--bg)); }
-.grid tr.sel.is-focus > td { background: var(--here); }
+.grid tr.sel.is-focus > td { background: var(--cursor-row); }
 /* the rule between the matches and everything else, and the notes under a search */
 tr.focus-divider td { height: var(--row-h); padding-top: 8px; color: var(--ink-3); font-size: 12px; border-top: 1px solid var(--rule); border-bottom: 0; }
 .narrow-btn.on { color: var(--ink); }
@@ -837,7 +829,6 @@ mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2
 .td-check { width: 18px; height: 18px; padding: 0; border: 1.5px solid var(--ink-2); border-radius: 3px;
   background: none; color: var(--ink); font: 13px/1 var(--sans); cursor: pointer; display: grid;
   place-items: center; }
-.td-check:hover { background: var(--focus); }
 .td-check.on { background: var(--ink-3); border-color: var(--ink-3); color: var(--bg); }
 .kit-head { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 8px 0 10px;
   border-bottom: 1px solid var(--rule); box-shadow: 0 8px 8px -8px var(--shadow-2); }
@@ -862,7 +853,6 @@ mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2
 .kit-sh h3 { margin: 0; font-size: 14px; flex: 1; }
 .kit-copy { font: inherit; font-size: 12px; color: var(--ink-2); background: none; border: 1px solid var(--rule);
   border-radius: 3px; padding: 1px 8px; cursor: pointer; }
-.kit-copy:hover { border-color: var(--ink-3); }
 .kit-body { margin-top: 6px; font-size: 14px; line-height: 1.55; max-width: 104ch; }
 .kit-body p { margin: 6px 0; }
 .kit-body ul, .kit-body ol { margin: 4px 0; padding-left: 22px; }
@@ -892,8 +882,9 @@ mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2
 tr.sel td.check:not(.on)::after { content: "\2713"; color: var(--faint); }
 .grid tr.is-done td { color: var(--ink-3); }
 .grid tr.is-done td.program { text-decoration: line-through; text-decoration-color: var(--faint); }
-/* one quiet marker for a date that is not confirmed: a dotted underline; the band explains it once */
-.unc { text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; }
+/* one quiet marker for a date that is not confirmed: a "~" hung in the left padding (v9: no dotted
+   "hover for more" underline); the band explains it once, the details panel in words */
+.unc::before { content: "~"; display: inline-block; width: 1ch; margin-left: -1ch; color: var(--ink-3); }
 .todo-row td.date, .todo-row td.left { color: var(--ink-2); }
 td.left .t-why { color: var(--ink-3); }
 

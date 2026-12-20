@@ -1,6 +1,6 @@
 """Active public grants from the NSF Award Search API and NIH RePORTER (free, no key).
 
-Endpoints (docs checked 2026-12-17, see NOTES.md):
+Endpoints (docs checked 2026-12-17):
 
 * NSF: ``GET https://api.nsf.gov/services/v1/awards.json`` with ``pdPIName`` (PI name),
   ``awardeeName="University of Chicago"``, ``ActiveAwards=true``, ``expDateStart`` (mm/dd/yyyy,

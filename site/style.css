@@ -1,4 +1,4 @@
-/* research-atelier v6: ink on white paper. Every colour carries one meaning (DESIGN.md).
+/* atlr: ink on white paper. Every colour carries one meaning (docs/DESIGN.md).
    Monospace everywhere except the explanation column, which is read as prose (system sans);
    no external resources; no inline styles. */
 :root {
@@ -456,7 +456,7 @@ a.lk-broken { text-decoration-line: line-through; text-decoration-color: var(--i
 }
 .tab.active .tab-k { border-color: var(--faint); color: var(--ink-2); }
 
-/* ---- v7: the Status page (rail + one column, see site-v6-DESIGN.md "v7") --------------- */
+/* ---- v7: the Status page (rail + one column) --------------------------------------------- */
 kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3px; padding: 1px 4px; color: var(--ink-2); background: var(--bg); white-space: nowrap; }
 #panel-status, #panel-you { height: 100%; }
 .st-wrap { display: flex; align-items: flex-start; min-height: 100%; }

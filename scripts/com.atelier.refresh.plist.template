@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<!-- research-atelier daily refresh. Filled in and installed by `atelier install`; do not copy
+<!-- atlr daily refresh. Filled in and installed by `atelier install`; do not copy
      by hand. Runs every day at {{HOUR}}:{{MINUTE}} (or at wake if the Mac was asleep): a full run when
      14 days have passed since the last full run, otherwise a light refresh. -->
 <plist version="1.0">

@@ -66,7 +66,7 @@ class RunnerError(Exception):
 
 # ---- the sandboxed claude runner --------------------------------------------------------
 #
-# Flags verified with ``claude --help`` (Claude Code 2.1.345) on 2026-12-16; see NOTES.md.
+# Flags verified with ``claude --help`` (Claude Code 2.1.345) on 2026-12-16.
 # ``--tools`` limits the built-in tools that exist at all; ``--allowedTools`` pre-approves the
 # two web tools; ``--disallowedTools`` denies the rest by name as a second layer;
 # ``--permission-mode dontAsk`` with ``--permission-prompts none`` denies anything that would

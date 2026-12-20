@@ -9,7 +9,7 @@ checked 2026-12-17: "Send as ?api_key=KEY"; a key raises the free budget from $0
 day), and the caller raises the page cap to ``MAX_PAGES_WITH_KEY``. The key is never logged or
 written: error texts go through ``redact`` and httpx's request log through ``_RedactFilter``.
 Works are filtered by institution and topic text, then grouped by author locally. Work paging
-was chosen over ``group_by=authorships.author.id`` (see NOTES.md, 2026-12-16): grouped counts
+was chosen over ``group_by=authorships.author.id`` (2026-12-16): grouped counts
 include every co-author of a matching work, not only UChicago ones, and return no titles.
 
 Author stats (Task 10d): GET https://api.openalex.org/authors with

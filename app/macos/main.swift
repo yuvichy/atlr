@@ -1,4 +1,4 @@
-// atlr: a Dock app that shows the local research-atelier site (atelier serve) in its own
+// atlr: a Dock app that shows the local atlr site (atelier serve) in its own
 // window. Only http://127.0.0.1:8765 loads inside; other http(s) links go to the default
 // browser. No JavaScript bridge, no file:// access, no network beyond localhost (ATS allows
 // local networking only).

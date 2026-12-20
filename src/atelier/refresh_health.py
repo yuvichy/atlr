@@ -217,7 +217,7 @@ def notify_once(path: Path, now: datetime, notify: Notifier) -> bool:
     data = _load(path)
     if not key or data["notified"] == key:
         return False
-    notify("Research Atelier: refresh needs a look", f"{summary['text']}. {summary['detail']}")
+    notify("atlr: refresh needs a look", f"{summary['text']}. {summary['detail']}")
     data["notified"] = key
     _write(path, data)
     return True

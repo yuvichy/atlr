@@ -23,7 +23,7 @@ packages = ["src/atelier"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
-addopts = "--cov=atelier --cov-report=term-missing"
+addopts = "--cov=atelier --cov-report=term-missing --cov-fail-under=100"
 markers = [
     "browser: opens the generated site in headless Chromium (needs `playwright install chromium`)",
 ]

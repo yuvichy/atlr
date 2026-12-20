@@ -354,9 +354,9 @@ td.who .tag.dim { color: var(--ink-3); }
 /* links cell: fixed slots so lab / page / email line up down the column */
 td.links { text-overflow: clip; }
 .slot { display: inline-block; vertical-align: middle; line-height: 20px; }
-.slot-lab { width: 4.4ch; }
-.slot-page { width: 5.4ch; }
-.slot-email { width: 6.4ch; }
+.slot-lab { width: 3.4ch; }
+.slot-page { width: 4.4ch; }
+.slot-email { width: 5.4ch; }
 .cell-link { padding: 1px 2px; margin: 0 -2px; }
 
 tr.is-grey > td, tr.is-grey td .good, tr.is-grey td .cycle-value, tr.is-grey td .hit-list,
@@ -886,6 +886,7 @@ td.left .t-why { color: var(--ink-3); }
 
 /* ---- v16 People: the narrow fit number, the undergrads label, lab rows ---------------------------- */
 .grid td.relevance { text-align: center; padding: 0 4px; font-variant-numeric: tabular-nums; }
+td.relevance .mine-mark { display: inline-block; width: 0; overflow: visible; margin-left: 2px; font-size: 10px; line-height: 1; color: var(--ink-3); }
 .grid th.h-relevance { text-align: center; padding: 0 4px; }
 td.ug { color: var(--ink-2); }
 td.ug.good { color: var(--green); }
@@ -900,3 +901,9 @@ td.dept .lab-name { color: var(--ink-3); }
 .legend { padding: 0 var(--pad-x, 16px) 6px 16px; color: var(--ink-3); font-size: 0.92em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .legend[hidden] { display: none; }
 td.ug, th.h-ug { padding-left: 0; padding-right: 0; white-space: nowrap; }
+
+/* To do: the next-7-days strip above the list (one compact block, no bold, no pills) */
+.td-week { padding: 6px 8px 8px; font-size: 13px; }
+.wk-line { margin: 0; display: flex; flex-wrap: wrap; gap: 0 18px; line-height: 22px; }
+.wk-label { color: var(--ink-3); min-width: 11ch; }
+.wk-missed .wk-item { color: var(--ink-3); }

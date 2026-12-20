@@ -135,8 +135,13 @@ RECORD_KEYS = frozenset(
     }
 )
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
+# Your own email ("out") and to-do ("app") statuses, added after the built-in ones: a short
+# lower-case name (letters, digits, spaces, hyphens, apostrophes), at most STATUS_MAX of each kind.
+STATUS_KINDS = ("out", "app")
+STATUS_MAX = 6
+_STATUS_NAME = re.compile(r"[a-z0-9][a-z0-9 '\-]{0,23}")
 MANUAL_KEYS = frozenset({"id", "title", "kind", "url", "added"})
-STATE_KEYS = frozenset({"version", "items", "manual", "lenses", "fit", "stories"})
+STATE_KEYS = frozenset({"version", "items", "manual", "lenses", "fit", "stories", "statuses"})
 FIT_KEYS = frozenset({"interests", "exclude"})
 STORY_KEYS = frozenset({"id", "title", "text", "added"})
 YOU_LIMITS = {
@@ -260,7 +265,34 @@ def _only(obj: dict[str, Any], allowed: frozenset[str], what: str) -> None:
             raise ValueError(f"unknown field {key!r} in {what}")
 
 
-def _record(raw: object, item_id: str) -> dict[str, Any]:
+def _statuses(raw: object) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """The user's extra statuses ``{"out": [...], "app": [...]}`` (both optional), validated;
+    returns the allowed email levels and to-do stages (built-in names first)."""
+    if not isinstance(raw, dict):
+        raise ValueError("statuses must be an object")  # noqa: TRY004
+    _only(raw, frozenset(STATUS_KINDS), "statuses")
+    seen = set(LEVELS) | set(APPS) | BAD_KEYS
+    extra: dict[str, list[str]] = {}
+    for kind in STATUS_KINDS:
+        names = raw.get(kind, [])
+        if not isinstance(names, list) or len(names) > STATUS_MAX:
+            raise ValueError(f"at most {STATUS_MAX} extra {kind} statuses")
+        for name in names:
+            if not isinstance(name, str) or not _STATUS_NAME.fullmatch(name):
+                raise ValueError("a status is 1 to 24 characters: a-z, 0-9, spaces, - and '")
+            if name in seen:
+                raise ValueError(f"status {name!r} is already taken")
+            seen.add(name)
+        extra[kind] = names
+    return LEVELS + tuple(extra["out"]), APPS + tuple(extra["app"])
+
+
+def _record(
+    raw: object,
+    item_id: str,
+    levels: tuple[str, ...] = LEVELS,
+    apps: tuple[str, ...] = APPS,
+) -> dict[str, Any]:
     """The record with unknown fields dropped (a newer build's field must not invalidate the
     whole state); forbidden keys and bad values of known fields still raise."""
     if not isinstance(raw, dict):
@@ -269,9 +301,9 @@ def _record(raw: object, item_id: str) -> dict[str, Any]:
         if key in BAD_KEYS:
             raise ValueError(f"forbidden key {key!r}")
     raw = {k: v for k, v in raw.items() if k in RECORD_KEYS}
-    if "level" in raw and raw["level"] != "" and raw["level"] not in LEVELS:
+    if "level" in raw and raw["level"] != "" and raw["level"] not in levels:
         raise ValueError("unknown status")
-    if "app" in raw and raw["app"] != "" and raw["app"] not in APPS:
+    if "app" in raw and raw["app"] != "" and raw["app"] not in apps:
         raise ValueError("unknown application status")
     if "nfm" in raw and not isinstance(raw["nfm"], bool):
         raise ValueError("not-for-me is not true/false")
@@ -312,7 +344,7 @@ def _record(raw: object, item_id: str) -> dict[str, Any]:
         if not isinstance(dates, dict):
             raise ValueError("dates are not an object")
         for key, value in dates.items():
-            if key not in LEVELS and key not in APPS:
+            if key not in levels and key not in apps:
                 raise ValueError(f"unknown date {key!r}")
             _iso(value, "date")
     return raw
@@ -431,8 +463,10 @@ def validate_state(raw: object) -> dict[str, Any]:
         raise ValueError("too many items")
     if len(manual) > LIMITS["manual"]:
         raise ValueError("too many entries")
+    levels, apps = _statuses(raw["statuses"]) if "statuses" in raw else (LEVELS, APPS)
     clean_items = {
-        item_id: _record(record, _key(item_id, "item id")) for item_id, record in items.items()
+        item_id: _record(record, _key(item_id, "item id"), levels, apps)
+        for item_id, record in items.items()
     }
     if "lenses" in raw:
         _lenses(raw["lenses"])

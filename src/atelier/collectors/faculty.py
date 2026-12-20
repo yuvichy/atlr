@@ -10,6 +10,8 @@ Directories are the ``kind = "lab"`` entries of ``sources.toml``. Each is read t
 * ``"card :: name"``: a names-only list (e.g. a catalog ``<li>Name, Department</li>``): the name
   is the text before the first comma. The name selector may match the card itself.
 * ``adapter = "cqe_json"``: the Chicago Quantum Exchange people feed (see ``_cqe_people``).
+* ``adapter = "manual_roster"``: a TOML file of people captured by hand from a directory that
+  cannot be read automatically (``_roster_people``); nothing is fetched.
 
 A directory with ``pages`` whose last listed page is as full as its first is followed past
 them (``page=N`` -> ``page=N+1``) until a page is empty, fails or adds nobody new, at most
@@ -29,6 +31,7 @@ to be checked by hand. One directory failing never stops the others.
 
 import json
 import re
+import tomllib
 import unicodedata
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
@@ -54,6 +57,7 @@ from atelier.models import (
     make_opportunity,
     opportunity_id,
 )
+from atelier.netguard import public_url
 from atelier.normalize import RECENT_WORKS_CAP
 
 # ---- names -------------------------------------------------------------------------------
@@ -231,6 +235,64 @@ def _cqe_people(source: Source, text: str) -> list[_Card]:
             _Card(name, _link(source.url, href), source, department, tuple(t for t in tags if t))
         )
     return cards
+
+
+def _roster_text(person: dict[str, Any], key: str, where: str) -> str:
+    value = person.get(key, "")
+    if not isinstance(value, str):
+        raise SourceFailure(f"roster {where}: {key} is not a string")
+    return _collapse(value)
+
+
+def _roster_people(source: Source) -> tuple[list[_Card], date, str]:
+    """People from a ``manual_roster`` TOML file: ``captured`` (date of the capture),
+    optional ``note``, and ``[[person]]`` tables with ``name`` and optionally ``title``,
+    ``department`` (their home department, kept as a topical tag), ``profile_url`` (public
+    https, else the person is name-only) and ``interests`` (list of strings). Returns the
+    cards, the capture date and the note. Any bad shape raises SourceFailure."""
+    if source.roster is None:
+        raise SourceFailure("manual_roster source has no roster file")
+    try:
+        with source.roster.open("rb") as fh:
+            body = tomllib.load(fh)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise SourceFailure(f"cannot read roster {source.roster.name}: {exc}") from exc
+    captured = body.get("captured")
+    people = body.get("person")
+    if not isinstance(captured, date) or not isinstance(people, list):
+        raise SourceFailure("roster needs a captured date and [[person]] tables")
+    cards: list[_Card] = []
+    for n, person in enumerate(people, 1):
+        if not isinstance(person, dict):
+            raise SourceFailure(f"roster person {n} is not a table")
+        name = _roster_text(person, "name", f"person {n}")
+        if not name:
+            raise SourceFailure(f"roster person {n} has no name")
+        href = _roster_text(person, "profile_url", name)
+        if href and not public_url(href, https_only=True):
+            raise SourceFailure(f"roster {name}: profile_url is not a public https URL")
+        interests = person.get("interests", [])
+        if not isinstance(interests, list) or not all(isinstance(i, str) for i in interests):
+            raise SourceFailure(f"roster {name}: interests must be a list of strings")
+        home = _roster_text(person, "department", name)
+        tags = tuple(dict.fromkeys(_collapse(i) for i in [home, *interests] if _collapse(i)))
+        cards.append(
+            _Card(name, _link(source.url, href), source, source.name, tags, snapshot=captured)
+        )
+    note = body.get("note")
+    return cards, captured, note.strip() if isinstance(note, str) else ""
+
+
+def _roster_sweep(source: Source) -> tuple[list[_Card], Coverage]:
+    try:
+        found, captured, note = _roster_people(source)
+    except SourceFailure as exc:
+        return [], Coverage(source.name, source.url, "failed", 0, str(exc))
+    cards = _dedup(found)
+    text = f"manual capture dated {captured.isoformat()}" + (f"; {note}" if note else "")
+    if not cards:
+        return [], Coverage(source.name, source.url, "empty", 0, text)
+    return cards, Coverage(source.name, source.url, "ok", len(cards), text)
 
 
 def _dedup(cards: list[_Card]) -> list[_Card]:
@@ -512,6 +574,11 @@ def collect_faculty(
     coverage: list[Coverage] = []
     extra: list[Coverage] = []
     for source in sources:
+        if source.adapter == "manual_roster":
+            found, row = _roster_sweep(source)
+            cards.extend(found)
+            coverage.append(row)
+            continue
         result = browser.result(source.name) if browser is not None else None
         if browser is not None and result is not None and source.fetch == "browser":
             swept = source.kind is OppType.LAB and result.status == "ok"

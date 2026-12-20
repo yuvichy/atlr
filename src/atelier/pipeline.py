@@ -100,7 +100,7 @@ from atelier.collectors.discovery import (
     extract_from_page,
 )
 from atelier.collectors.faculty import collect_faculty, link_publications
-from atelier.collectors.fetch import DEFAULT_DELAY, MAX_BYTES, Fetcher, page_text
+from atelier.collectors.fetch import DEFAULT_DELAY, MAX_BYTES, FetchedPage, Fetcher, page_text
 from atelier.collectors.inbox import InboxMessage, inbox_source, mark_seen, read_inbox
 from atelier.collectors.listings import attach_listed_people
 from atelier.collectors.openalex import (
@@ -148,6 +148,7 @@ from atelier.confirm import (
 )
 from atelier.confirm import apply_readings, confirm_pages, load_readings, save_readings
 from atelier.dedupe import fold_cycles, fold_into_catalogue
+from atelier.enrich import labcrawl
 from atelier.enrich.connections import apply_connections
 from atelier.enrich.contacts import CONTACTS_FILE, load_contacts, read_contacts, save_contacts
 from atelier.enrich.digest import LABEL as DIGEST_LABEL
@@ -180,7 +181,7 @@ from atelier.models import (
     canonical_url,
     from_snapshot,
 )
-from atelier.netguard import safe_url
+from atelier.netguard import public_url, safe_url
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
 from atelier.people_dedupe import (
     Merge,
@@ -333,6 +334,11 @@ class Paths:
     program_dedupe_light: Path
     me: Path
 
+    @property
+    def labcrawl(self) -> Path:
+        """The lab-site crawl cache, next to the state file."""
+        return self.state.with_name("labcrawl.json")
+
     @classmethod
     def under(cls, root: Path) -> "Paths":
         """The standard layout: personal files in ``local/``, generated data in ``data/``."""
@@ -391,6 +397,8 @@ class Env:
     links: httpx.Client | None = None
     reporter: httpx.Client | None = None
     clock: Callable[[], float] = time.monotonic
+    fresh_client: Callable[[], httpx.Client] | None = None
+    """A client that keeps no response bodies (the lab crawl reads thousands of pages)."""
 
 
 # ---- AI runner guard -------------------------------------------------------------------------
@@ -1680,6 +1688,9 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         listing_urls=listing,
     )
     items, cache = follow_former_ids(items, cache)
+    items = labcrawl.attach(
+        items, labcrawl.load_cache(paths.labcrawl, warnings=run.warnings, today=today)
+    )
     items, carried_hidden = hide_unchecked(
         items, config=profile.faculty_check, tracked=run.tracked, today=today
     )
@@ -2012,6 +2023,73 @@ def run_one_liners(
     with run_lock(paths.lock, holder="one-liners"):
         state = load_state(paths.state, today=today, warnings=[])
         index, _ = regenerate_site(paths, state, [], today=today, now=env.now)
+    return index
+
+
+LABCRAWL_CHUNK = 60
+
+
+def run_labcrawl(
+    paths: Paths,
+    env: Env,
+    *,
+    budget: int | None = None,
+    workers: int = 8,
+    max_age_days: int = labcrawl.MAX_AGE_DAYS,
+    force: bool = False,
+) -> Path:
+    """``atelier labcrawl``: read each person's lab website (``atelier.enrich.labcrawl``) for
+    what it says about undergraduates and for accuracy checks, attach the result to the saved
+    items, save the cache and the state, then regenerate the site. At most ``budget`` due labs
+    are read (all by default); ``force`` rereads fresh ones too. The AI step (model haiku, no
+    tools) is used only when the runner is available."""
+    warnings: list[str] = []
+    today = env.today
+    items = load_state(paths.state, today=today, warnings=warnings)
+    cache = labcrawl.load_cache(paths.labcrawl, warnings=warnings, today=today)
+    wanted = [
+        t for t in labcrawl.targets(items) if force or labcrawl.due(cache, t, today, max_age_days)
+    ]
+    if budget is not None:
+        wanted = wanted[:budget]
+    own_client = env.fresh_client() if env.fresh_client is not None else None
+    fetcher = Fetcher(
+        own_client or env.client,
+        0.0,
+        sleep=env.sleep,
+        deadline=labcrawl.lab_deadline,
+        clock=env.clock,
+    )
+    gate = labcrawl.HostGate(env.delay, sleep=env.sleep)
+    env.log(f"lab sites: reading {len(wanted)} labs")
+    done = 0
+
+    def get(url: str) -> FetchedPage:
+        return fetcher.page("lab-site", url, allow=public_url)
+
+    try:
+        for start in range(0, len(wanted), LABCRAWL_CHUNK):  # saved per chunk: resumable
+            fresh = labcrawl.crawl_labs(
+                wanted[start : start + LABCRAWL_CHUNK],
+                get,
+                today,
+                gate=gate,
+                workers=workers,
+                ask=env.runner,
+                progress=lambda line: env.log(line),
+                clock=env.clock,
+            )
+            cache = {**cache, **fresh}
+            done += len(fresh)
+            labcrawl.save_cache(paths.labcrawl, cache)
+    finally:
+        if own_client is not None:
+            own_client.close()
+    labcrawl.save_cache(paths.labcrawl, cache)
+    items = labcrawl.attach(items, cache)
+    env.log(f"save state ({done} labs read)")
+    save_state(paths.state, items)
+    index, _ = regenerate_site(paths, items, warnings, today=today, now=env.now)
     return index
 
 

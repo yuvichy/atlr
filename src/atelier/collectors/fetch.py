@@ -18,6 +18,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
 import httpx
@@ -34,7 +35,7 @@ MAX_BYTES = 5 * 1024 * 1024  # decoded body cap per response; larger pages are r
 _NON_TEXT_TAGS = ["script", "style", "noscript", "template"]
 # Elements that break a line when rendered: they get spaces around them so words in adjacent
 # blocks do not run together, while inline tags (<b>, <em>, <a>) add no space at all.
-_BLOCK_TAGS = (
+BLOCK_TAGS = (
     "address,article,aside,blockquote,br,dd,div,dl,dt,figcaption,figure,footer,form,"
     "h1,h2,h3,h4,h5,h6,header,hr,li,main,nav,ol,p,pre,section,table,td,th,tr,ul"
 )
@@ -42,12 +43,35 @@ _BLOCK_TAGS = (
 log = logging.getLogger(__name__)
 
 
+_HIDDEN_STYLE = re.compile(
+    r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|em|rem|pt|%)?\s*(?:;|$)|"
+    r"(?:left|top|text-indent)\s*:\s*-\d{3,}|clip\s*:\s*rect\(\s*0",
+    re.IGNORECASE,
+)
+_HIDDEN_CLASS = re.compile(r"(?:^|\s)(?:sr-only|visually-hidden|screen-reader-text)(?:\s|$)")
+
+
+def drop_hidden(tree: LexborHTMLParser) -> None:
+    """Remove elements a browser would not show (``hidden``, ``aria-hidden="true"``,
+    ``display:none``, ``visibility:hidden``): text planted there is not on the page."""
+    for node in tree.css("[hidden],[aria-hidden],[style],[class]"):
+        attrs = node.attributes
+        if (
+            "hidden" in attrs
+            or (attrs.get("aria-hidden") or "").strip().lower() == "true"
+            or _HIDDEN_STYLE.search(attrs.get("style") or "")
+            or _HIDDEN_CLASS.search(attrs.get("class") or "")
+        ):
+            node.decompose()
+
+
 def page_text(html: str) -> str:
     """Visible body text: scripts and styles removed, blocks separated by a space, inline
     markup joined as rendered, and all whitespace runs collapsed."""
     tree = LexborHTMLParser(html)
     tree.strip_tags(_NON_TEXT_TAGS, recursive=True)
-    for node in tree.css(_BLOCK_TAGS):
+    drop_hidden(tree)
+    for node in tree.css(BLOCK_TAGS):
         node.insert_before(" ")
         node.insert_after(" ")
     body = tree.body  # lexbor always creates one; typed optional
@@ -63,6 +87,24 @@ def make_client() -> httpx.Client:
         verify=ssl_context(),
         transport=pinned_transport(verify=ssl_context()),
     )
+
+
+class HttpFailure(SourceFailure):
+    """The server answered with an error status (``status``); lets a caller tell a dead page
+    (404, 410) from a blocked or flaky one."""
+
+    def __init__(self, message: str, status: int) -> None:
+        super().__init__(message)
+        self.status = status
+
+
+@dataclass(frozen=True)
+class FetchedPage:
+    """A page read by ``Fetcher.page``: the URL it finally came from (after redirects) and its
+    text (the HTML)."""
+
+    url: str
+    text: str
 
 
 class RobotsDisallowed(SourceFailure):
@@ -144,7 +186,11 @@ class Fetcher:
         delay: float = DEFAULT_DELAY,
         *,
         sleep: Callable[[float], None] | None = None,
+        deadline: Callable[[], float | None] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        self._deadline = deadline  # the clock time after which a body is not read any further
+        self._clock = clock
         self._client = client
         self._delay = delay
         self._sleep = time.sleep if sleep is None else sleep
@@ -162,6 +208,9 @@ class Fetcher:
                 raise SourceFailure(f"response larger than {MAX_BYTES} bytes for {url}")
             body = bytearray()
             for chunk in resp.iter_bytes():  # decoded, so a compression bomb is capped too
+                limit = self._deadline() if self._deadline is not None else None
+                if limit is not None and self._clock() > limit:
+                    raise SourceFailure(f"time budget used while reading {url}")
                 body += chunk
                 if len(body) > MAX_BYTES:
                     raise SourceFailure(f"response larger than {MAX_BYTES} bytes for {url}")
@@ -234,18 +283,26 @@ class Fetcher:
         browser step, which must honour robots.txt too unless a source overrides it."""
         return self._allowed(name, url)
 
+    def page(
+        self, name: str, url: str, *, allow: Callable[[str], bool] | None = None
+    ) -> FetchedPage:
+        """Like ``text`` but also gives the final URL after redirects, and a failing HTTP
+        status raises ``HttpFailure`` (a ``SourceFailure``) carrying the status."""
+        try:
+            resp = self._fetch(name, url, check_robots=True, allow=allow)
+            resp.raise_for_status()
+        except httpx.HTTPStatusError as exc:
+            status = exc.response.status_code
+            raise HttpFailure(f"HTTP {status} for {url}", status) from exc
+        except httpx.HTTPError as exc:
+            raise SourceFailure(f"request failed for {url}: {exc}") from exc
+        except (httpx.InvalidURL, ValueError) as exc:  # a malformed link on a page
+            raise SourceFailure(f"invalid URL {url!r}: {exc}") from exc
+        return FetchedPage(str(resp.request.url), resp.text)
+
     def text(self, name: str, url: str, *, allow: Callable[[str], bool] | None = None) -> str:
         """Page text after robots checks on every hop; raises SourceFailure (or its subclass
         RobotsDisallowed) instead of returning anything for blocked or failed requests and
         for malformed URLs (``httpx.InvalidURL`` is not an ``httpx.HTTPError``). ``allow``, when
         given, must accept the URL and every redirect hop, else nothing more is requested."""
-        try:
-            resp = self._fetch(name, url, check_robots=True, allow=allow)
-            resp.raise_for_status()
-        except httpx.HTTPStatusError as exc:
-            raise SourceFailure(f"HTTP {exc.response.status_code} for {url}") from exc
-        except httpx.HTTPError as exc:
-            raise SourceFailure(f"request failed for {url}: {exc}") from exc
-        except (httpx.InvalidURL, ValueError) as exc:  # a malformed link on a page
-            raise SourceFailure(f"invalid URL {url!r}: {exc}") from exc
-        return resp.text
+        return self.page(name, url, allow=allow).text

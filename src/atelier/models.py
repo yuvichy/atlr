@@ -139,6 +139,67 @@ class LabProfile:
     one_liner_key: str | None = None
 
 
+LAB_SIGNALS = (
+    "has undergrads",
+    "welcomes",
+    "not taking",
+    "past undergrads",
+    "none found",
+    "unread",
+)
+LAB_STATUSES = ("ok", "dead", "unreachable", "blocked", "empty")
+LAB_CHECKS = ("verified", "mismatch", "dead", "unverified")
+
+
+@dataclass(frozen=True)
+class LabCrawl:
+    """What a read of the lab's own website found (``atelier.enrich.labcrawl``).
+
+    ``signal`` is one of ``LAB_SIGNALS``: "welcomes" (the lab says it takes or welcomes
+    undergraduates), "has undergrads" (undergraduates are listed as members or alumni, or the
+    lab says it has worked with them), "past undergrads" (only former undergraduates or old
+    news: the lab has taken them before), "not taking" (it says it does not), "none found" (the
+    pages read say nothing) or "unread" (no page could be read: see ``flags``). ``evidence`` is a quote of at most 160 characters copied from the
+    page at ``source_url``. ``undergrads`` counts the current undergraduates listed,
+    ``alumni_undergrads`` the former ones, ``members`` the current members listed (None: the
+    pages have no member list we could read). ``pages`` is how many pages were read and
+    ``read`` their URLs. ``status`` is one of ``LAB_STATUSES`` ("dead": the link gives 404/410;
+    "unreachable": it did not load; "blocked": the site refuses robots or automated reads;
+    "empty": no readable text). ``title`` is the lab home page's title, ``about`` a sentence in
+    the lab's own words, ``themes`` its research list. ``flags`` are accuracy warnings against
+    what we hold (dead link, a site that never mentions the person, another topic...). ``by`` is
+    "code" or "ai" (the model read the page text the code could not classify).
+    ``lab_name`` is the lab's name cleaned from its site's title or heading (None when the site
+    gives none: never guessed). ``lab_check`` is one of ``LAB_CHECKS``: "verified" (the site
+    names this person as its PI or lead), "mismatch" (it is someone else's lab or a generic
+    department page), "dead" (the link is broken) or "unverified" (could not tell)."""
+
+    lab_url: str
+    checked: date
+    status: str
+    signal: str
+    evidence: str | None = None
+    source_url: str | None = None
+    undergrads: int = 0
+    alumni_undergrads: int = 0
+    members: int | None = None
+    pages: int = 0
+    read: tuple[str, ...] = ()
+    title: str | None = None
+    about: str | None = None
+    themes: tuple[str, ...] = ()
+    flags: tuple[str, ...] = ()
+    by: str = "code"
+    lab_name: str | None = None
+    lab_check: str = "unverified"
+
+    @property
+    def evidence_kind(self) -> str:
+        """ "summary" when ``evidence`` was assembled by the crawler ("Listed under ...: name"),
+        else "quote" (words found on the page)."""
+        return "summary" if (self.evidence or "").startswith("Listed under ") else "quote"
+
+
 @dataclass(frozen=True)
 class Enrichment:
     """Research enrichment of one item (Task 10d). Everything is optional: an item without
@@ -307,6 +368,7 @@ class Opportunity:
     departments: tuple[str, ...] = ()
     profile: LabProfile | None = None
     extras: Enrichment | None = None
+    lab_crawl: LabCrawl | None = None
     former_ids: tuple[str, ...] = ()
     merged_ids: tuple[str, ...] = ()
     source_snapshot: date | None = None

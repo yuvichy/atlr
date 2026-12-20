@@ -11,9 +11,9 @@
   --rule: #e3e0da;     /*  header rule, panel edge */
   --rule-soft: #efede9;/*  row separators */
   /* v16, one cursor (DESIGN.md "the cursor"): where you are is a full-row tint and never a bar.
-     One token per theme, --cursor-row (light 1.48:1 off the page, dark 1.56:1). --hover is a whisper. */
+     One token per theme, --cursor-row (light 1.56:1 off the page, dark 1.56:1). --hover is a whisper. */
   --hover: #faf9f6;
-  --cursor-row: #d8d4cb;
+  --cursor-row: #d2cfc5;
   --cursor-strong: #ccc8bf; /* the strong-tint style: one step darker */
   --cursor-style: tint;     /* tint | outline | strong-tint: the one switch for how the cursor looks */
   /* the palette is unchanged; on the darker light cursor row only, the dim and signal text steps one
@@ -25,7 +25,7 @@
   --here: #f5f3ee;     /*  a quiet tint: chosen rows, the page you are on in the sidebar, chips, the current stage */
   --rule-under: inset 0 -1px 0 var(--ink-3); /* focus on a toolbar control: 1px ink-3, quieter than the
                                                 selected tab's bold text + 2px ink-2 line (v7c) */
-  --focus: #d2cfc5;    /*  the focused cell or link slot, filled edge to edge, one step past the cursor row (on-cursor tokens: ink-3 4.8:1) */
+  --focus: #d2cfc5;    /*  the focused cell or link slot, filled edge to edge, the same shade as the cursor row (on-cursor tokens: ink-3 4.8:1) */
   --red: #a3302a;      /*  7.0:1  closing soon / follow-up due (v8), always with words */
   --red-bg: #f9e4e0;   /*  the red highlight; red on it 5.71:1 */
   --yellow: #7a5600;   /*  6.65:1  worth a look (v8): ochre text, always with words */
@@ -73,7 +73,7 @@ body { --cursor-fill: var(--cursor-row); --cursor-line: none; }
   --rule-soft: #2e2d2b;
   --hover: #2c2b29;    /*  the row under the mouse: one step off the page, no rule */
   --here: #383634;     /*  a quiet tint: chosen rows, the page you are on, chips */
-  --focus: #464442;    /*  the focused cell: a step above the cursor row; red on it 4.5:1 */
+  --focus: #42403e;    /*  the focused cell: the same shade as the cursor row */
   --cursor-row: #42403e; /*  the cursor: 1.56:1 off the page (chosen 1.34, hover 1.15) */
   --cursor-strong: #4d4b49; /* the strong-tint style: one step lighter than the cursor row */
   --on-cursor-ink-3: #b7b5b2; --on-cursor-red: #f5998a; --on-cursor-green: #8fc79d; --on-cursor-yellow: #e3bc5a;
@@ -103,7 +103,7 @@ body { --cursor-fill: var(--cursor-row); --cursor-line: none; }
   --rule-soft: #2e2d2b;
   --hover: #2c2b29;    /*  the row under the mouse: one step off the page, no rule */
   --here: #383634;     /*  a quiet tint: chosen rows, the page you are on, chips */
-  --focus: #464442;    /*  the focused cell: a step above the cursor row; red on it 4.5:1 */
+  --focus: #42403e;    /*  the focused cell: the same shade as the cursor row */
   --cursor-row: #42403e; /*  the cursor: 1.56:1 off the page (chosen 1.34, hover 1.15) */
   --cursor-strong: #4d4b49; /* the strong-tint style: one step lighter than the cursor row */
   --on-cursor-ink-3: #b7b5b2; --on-cursor-red: #f5998a; --on-cursor-green: #8fc79d; --on-cursor-yellow: #e3bc5a;
@@ -212,7 +212,7 @@ a:hover { text-decoration-color: var(--ink); }
 .bar-right { margin-left: auto; display: inline-flex; align-items: center; gap: 2ch; flex: 0 0 auto; }
 .more { padding: 2px 6px; font-size: 15px; line-height: 1; color: var(--ink-2); }
 .search { display: inline-flex; align-items: baseline; gap: 1ch; flex: 0 0 auto; }
-.search input { width: 26ch; background: transparent; border: 0; border-bottom: 1px solid var(--faint); padding: 2px 2px; text-overflow: ellipsis; }
+.search input { width: 29ch; background: transparent; border: 0; border-bottom: 1px solid var(--faint); padding: 2px 2px; text-overflow: ellipsis; }
 .search input:focus { border-bottom-color: var(--ink-2); outline-offset: 0; }
 .search input::placeholder { color: var(--ink-3); }
 
@@ -345,7 +345,11 @@ td.matches .topics { color: var(--ink-3); }
 td.num, th.h-left, th.h-starred { font-variant-numeric: tabular-nums; }
 td.left, th.h-left, td.starred, th.h-starred { text-align: right; }
 td.date .dim, td.date.dim { color: var(--ink-3); }
-td.who .sep { color: var(--faint); }
+td.who .sep, td.program .sep { color: var(--faint); }
+/* an item cell that carries the words of a column left out for being nearly empty: the title gives way, the words stay */
+.grid td.program .pcell { display: flex; min-width: 0; }
+.grid td.program .pt { flex: 0 100 auto; min-width: 14ch; overflow: hidden; text-overflow: ellipsis; }
+.grid td.program .pw { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 td.who .tag.dim { color: var(--ink-3); }
 .cycle-value { color: var(--ink); }
 .cycle-when { color: var(--ink-3); }
@@ -357,6 +361,8 @@ td.links { text-overflow: clip; }
 .slot-lab { width: 3.4ch; }
 .slot-page { width: 4.4ch; }
 .slot-email { width: 5.4ch; }
+/* the People links are marks (⌂ lab · ↗ page · @ email), the words are the accessible names */
+td.links.glyphs .slot { width: 2.6ch; text-align: center; }
 .cell-link { padding: 1px 2px; margin: 0 -2px; }
 
 tr.is-grey > td, tr.is-grey td .good, tr.is-grey td .cycle-value, tr.is-grey td .hit-list,
@@ -426,7 +432,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 .help-box h2 { column-span: all; margin: 0 0 8px; }
 .help-box dl { margin: 0 0 6px; }
 .help-box dl > div { display: grid; grid-template-columns: 9ch 1fr; gap: 0 1.2ch; margin: 0 0 2px; break-inside: avoid; }
-.help-box dt { }
+.help-box dt { white-space: nowrap; }
 .help-box dd { margin: 0; color: var(--ink-2); }
 .help-box p { margin: 4px 0 0; max-width: none; break-inside: avoid; }
 .entry-box { width: 66ch; }
@@ -496,9 +502,10 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .rail-n { color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .rail-item.on { color: var(--ink); background: var(--here); }
 .rail-item.on .rail-n { font-weight: 400; }
-.rail-keys { margin: auto 0 0; padding: 12px 16px 0; font-size: 12px; line-height: 2; color: var(--ink-3); }
+.rail-keys { margin: auto 0 0; padding: 12px 16px 0; font-size: 12px; line-height: 2; color: var(--ink-3); overflow-wrap: anywhere; }
+.rail-keys a { overflow-wrap: anywhere; }
 
-.st-col { flex: 1 1 auto; min-width: 0; max-width: 920px; padding: 4px 0 40vh 32px; }
+.st-col { flex: 1 1 auto; min-width: 0; max-width: 1240px; padding: 4px 0 40vh 32px; }
 .st-alone { padding-top: 24px; }
 .st-note { margin: 16px 0 8px; padding: 0 10px; color: var(--ink-2); max-width: 80ch; line-height: 1.55; }
 .st-note.error { color: var(--red); }
@@ -514,6 +521,8 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .st-meta { font-size: 12px; font-weight: 400; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
 .st-row:focus-visible { outline-offset: -2px; }
 .st-col .st-row:focus { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; }
+/* the cursor row here is the same tint as the tables': no rule under it */
+.st-col .st-row:focus, .st-col .st-row:focus-visible { box-shadow: none; }
 .st-empty { margin: 8px 10px; color: var(--ink-3); }
 
 /* the section you jump to: the same paper tint as every "you are here", filling the section
@@ -643,6 +652,8 @@ td.fit.fit-off-topic { font-style: italic; }
 /* v9 smart filters (DESIGN.md v9) ------------------------------------------------------- */
 /* the search box's example: the typed form in ink-2, the explanation in ink-3, one line */
 .search-example { color: var(--ink-3); white-space: nowrap; font-size: 12px; }
+/* the example lives in the box's placeholder; this copy is only what the box is described by */
+#search-example { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .search-example.short .ex-more { display: none; }
 .search-example .ex-q { color: var(--ink-2); border-bottom: 1px dotted var(--faint); }
 @media (max-width: 1179px) { .search-example { display: none; } }
@@ -675,6 +686,8 @@ td.matches .hit-list { display: inline-flex; max-width: calc(100% - 6ch); margin
 td.matches .hit-term { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 td.matches .hit-src { flex: 0 0 auto; color: var(--ink-2); white-space: nowrap; }
 .d-list.hits + .d-p.dim { margin-top: 0.6em; }
+/* the bar keeps its ⋯ in view from 1280 up: a little less air between the controls below 1600px */
+@media (max-width: 1599px) { .toolbar { gap: 0 18px; } }
 /* v12: below 1440px the toolbar gaps tighten (the search box keeps its width: its placeholder is never cut) so To do (which adds the talks
    toggle) still has room for the short example "e.g. neuro imaging" at 1280 */
 @media (max-width: 1439px) {
@@ -895,7 +908,6 @@ td.dept .lab-name { color: var(--ink-3); }
 .grid td.labmark { text-align: center; padding: 0; color: var(--ink-3); }
 /* a lab is a row like a professor; opened, its professors sit under it, indented */
 .grid tr.lab-child > td.name { padding-left: 24px; }
-.grid tr.lab-child > td.star { color: transparent; }
 
 /* the undergrads key under the toolbar (u): one muted line, only where the column is */
 .legend { padding: 0 var(--pad-x, 16px) 6px 16px; color: var(--ink-3); font-size: 0.92em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -904,6 +916,7 @@ td.ug, th.h-ug { padding-left: 0; padding-right: 0; white-space: nowrap; }
 
 /* To do: the next-7-days strip above the list (one compact block, no bold, no pills) */
 .td-week { padding: 6px 8px 8px; font-size: 13px; }
-.wk-line { margin: 0; display: flex; flex-wrap: wrap; gap: 0 18px; line-height: 22px; }
-.wk-label { color: var(--ink-3); min-width: 11ch; }
+.wk-line { margin: 0; display: flex; gap: 0 18px; line-height: 22px; }
+.wk-label { color: var(--ink-3); flex: none; }
+.wk-items { display: flex; flex-wrap: wrap; gap: 0 18px; min-width: 0; }
 .wk-missed .wk-item { color: var(--ink-3); }

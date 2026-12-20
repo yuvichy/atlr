@@ -20,7 +20,7 @@
 <header class="top">
   <div class="toolbar" id="toolbar" data-tb-row="1" role="toolbar" aria-label="Search, sort and toggles">
   <h2 id="page-title" class="page-title"></h2>
-    <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search: name, topic, paper, note" aria-label="Search" aria-describedby="search-example"><span id="search-example" class="search-example">e.g. <span class="ex-q">neuro imaging</span><span class="ex-more"> · both words</span></span><span id="search-meaning-hint" class="search-example" hidden><kbd>⌘↵</kbd> by meaning</span></label>
+    <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search, e.g. neuro imaging" aria-label="Search" aria-describedby="search-example"><span id="search-example" class="search-example">e.g. <span class="ex-q">neuro imaging</span><span class="ex-more"> · both words</span></span><span id="search-meaning-hint" class="search-example" hidden><kbd>⌘↵</kbd> by meaning</span></label>
     <button id="sort" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort">sort</button>
     <button id="tier" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Fit tier filter" hidden>fit</button>
     <button id="ai-role" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="AI involvement filter (a)" hidden>AI</button>
@@ -116,8 +116,8 @@
       <div><dt>← →</dt><dd>move between cells, skipping empty ones; at the first cell ← goes to the sidebar, at the last → opens the details (in To do, the kit); ← or Esc comes back</dd></div>
       <div><dt>x</dt><dd>star or unstar the current row; a starred row shows a plain x. The cursor stays put even if the row moves to the top.</dd></div>
       <div><dt>⇧↑ ⇧↓</dt><dd>choose several rows: ⇧↑↓ or ⇧-click takes a range, ⌘-click adds or drops one row; a plain arrow or Esc clears the choice</dd></div>
-      <div><dt>Enter · Space · i</dt><dd>open the details panel on the right for the row under the cursor (the table is full width until then); while it is open ↑ ↓ move the cursor and the panel follows; Esc closes it</dd></div>
-      <div><dt>→ ← on a lab</dt><dd>People: a lab with two or more professors is one row. → opens it downward to its professors, ← closes it; Enter opens the lab's details</dd></div>
+      <div><dt>Space · i</dt><dd>open the details panel on the right for the row under the cursor (the table is full width until then); while it is open ↑ ↓ move the cursor and the panel follows; Esc closes it</dd></div>
+      <div><dt>→ ← lab</dt><dd>People: a lab with two or more professors is one row. → opens it downward to its professors, ← closes it; Enter opens the lab's details</dd></div>
       <div><dt>a · f</dt><dd>People: a opens the AI involvement filter (Any AI · Any · Builds · Studies · Uses), f the field filter; ↑ ↓ choose, Enter picks</dd></div>
       <div><dt>Enter</dt><dd>do what the cell says: the x column stars · a link opens · status advances · notes edits · “your x” shows those people · anything else opens the details</dd></div>
       <div><dt>⌘⏎</dt><dd><b>open the link under the cursor in a background tab</b> (Ctrl+Enter elsewhere). The browser does this itself, so it always works; ⌘-click and middle-click do the same.</dd></div>

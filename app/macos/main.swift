@@ -254,7 +254,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func showWindowAction(_ sender: Any?) { showWindow() }
 
-    /// View > People … Settings (⌘1–⌘9): the page is the site URL's fragment; the site switches
+    /// View > People … Settings (⌘0–⌘9): the page is the site URL's fragment; the site switches
     /// tabs on hashchange (or reads the fragment when it loads), so no JavaScript bridge.
     @objc func showPage(_ sender: NSMenuItem) {
         guard let page = sender.representedObject as? String,
@@ -611,10 +611,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             item("Delete", #selector(NSText.delete(_:)), ""),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
         ]))
-        // the sidebar's order and number keys (Done is 9 so 3 to 8 keep their old numbers)
+        // the sidebar's order and number keys (Done is 9 and Applications 0, so 3 to 8 keep
+        // their old numbers)
         let pages = [
             ("People", "people", "1"), ("To do", "todo", "2"), ("Done", "done", "9"),
-            ("Opportunities", "deadlines", "3"), ("Starred", "starred", "4"),
+            ("Applications", "applications", "0"), ("Opportunities", "deadlines", "3"), ("Starred", "starred", "4"),
             ("Email list", "email", "5"), ("Status", "status", "6"), ("You", "you", "7"),
             ("Settings", "settings", "8"),
         ]

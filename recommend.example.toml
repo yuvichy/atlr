@@ -1,0 +1,63 @@
+# Recommendation rules for the To do page (atelier.recommend) and your chosen applications.
+# This is a neutral example. To customize, copy it to local/recommend.toml (gitignored) and edit
+# that copy: atlr reads local/recommend.toml only. Every rule is coarse on purpose and never
+# hides anything.
+#
+#   red    "act this week": a chosen application, or a strong match, closing within red_days
+#   yellow "worth a look": a strong match closing later, any topic match, or an item in one of
+#          yellow_categories that a first-year can apply to, but only when it fits you and is
+#          timely (the yellow_* rules below)
+#   strong match: hits one of strong_topics (all topics when empty) AND first_year is in
+#          strong_first_year (items from outside the catalogue have no first_year: never red)
+#
+# The topics below are examples for a student leaning toward computing and the sciences; replace
+# them with your own. `avoid` is used only when no topic matches.
+# Terms are whole words, case-insensitive (a trailing s/es also matches).
+
+[recommend]
+enabled = true
+red_days = 14
+strong_topics = []                 # empty: every topic below is strong
+strong_first_year = ["yes"]
+yellow_categories = ["travel", "ai_tools", "competition", "fellowship", "industry"]
+# Yellow follows your fit (local/fit.toml):
+#   yellow_tiers    fit tiers that can be yellow. Off-topic items are never yellow. "core" =
+#                   a specific interest of yours; add "maybe" to let weaker fits in.
+#   yellow_maybe_days  a "maybe" item is still yellow when it closes within this many days
+#                   (0: never), because a deadline makes a weak fit worth a quick look.
+#   yellow_days     a dated item is yellow only when it closes or happens within this many days
+#                   (0: no limit). Red takes over inside red_days.
+#   yellow_undated_first_year  an item with no real date (rolling, board, placeholder) is yellow
+#                   only if its first_year is in this list; add "unclear" for more of them.
+yellow_tiers = ["core"]
+yellow_maybe_days = 14
+yellow_days = 30
+yellow_undated_first_year = ["yes"]
+avoid = ["mineral", "minerals", "mining"]
+
+[recommend.topics]
+"ML ethics" = ["ai ethics", "algorithmic fairness", "responsible ai"]
+"ML" = ["machine learning", "deep learning", "reinforcement learning", "artificial intelligence", "neural network", "llm", "ml"]
+"robotics" = ["robotics", "robot learning"]
+"quantum" = ["quantum"]
+"comp bio" = ["computational biology", "bioinformatics"]
+
+# People tiers beyond professors (people audit 2026-12-21). Postdocs, AI-in-science
+# fellows and Kruskal instructors are often the most reachable first mentors, but they are not
+# collected yet: this switch is reserved and nothing reads it until the postdoc collector lands
+# (it will read the DSI fellows-and-scholars page and the Statistics postdoc/Kruskal lists, and
+# link each postdoc to their PI's lab). Off by default.
+#   postdoc_tier     true: show postdocs as a softer tier under their PI's lab
+#   postdoc_sources  extra people-page URLs to read for postdocs (empty: the built-in pages)
+[people]
+postdoc_tier = false
+postdoc_sources = []
+
+[applications]
+default_stage = "not started"     # not started | working | submitted | result
+
+# Your chosen applications. `entry` is the catalogue id in opportunities.toml; `kit` is the
+# file name of your own notes in local/applications/ (never copied or committed).
+# [[applications.chosen]]
+# entry = "example-summer-fellowship"
+# kit = "example-summer-fellowship.md"

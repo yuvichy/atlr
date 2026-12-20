@@ -1,0 +1,153 @@
+# Coarse fit tiers (core / maybe / off-topic) for people and opportunities (atelier.fit).
+# This is a neutral example. To customize, copy it to local/fit.toml (gitignored) and edit that
+# copy, or edit the same lists on the You page once the copy exists. atlr reads local/fit.toml
+# only; without it there are no fit tiers. The tiers hide nothing: off-topic items only sink and
+# are labelled. What Opportunities lists by default is set under [worth], at the end. Tiers are "rule-based" until a later AI pass.
+#
+#   core       a specific (not broad, see below) interest matches what the item says it is about
+#              (topic tags, one-liner, title, department, description) and no exclusion matches
+#              anywhere
+#   off-topic  an exclusion matches and no interest does
+#   maybe      anything else: both matched (the reason names both), an interest only in the
+#              summary or paper titles (a passing mention), or nothing matched
+#
+# Terms are whole words or phrases, case-insensitive (a trailing s/es also matches), never matched
+# against a person's name. The interests below are examples for a student leaning toward
+# computing and the sciences; replace them with your own.
+
+[fit]
+enabled = true
+# Broad interests are generic topics that a large share of the university shares ("machine
+# learning" is a tag on hundreds of people). On their own they give "maybe"; they still count
+# when a specific interest matches too. Name them by the interest's label below. Remove a name to
+# make it count on its own again.
+broad = ["ML and AI"]
+# Topic tags that only an OpenAlex topic search put on a person (their sources hold "OpenAlex:
+# <tag>") record what was searched for, not what the person works on ("quantum computing" can sit
+# on a radiologist or a statistician). Such a tag counts as core only when at least this many
+# other places (summary, lab page, paper titles, department, description) also mention it;
+# otherwise it is a passing mention, so the person is "maybe". 0 turns this off. Tags from a
+# department or lab page or the Chicago Quantum Exchange list are never affected.
+search_tag_support = 2
+# An exclusion only turns core into maybe. "ai ethics" or "algorithmic fairness" next to
+# bioethics / medical ethics usually means clinical-allocation ethics, not AI ethics. Robotic
+# surgery matches the "robotics" interest on the word "robotic" alone; it is surgery, not robots.
+exclusions = [
+  "mineral", "minerals", "quarrying", "mining",
+  "bioethics", "medical ethics", "clinical ethics",
+  "robotic surgery", "robotic-assisted", "da vinci", "robotic bypass",
+]
+
+[fit.interests]
+# Keep terms specific: a bare word ("fairness", "quantum", "robustness") also matches fairness in
+# economics, quantum dots and statistical robustness.
+"ML ethics" = [
+  "ai ethics", "algorithmic fairness", "fairness in machine learning", "responsible ai",
+  "trustworthy ai", "explainable ai", "interpretable machine learning",
+]
+"ML and AI" = ["machine learning", "deep learning", "reinforcement learning", "artificial intelligence", "neural network", "large language model", "llm", "ai", "learning theory"]
+"climate modeling" = ["climate model", "climate modeling", "earth system model", "atmospheric dynamics"]
+# Quantum computing and information only: the bare word "quantum" matches quantum chemistry,
+# quantum materials and quantum dots.
+"quantum" = [
+  "quantum computing", "quantum computer", "quantum computation", "quantum information",
+  "quantum algorithm", "quantum error correction", "quantum cryptography",
+  "quantum machine learning", "quantum hardware", "quantum simulation", "quantum network", "qubit",
+]
+# Genomics counts only when computational: bare "genomics" is a tag on many wet-lab geneticists.
+"comp bio" = [
+  "computational biology", "bioinformatics", "protein design", "computational genomics",
+  "statistical genomics", "machine learning for genomics",
+]
+# "manipulation" alone matches political and data manipulation, so it is "robotic manipulation".
+"robotics" = [
+  "robotics", "robot learning", "robot", "autonomous navigation", "state estimation", "slam",
+  "motion planning", "embodied ai", "legged locomotion", "robotic manipulation",
+]
+
+# Within one fit score, people are ordered by their thread: the interest the AI rating says their
+# work belongs to. By default the order of the interests above decides (the first weighs 1, each
+# next one a step less). To set it yourself, uncomment this table: weights run from 0 to 1, and
+# an interest left out weighs 0. Changing it reorders the list on the next site build; it never
+# changes anyone's fit and never re-rates anyone.
+# [fit.threads]
+# "climate modeling" = 1.0
+# "ML ethics" = 0.9
+# "comp bio" = 0.5
+# "robotics" = 0.4
+
+# Learning from your marks: which labs you move, star, rate or put aside on Research. With on = true a
+# refresh asks a model at most once a day, and only after enough new marks, to order the labs of one fit
+# against each other. The fit and the labs you placed never change, and an order is used unless it is worse
+# than the order you have at predicting marks it was not shown (docs/rating.md). What was learned stands on
+# the You page, where you can correct it.
+[learn]
+on = false
+after = 5                   # new marks since the last time
+liked = []                  # names of labs you would write to: each counts like a star, without one
+                            # (Status names those that match no lab)
+
+# What is worth your time: which programs Opportunities lists by default (atelier.worth). The rest
+# stand under one line, each with its reason; nothing is deleted, a program you starred or started
+# always stays, and your own "show this" or "hide this" beats every rule. As it stands here nothing
+# is hidden: set on = true and fill in what is true for you. An empty value switches its rule off.
+[worth]
+on = false
+wanted = []                 # titles or organizers that are always listed
+# true: a program that has nothing to do with your interests and nothing to offer but a well-known
+# (not famous) organizer is hidden. Your own school, paid trips to cool places, hackathons,
+# research-style and essay contests, and what you name as wanted are not touched by it.
+hide_if_only_well_known = false
+
+[worth.me]
+level = ""                  # high_school, undergraduate, graduated, masters, phd, postdoc, professional
+class_of = 0                # the year you graduate; a program for another class says when it is yours
+countries = []              # two-letter codes: where you are a citizen, live or study
+schools = []                # your school, as programs may write it
+# A program for a group you have not said you are in is hidden, and the page asks you once. Groups:
+# women, black, hispanic_latino, native_american, asian, underrepresented, lgbtq, first_generation,
+# low_income, disability, veteran, religious.
+groups = []
+not_in_groups = []
+
+[worth.places]              # a trip that is paid to a cool place is a reason, whatever the subject
+home = []                   # two-letter codes; any other country is abroad, and abroad is cool
+cool = []                   # cities, states or countries at home that are cool too
+near = []                   # places you can go to anyway: never cool, never far
+# Where you would travel for a hackathon or contest in person whose size nobody gives: countries by
+# their two-letter codes, "Europe", and cities by their own names, so no suburb. Empty: such a contest
+# is hidden. Elsewhere abroad it is shown only when a page says that students of any country may enter
+# and something is paid.
+contests = []
+
+[worth.organizers]
+standings = ["famous", "well_known"]   # what counts as well known (also: established, little_known)
+known = []                  # names that count whatever their standing
+not_known = []              # names that never count
+
+[worth.numbers]             # 0 switches a number off
+essay_prize = 0             # US dollars from which an essay contest is worth it
+big_event = 0               # people from which an in-person hackathon is a big one
+hard_to_get_in = 0          # at most this many of 100 applicants get in
+days_to_get_there = 21      # a contest that is shown for its place (above) needs so many days
+
+[worth.subjects]            # by the names in atelier.program_facts.SUBJECTS, for example "politics"
+hidden = []                 # listed only for a paid trip or an interest under counts_as_part
+technical = []              # where real technical work is a reason on its own; empty: anywhere
+counts_as_part = []         # interests above that count as a part of another field too
+interests = []              # subjects that are an interest as a whole, for example "neuroscience"
+rare = []                   # subjects where paid research is a rare chance in itself
+
+[worth.forms]               # by the names in atelier.program_facts.FORMS, for example "talk"
+interest_only = []          # listed only when they are about an interest
+hide_full_time = "never"    # full-time work during the school year: "never", "abroad", "anywhere"
+                            # (a trip that is paid in full to a cool place stays, with a note)
+hide_full_time_jobs = false # a full-time job, wherever it is (fellowships and programs stay)
+full_time_for = []          # interests above for which full-time work counts after all, when the
+                            # organizer is well known and no page asks for a finished degree
+# A kind of program that is always worth it (repeat the table for more):
+# [[worth.forms.wanted]]
+# form = "ambassador"
+# subject = "space"         # optional
+# abroad = false            # optional: only abroad
+# why = "campus ambassador for a rocket company"

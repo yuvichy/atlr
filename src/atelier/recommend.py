@@ -1,7 +1,8 @@
 """Recommendations for the To do page, plus the user's chosen applications.
 
-Rules live in ``recommend.toml`` (``[recommend]``), so the user can change them; they are
-deliberately coarse and transparent, and they never hide anything (they only annotate):
+Rules live in ``local/recommend.toml`` (``[recommend]``; start from ``recommend.example.toml``),
+so the user can change them; they are deliberately coarse and transparent, and they never
+hide anything (they only annotate):
 
 * ``rec_level = "red"`` ("act this week"): one of the user's chosen applications that closes
   within ``red_days`` (default 14), or a *strong match* that closes within ``red_days``.

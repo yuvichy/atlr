@@ -1,7 +1,8 @@
 """Coarse fit tiers: ``core`` / ``maybe`` / ``off-topic`` per item, from ``fit.toml``.
 
-The user's interests and exclusions live in ``fit.toml`` (and, on the You page, in their saved
-state, which overrides the file in the browser with the same rules); nothing is hardcoded.
+The user's interests and exclusions live in ``local/fit.toml``, a copy of ``fit.example.toml``
+(and, on the You page, in their saved state, which overrides the file in the browser with the
+same rules); nothing is hardcoded.
 Tiers are rule-based (``RULE``) until a later AI pass, and they never hide anything:
 
 * ``core``: an interest matches what the item says it is about (topic tags, one-liner, title,

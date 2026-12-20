@@ -28,13 +28,16 @@ write the site):
    ``profile_people``, ``write_one_liners`` (the table's "what they work on" line, cached by
    summary hash), enrichment (OpenAlex author stats,
    NSF/NIH grants, upcoming talks by swept people from the UChicago events calendar
-   (``collectors.talks``; ``[feeds] uchicago_events`` in the catalogue), connections, digest,
+   (``collectors.talks``; ``[feeds] uchicago_events`` in the catalogue) and, from the same
+   read, campus and club events matching your interests (``collectors.campus_events``; also
+   Blueprint's public RSS and club iCal calendars; ``[feeds] campus_events``), connections, digest,
    prestige; rebuilt every run), ``rank`` again;
 3. ``carry_over`` (with ``unavailable`` = configured sources that failed, were skipped or were
    not run this run, so their items are kept rather than dropped), then ``hide_unchecked``
    (carried OpenAlex-only people without a faculty check are hidden unless tracked);
 4. ``apply_placeholders``, 5. ``rank``, 6. ``apply_status``, then past and no-longer-listed
-   talks dropped (``prune_talks``) and talks linked to their speakers again (``link_talks``);
+   talks and campus events dropped (``prune_talks``, ``prune_events``) and talks linked to their
+   speakers again (``link_talks``);
 7. the weekly link check (``atelier.links``: only due links, own budget, cached in
    ``data/links.json``; skipped when ``Env.links`` is None);
 8. ``save_state``, ``save_profiles``, ``write_site``; the state keeps the collectors' URLs and
@@ -47,7 +50,8 @@ write the site):
 
 The light refresh re-reads only the public program pages (``collect_public``: no OpenAlex, no
 directories, no AI), the local catalogue (edits show at once; no page check) and the UChicago
-events calendar (talks replaced by a successful read, ``merge_talks``), updates the deadlines of items it finds again, adds new ones, recomputes
+events calendar with the campus and club events (talks replaced by a successful read,
+``merge_talks``; campus events per source read, ``merge_events``), updates the deadlines of items it finds again, adds new ones, recomputes
 placeholders and status, runs the link check (so links are re-checked about weekly between
 full runs) and regenerates the site. A profile backfill applies cached link results only.
 
@@ -93,6 +97,17 @@ from atelier.collectors.browser import (
     registry_urls,
     saved_pages,
     stored_contact_pages,
+)
+from atelier.collectors.campus_events import (
+    EventRules,
+    EventsRead,
+    collect_events,
+    interest_terms,
+    is_campus_event,
+    load_rules,
+    merge_events,
+    prune_events,
+    rules_file,
 )
 from atelier.collectors.discovery import (
     CCRF_HOST,
@@ -149,7 +164,7 @@ from atelier.collectors.reporter import SOURCE as REPORTER_SOURCE
 from atelier.collectors.reporter import by_department, collect_reporter
 from atelier.collectors.talks import HOME as TALKS_HOME
 from atelier.collectors.talks import SOURCE as TALKS_SOURCE
-from atelier.collectors.talks import collect_talks, merge_talks, prune_talks
+from atelier.collectors.talks import merge_talks, prune_talks, read_calendar, talks_from
 from atelier.confirm import (
     DEFAULT_BUDGET as CONFIRM_BUDGET,
 )
@@ -288,7 +303,7 @@ FULL_STEPS = (
     "enrich: one-liners",
     "enrich: OpenAlex author stats",
     "enrich: NSF/NIH grants",
-    "collect: UChicago talks",
+    "collect: UChicago talks and campus events",
     "enrich: connections",
     "enrich: digest",
     "enrich: prestige",
@@ -305,7 +320,7 @@ FULL_STEPS = (
 LIGHT_STEPS = (
     "light: re-check program pages",
     "light: opportunity catalogue",
-    "light: UChicago talks",
+    "light: UChicago talks and campus events",
     "light: update deadlines",
     "placeholders",
     "rank",
@@ -352,6 +367,8 @@ class Paths:
     program_dedupe: Path
     program_dedupe_light: Path
     me: Path
+    events: Path
+    events_example: Path
 
     @property
     def labcrawl(self) -> Path:
@@ -390,6 +407,8 @@ class Paths:
             program_dedupe=root / "data" / "program_dedupe.json",
             program_dedupe_light=root / "data" / "program_dedupe_light.json",
             me=root / "local" / "me",
+            events=root / "local" / "events.toml",
+            events_example=root / "events.example.toml",
         )
 
 
@@ -846,6 +865,8 @@ class _Run:
     seen: list[InboxMessage] = field(default_factory=list)
     rate_limited: bool = False
     talks_feed: bool = False  # ``[feeds] uchicago_events`` in the catalogue
+    campus_feed: bool = False  # ``[feeds] campus_events`` in the catalogue
+    campus_sources: set[str] = field(default_factory=set)  # sources of last run's campus events
     browser: BrowserPages | None = None
     people_merges: list[Merge] = field(default_factory=list)  # ``dedupe_people`` this run
     people_groups: dict[str, list[Opportunity]] = field(default_factory=dict)  # survivor: originals
@@ -1262,6 +1283,7 @@ def _collect_feeds(run: _Run, catalogue: Catalogue | None) -> None:
     own source, so a failed one has its items carried over."""
     run.step(FULL_STEPS[11])
     run.talks_feed = catalogue is not None and catalogue.talks_feed
+    run.campus_feed = catalogue is not None and catalogue.campus_feed
     if catalogue is None or not catalogue.aisafety_feed:
         return
     nothing: tuple[list[Opportunity], list[str], list[Coverage]] = ([], [], [])
@@ -1280,27 +1302,123 @@ def _collect_feeds(run: _Run, catalogue: Catalogue | None) -> None:
     run.coverage += coverage
 
 
-def _collect_talks(run: _Run) -> None:
-    """Upcoming talks by the swept people from the UChicago events calendar
-    (``collectors.talks``; ``[feeds] uchicago_events = true`` in the catalogue). A failed read
-    keeps last run's talks (carried over as an unavailable source)."""
-    run.step(FULL_STEPS[20])
-    if not run.talks_feed:
-        return
-    people = [i for i in run.items if i.type is OppType.LAB]
-    nothing: tuple[list[Opportunity], Coverage | None] = ([], None)
-    (found, coverage), _ = _guard(
-        TALKS_SOURCE,
-        lambda: collect_talks(run.page, people, run.env.today),
-        nothing,
-        run.failed,
-        run.warnings,
-    )
-    if coverage is None:  # the read failed
-        run.unavailable.add(TALKS_SOURCE)
+CAMPUS_LABEL = "Campus and club events"
+
+
+@dataclass(frozen=True)
+class _EventsResult:
+    """The calendar's talks and the campus events of one read. ``talks`` is None when talks
+    are off or the calendar failed; ``events`` None when campus events are off or failed as a
+    whole; ``unavailable`` names the sources whose last items are kept."""
+
+    talks: list[Opportunity] | None
+    talks_coverage: Coverage | None
+    events: EventsRead | None
+    unavailable: set[str]
+
+
+def _event_rules(paths: Paths, failed: list[str], warnings: list[str]) -> EventRules | None:
+    """``local/events.toml``, else ``events.example.toml``, else no rules; None when the file
+    is broken (the failed source ``Campus and club events``)."""
+    path = rules_file(paths.events, paths.events_example)
+    if path is None:
+        return EventRules()
+    rules, _ = _guard(CAMPUS_LABEL, lambda: load_rules(path), None, failed, warnings)
+    return rules
+
+
+def _event_terms(paths: Paths, profile: Profile, rules: EventRules) -> tuple[str, ...]:
+    """Your interests for events: ``fit.toml`` interests (a broken file counts as none: the fit
+    step reports it), ``profile.toml`` include_fields (not weighted 0) and the rules' own."""
+    fit: tuple[str, ...] = ()
+    if paths.fit.is_file():
+        try:
+            fit = tuple(t for i in load_fit(paths.fit).interests for t in i.terms)
+        except (OSError, ValueError):
+            fit = ()
+    weights = profile.fit.term_weights
+    include = [t for t in profile.include_fields if weights.get(t.lower(), 1.0) > 0]
+    return interest_terms(fit, include, rules.interests)
+
+
+def _calendar_and_events(
+    fetch: Callable[[str, str], str],
+    *,
+    talks_on: bool,
+    campus_on: bool,
+    people: list[Opportunity],
+    known: list[Opportunity],
+    campus_sources: set[str],
+    paths: Paths,
+    profile: Profile,
+    today: date,
+    failed: list[str],
+    warnings: list[str],
+) -> _EventsResult:
+    """Read the UChicago events calendar once (when talks or campus events are on), then the
+    talks by ``people`` and the campus and club events not already in ``known``."""
+    unavailable: set[str] = set()
+    calendar = None
+    if talks_on or campus_on:
+        calendar, _ = _guard(
+            TALKS_SOURCE, lambda: read_calendar(fetch, today), None, failed, warnings
+        )
+    talks: list[Opportunity] | None = None
+    coverage: Coverage | None = None
+    if talks_on and calendar is None:
+        unavailable.add(TALKS_SOURCE)
         coverage = Coverage(TALKS_SOURCE, TALKS_HOME, "failed", 0, "calendar feed not read")
-    run.items += found
-    run.coverage.append(coverage)
+    elif talks_on and calendar is not None:
+        talks, coverage = talks_from(calendar, people, today)
+    events: EventsRead | None = None
+    if campus_on:
+        rules = _event_rules(paths, failed, warnings)
+        if rules is not None:
+            terms = _event_terms(paths, profile, rules)
+            seen = known + (talks or [])
+            events, _ = _guard(
+                CAMPUS_LABEL,
+                lambda: collect_events(fetch, calendar, rules, terms, today, known=seen),
+                None,
+                failed,
+                warnings,
+            )
+        if events is None:
+            unavailable |= campus_sources
+        else:
+            _add(failed, *events.failed)
+            unavailable |= set(events.failed)
+    return _EventsResult(talks, coverage, events, unavailable)
+
+
+def _collect_talks(run: _Run) -> None:
+    """Upcoming talks by the swept people (``collectors.talks``; ``[feeds] uchicago_events``)
+    and campus and club events matching your interests (``collectors.campus_events``;
+    ``[feeds] campus_events``), from one read of the UChicago events calendar. A failed read
+    keeps last run's items (carried over as unavailable sources)."""
+    run.step(FULL_STEPS[20])
+    if not run.talks_feed and not run.campus_feed:
+        return
+    found = _calendar_and_events(
+        run.page,
+        talks_on=run.talks_feed,
+        campus_on=run.campus_feed,
+        people=[i for i in run.items if i.type is OppType.LAB],
+        known=run.items,
+        campus_sources=run.campus_sources,
+        paths=run.paths,
+        profile=run.profile,
+        today=run.env.today,
+        failed=run.failed,
+        warnings=run.warnings,
+    )
+    run.unavailable |= found.unavailable
+    if found.talks_coverage is not None:
+        run.coverage.append(found.talks_coverage)
+    run.items += found.talks or []
+    if found.events is not None:
+        run.items += found.events.items
+        run.coverage += found.events.coverage
 
 
 def _count_people(run: _Run, source: Source, found: list[Opportunity]) -> None:
@@ -1686,6 +1804,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     )
     run.warnings += env.setup_warnings
     previous = load_state(paths.state, today=today, warnings=run.warnings)
+    run.campus_sources = {s for i in previous if is_campus_event(i) for s in i.sources}
     dismissed = load_dismissed(paths.dismissed, today=today, warnings=run.warnings)
     _tracking_warnings(paths, run.warnings)
     if not run.ai.available:
@@ -1832,7 +1951,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     run.step(FULL_STEPS[29])
     # Talks are linked again now that carry-over and status are final: past and unlisted
     # talks are dropped, and talks kept from a failed read still reach their speakers.
-    items = link_talks(prune_talks(apply_status(items, today), today))
+    items = link_talks(prune_events(prune_talks(apply_status(items, today), today), today))
     run.step(FULL_STEPS[30])
     _check_links(paths, env, items, run.failed, run.warnings)
 
@@ -1953,18 +2072,23 @@ def run_light(paths: Paths, env: Env) -> Path:
 
     env.log(LIGHT_STEPS[2])
     talks: list[Opportunity] | None = None  # None: not read (switched off or failed)
-    if catalogue is not None and catalogue.talks_feed:
-        people = [i for i in previous if i.type is OppType.LAB]
+    events: EventsRead | None = None
+    if catalogue is not None and (catalogue.talks_feed or catalogue.campus_feed):
         fetcher = Fetcher(env.client, env.delay, sleep=env.sleep)
-        no_talks: tuple[list[Opportunity], Coverage | None] = ([], None)
-        (found_talks, coverage), _ = _guard(
-            TALKS_SOURCE,
-            lambda: collect_talks(fetcher.text, people, today),
-            no_talks,
-            failed,
-            warnings,
+        read = _calendar_and_events(
+            fetcher.text,
+            talks_on=catalogue.talks_feed,
+            campus_on=catalogue.campus_feed,
+            people=[i for i in previous if i.type is OppType.LAB],
+            known=[i for i in previous if not is_campus_event(i)] + fresh,
+            campus_sources=set(),
+            paths=paths,
+            profile=profile,
+            today=today,
+            failed=failed,
+            warnings=warnings,
         )
-        talks = found_talks if coverage is not None else None
+        talks, events = read.talks, read.events
 
     env.log(LIGHT_STEPS[3])
     merged = merge_duplicates(fresh, listing_urls=_listing_urls(sources), today=today)
@@ -1984,6 +2108,8 @@ def run_light(paths: Paths, env: Env) -> Path:
     items += [replace(f, new=True) for f in found.values()]
     if talks is not None:
         items = merge_talks(items, talks, dismissed=dismissed)
+    if events is not None:
+        items = merge_events(items, events.items, read=events.read, dismissed=dismissed)
     # State written before the faculty check existed: hide its unchecked OpenAlex-only people.
     items, hidden = hide_unchecked(
         items,
@@ -1997,7 +2123,7 @@ def run_light(paths: Paths, env: Env) -> Path:
     env.log(LIGHT_STEPS[5])
     items = rank(items, profile)
     env.log(LIGHT_STEPS[6])
-    items = link_talks(prune_talks(apply_status(items, today), today))
+    items = link_talks(prune_events(prune_talks(apply_status(items, today), today), today))
     env.log(LIGHT_STEPS[7])
     _check_links(paths, env, items, failed, warnings)
     env.log(LIGHT_STEPS[8])

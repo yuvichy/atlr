@@ -116,6 +116,7 @@ class Catalogue:
     opp_types: tuple[OppTypeDef, ...] = DEFAULT_OPP_TYPES
     aisafety_feed: bool = False
     talks_feed: bool = False
+    campus_feed: bool = False
 
 
 def entry_id(slug: str) -> str:
@@ -262,19 +263,20 @@ def _opp_types(raw: object) -> tuple[OppTypeDef, ...]:
     return tuple(out)
 
 
-def _feeds(raw: object) -> tuple[bool, bool]:
-    """``[feeds] aisafety = true`` switches on the AISafety.com collector and
-    ``uchicago_events = true`` the talks from the UChicago events calendar."""
+def _feeds(raw: object) -> tuple[bool, bool, bool]:
+    """``[feeds] aisafety = true`` switches on the AISafety.com collector,
+    ``uchicago_events = true`` the talks from the UChicago events calendar and
+    ``campus_events = true`` the campus and club events (``collectors.campus_events``)."""
     if raw is None:
-        return False, False
+        return False, False, False
     if not isinstance(raw, dict):
         raise ValueError("feeds must be a table")  # noqa: TRY004
     out: list[bool] = []
-    for key in ("aisafety", "uchicago_events"):
+    for key in ("aisafety", "uchicago_events", "campus_events"):
         if not isinstance(raw.get(key, False), bool):
             raise ValueError(f"feeds: {key} must be true or false")  # noqa: TRY004
         out.append(bool(raw.get(key, False)))
-    return out[0], out[1]
+    return out[0], out[1], out[2]
 
 
 def _page_check(raw: object) -> PageCheckConfig:
@@ -319,8 +321,8 @@ def load_catalogue(path: Path) -> Catalogue:
                 f"duplicate program {e.id!r} in {path.name}: same name as {names[key]!r}"
             )
         names[key] = e.id
-    aisafety, talks = _feeds(raw.get("feeds"))
-    return Catalogue(entries, _page_check(raw.get("page_check")), types, aisafety, talks)
+    aisafety, talks, campus = _feeds(raw.get("feeds"))
+    return Catalogue(entries, _page_check(raw.get("page_check")), types, aisafety, talks, campus)
 
 
 def name_key(name: str) -> tuple[str, ...]:

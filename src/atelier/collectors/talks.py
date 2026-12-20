@@ -50,7 +50,9 @@ from atelier.models import (
 SOURCE = "UChicago events calendar"
 API = "https://events.uchicago.edu/live/json/events"
 HOME = "https://events.uchicago.edu/"
-FIELDS = "location,summary,description,group_title"
+FIELDS = (
+    "location,summary,description,group_title,event_types"  # event_types brings the audience too
+)
 WINDOW_DAYS = 120
 MAX_EVENTS = 5000  # the feed's own cap on one query (it pages 100 at a time)
 MAX_PAGES = 40
@@ -186,6 +188,8 @@ class Event:
     venue: str | None
     group: str | None
     text: str
+    types: tuple[str, ...] = ()  # LiveWhale event types ("Lectures-Seminars", "Arts", ...)
+    audience: tuple[str, ...] = ()  # "Undergraduate Student", "Public", ...
 
 
 def page_url(today: date, page: int) -> str:
@@ -198,6 +202,12 @@ def page_url(today: date, page: int) -> str:
 
 def _text(value: object) -> str:
     return " ".join(html.unescape(value).split()) if isinstance(value, str) else ""
+
+
+def _labels(value: object) -> tuple[str, ...]:
+    if not isinstance(value, list):
+        return ()
+    return tuple(t for t in (_text(v) for v in value) if t)
 
 
 def _plain(value: object) -> str:
@@ -222,6 +232,8 @@ def _event(raw: object) -> Event | None:
         venue=_text(raw.get("location")) or None,
         group=_text(raw.get("group_title")) or None,
         text=" ".join(t for t in (_plain(raw.get("summary")), _plain(raw.get("description"))) if t),
+        types=_labels(raw.get("event_types")),
+        audience=_labels(raw.get("event_types_audience")),
     )
 
 
@@ -399,14 +411,20 @@ def talk_items(
     return sorted(out, key=lambda i: (i.deadline or today, i.title))
 
 
-def collect_talks(
-    fetch: Callable[[str, str], str], people: Iterable[Opportunity], today: date
-) -> tuple[list[Opportunity], Coverage]:
-    """Every feed page through ``fetch(source name, url)`` (the polite fetcher), then the
-    talks of ``people`` and a coverage row. A failed page raises (the caller's guard)."""
+def read_calendar(fetch: Callable[[str, str], str], today: date) -> list[Event]:
+    """Every feed page through ``fetch(source name, url)`` (the polite fetcher): the calendar's
+    usable events in the next ``WINDOW_DAYS`` days. A failed page raises (the caller's guard).
+    Read once per run: the talks and the campus events (``collectors.campus_events``) share it."""
     events, pages = parse_page(fetch(SOURCE, page_url(today, 1)))
     for page in range(2, min(pages, MAX_PAGES) + 1):
         events += parse_page(fetch(SOURCE, page_url(today, page)))[0]
+    return events
+
+
+def talks_from(
+    events: list[Event], people: Iterable[Opportunity], today: date
+) -> tuple[list[Opportunity], Coverage]:
+    """The talks of ``people`` among the calendar's ``events``, and a coverage row."""
     items = talk_items(events, people, today)
     speakers = len({s for i in items for s in i.speakers})
     who = "person" if speakers == 1 else "people"
@@ -415,6 +433,13 @@ def collect_talks(
         f"{len(events)} calendar events in the next {WINDOW_DAYS} days"
     )
     return items, Coverage(SOURCE, HOME, "ok" if items else "empty", speakers, note)
+
+
+def collect_talks(
+    fetch: Callable[[str, str], str], people: Iterable[Opportunity], today: date
+) -> tuple[list[Opportunity], Coverage]:
+    """``read_calendar`` then ``talks_from``."""
+    return talks_from(read_calendar(fetch, today), people, today)
 
 
 # ---- keeping the state tidy -----------------------------------------------------------------

@@ -1,0 +1,131 @@
+# Campus and student-club events (atelier.collectors.campus_events), switched on by
+# `campus_events = true` under [feeds] in opportunities.toml. This is a neutral example and is
+# used as is until you copy it to local/events.toml (gitignored), which then replaces it
+# entirely: put private calendar links only in that copy.
+#
+# Your interests are not listed here: the interests in local/fit.toml and the include_fields in
+# local/profile.toml are used (whole words or phrases, case-insensitive, a trailing s/es also
+# matches), matched against an event's title, host and description. An event is kept when an
+# interest matches, when its type below is marked `always`, or when it comes from a calendar
+# marked `keep_all`; the drop lists win over all three.
+
+[campus_events]
+# How far ahead to list events (days, at most 120: the calendar is read 120 days ahead).
+window_days = 60
+# Extra interest terms for events only (added to fit.toml and profile.toml).
+interests = []
+
+# Dropped when EVERY category of the event is listed here (an "Arts" + "Research" event stays).
+# events.uchicago.edu event types and Blueprint categories, case-insensitive.
+drop_types = [
+  "Exhibitions", "Ongoing", "Arts", "Theater", "Performances", "Concerts", "Dance",
+  "Screenings", "Readings", "Religious and Spiritual", "Spirituality", "Family Programs",
+  "Tours", "Ceremonies", "Receptions", "Admissions", "Athletics", "Sports", "Recreation",
+  "Intramural", "Medicine", "Suppress from Main Campus Calendar",
+]
+# Dropped when the host (calendar group or student organization) is one of these, exactly.
+drop_groups = [
+  "Registrar Dates and Deadlines", "Registrar", "Court Theatre", "Logan Center",
+  "Department of Pediatrics", "Community for Advancement of Physician Scientists",
+  "Research Administration", "Academic Technologies", "Chicago Center for Teaching and Learning",
+  "Student Wellness", "Smart Museum", "UC Presents", "Rockefeller",
+]
+# Dropped when one of these is in the title.
+drop_words = [
+  "thesis defense", "dissertation defense", "grand rounds", "morning report", "didactics",
+  "worship", "mass", "prayer", "bible study", "sunday service", "yoga", "meditation",
+  "support group", "recovery group", "patient", "caregivers", "office hours", "drop in hour",
+  "exhibition", "storytime", "canvas", "panopto",
+]
+
+# Type labels, first match wins: a keyword in the title, then in the description. The slug is
+# what the Opportunities "type" column shows ("info_session" reads "info session"; at most 20
+# characters). `always = true` keeps such an event even when no interest matches.
+[[campus_events.types]]
+slug = "hackathon"
+keywords = ["hackathon", "datathon", "hack night", "game jam"]
+always = true
+
+[[campus_events.types]]
+slug = "research_fair"
+keywords = ["research fair", "research symposium", "poster session", "research 101"]
+always = true
+
+[[campus_events.types]]
+slug = "fellowship"
+keywords = ["fellowship", "fellowships", "scholarship", "fulbright", "rhodes", "marshall", "gilman", "goldwater", "truman", "boren"]
+always = true
+
+[[campus_events.types]]
+slug = "study_abroad"
+keywords = ["study abroad", "travel grant", "travel grants", "research abroad", "summer abroad"]
+always = true
+
+[[campus_events.types]]
+slug = "info_session"
+keywords = ["info session", "information session", "informational", "coffee hour", "open house"]
+always = true
+
+[[campus_events.types]]
+slug = "career"
+keywords = ["career fair", "career", "careers", "recruiting", "internship", "internships", "networking", "resume"]
+
+[[campus_events.types]]
+slug = "workshop"
+keywords = ["workshop", "bootcamp", "tutorial", "training", "mini course"]
+
+[[campus_events.types]]
+slug = "conference"
+keywords = ["conference", "symposium", "summit", "retreat"]
+
+[[campus_events.types]]
+slug = "seminar"
+keywords = ["seminar", "colloquium", "speaker series", "lecture", "talk", "talks"]
+
+[[campus_events.types]]
+slug = "panel"
+keywords = ["panel", "fireside chat", "discussion"]
+
+[[campus_events.types]]
+slug = "social"
+keywords = ["social", "mixer", "dinner", "game night"]
+
+# When no keyword matched: a label from the event's category (events.uchicago.edu event types,
+# Blueprint categories), case-insensitive.
+[campus_events.type_labels]
+"Lectures-Seminars" = "seminar"
+"Training-Workshops" = "workshop"
+"Conference-Symposium" = "conference"
+"Discussions-Forums" = "panel"
+"Career Development" = "career"
+"Professional Development Program" = "career"
+"Research" = "seminar"
+"Open Houses" = "info_session"
+
+# Blueprint (blueprint.uchicago.edu): public student-organization events from its RSS feed,
+# about the next 7 days. Members-only events need a sign-in and are not read.
+[blueprint]
+enabled = true
+
+# Club calendars (iCal, https). A club's Luma calendar has a public feed at
+# https://api.lu.ma/ics/get?entity=calendar&id=cal-... (the id is in the calendar page's HTML).
+# keep_all = true lists every event of the calendar without the interest check. robots.txt is
+# honoured: Google Calendar's public iCal links are refused (calendar.google.com disallows
+# automated reading), so use a club's Luma or website calendar instead.
+[[calendar]]
+name = "Example Robotics Club"
+url = "https://api.lu.ma/ics/get?entity=calendar&id=cal-EXAMPLE0000001"
+page = "https://luma.com/example-robotics-club"
+keep_all = true
+
+[[calendar]]
+name = "Example Math Circle"
+url = "https://api.lu.ma/ics/get?entity=calendar&id=cal-EXAMPLE0000002"
+page = "https://luma.com/example-math-circle"
+
+# A private iCal link (only in local/events.toml), for example a calendar export from an
+# account you sign in to:
+# [[calendar]]
+# name = "My club"
+# url = "https://example.org/your-private-feed.ics"
+# keep_all = true

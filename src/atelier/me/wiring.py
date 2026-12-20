@@ -7,8 +7,12 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime
 
+from atelier.enrich.thin import extra_for
+from atelier.enrich.thin import load_cache as load_thin
 from atelier.fit import annotate, load_fit, tier_counts
+from atelier.me.areas import FILE_NAME
 from atelier.me.corrections import read_corrections
+from atelier.me.evidence import EvidencePerson, evidence_person
 from atelier.me.rate import Person, sort_people
 from atelier.me.ratings import Busy
 from atelier.me.service import MeService, RunnerFor
@@ -29,6 +33,18 @@ def rateable(paths: Paths, today: date) -> list[Person]:
         and not (i.type is OppType.LAB and i.research_active is False)
     ]
     return sort_people(items)
+
+
+def evidence_people(paths: Paths, today: date) -> list[EvidencePerson]:
+    """Researchers with a profile summary, minus what the user dismissed."""
+    dismissed = load_dismissed(paths.dismissed, today=today, warnings=[])
+    thin = load_thin(paths.thin)
+    found = (
+        evidence_person(i, extra_for(thin, i.id))
+        for i in load_state(paths.state, today=today, warnings=[])
+        if i.id not in dismissed and i.status is Status.ACTIVE
+    )
+    return sorted((p for p in found if p), key=lambda p: p.id)
 
 
 def build_service(
@@ -86,4 +102,11 @@ def build_service(
         clock=clock,
         workers=workers,
         corrections=lambda: read_corrections(paths.tracking),
+        evidence_people=lambda: evidence_people(paths, clock().date()),
+        rubric_files=(
+            paths.me.parent / "fit-profile.md",
+            paths.me / "summaries" / "interests.md",
+            paths.me.parent / "rating-tiers.md",  # tier examples and other private guidance
+        ),
+        areas_path=paths.me.parent / FILE_NAME,
     )

@@ -15,6 +15,7 @@ from typing import Any
 
 from atelier.collectors.discovery import Runner, RunnerError
 from atelier.fit import load_fit
+from atelier.me.areas import areas_text, ensure_areas
 from atelier.me.corrections import (
     CORRECTIONS_SOURCE,
     Correction,
@@ -22,6 +23,13 @@ from atelier.me.corrections import (
     examples_block,
     lines_for,
     parse_correction_items,
+)
+from atelier.me.evidence import (
+    EvidencePerson,
+    distribution,
+    load_rubric,
+    run_evidence,
+    select_people,
 )
 from atelier.me.fitedit import Edit, apply_edits
 from atelier.me.materials import Materials
@@ -60,7 +68,13 @@ class MeService:
         workers: int = DEFAULT_WORKERS,
         calibrate: int = DEFAULT_CALIBRATE,
         corrections: Callable[[], list[Correction]] = list,
+        evidence_people: Callable[[], Sequence[EvidencePerson]] = list,
+        rubric_files: Sequence[Path] = (),
+        areas_path: Path | None = None,
     ) -> None:
+        self.areas_path = areas_path
+        self.evidence_people = evidence_people
+        self.rubric_files = tuple(rubric_files)
         self.root = root
         self.fit_path = fit_path
         self.runner_for = runner_for
@@ -253,6 +267,56 @@ class MeService:
         text = f"rated {report.rated} with {report.model}"
         if report.failed_chunks:
             text += f"; {report.failed_chunks} chunks failed (run again to retry)"
+        if report.unsaved:
+            text += f"; {report.unsaved} could not be saved"
+        return text
+
+    def evidence_now(
+        self,
+        *,
+        model: str = "sonnet",
+        workers: int | None = None,
+        limit: int | None = None,
+        only: Sequence[str] = (),
+        log: Callable[[str], None] | None = None,
+    ) -> str:
+        """Evidence-rate (fit 1-5, a concrete why, three signals) the people who have a profile
+        summary, here and now (the CLI); a one-line result. The private rubric files are read
+        here and go only to the claude CLI."""
+        fit = load_fit(self.fit_path)
+        runner = self._runner(model)
+        rubric = load_rubric(self.rubric_files, fit)
+        if self.areas_path is not None:
+            config = ensure_areas(
+                self.areas_path, self.rubric_files[0] if self.rubric_files else Path()
+            )
+            if config is not None:
+                rubric = (
+                    f"{areas_text(config)}\n(If these weighted areas and the notes below "
+                    f"disagree, the weighted areas win.)\n\n{rubric}"
+                )
+        report = run_evidence(
+            select_people(self.evidence_people(), only),
+            rubric,
+            fit,
+            runner,
+            self.store,
+            workers=workers or self.workers,
+            limit=limit,
+            now=self.clock(),
+            log=log or self._progress,
+            model=model,
+        )
+        with contextlib.suppress(OSError, ValueError):
+            self.refresh()
+        counts = distribution(self.store.load()["evidence"])
+        text = f"rated {report.rated} with {model}; fit counts " + ", ".join(
+            f"{k}: {v}" for k, v in counts.items()
+        )
+        if report.failed_chunks:
+            text += f"; {report.failed_chunks} chunks failed (run again to retry)"
+        if report.rejected:
+            text += f"; {report.rejected} had no concrete why (run again to retry)"
         if report.unsaved:
             text += f"; {report.unsaved} could not be saved"
         return text

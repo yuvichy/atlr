@@ -38,6 +38,7 @@ from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from atelier.collectors.faculty import normalized_name
 from atelier.models import Contacts, Opportunity, OppType, canonical_url
@@ -107,9 +108,61 @@ def _union(values: Iterable[str]) -> tuple[str, ...]:
     return tuple(dict.fromkeys(values))
 
 
+ROLE_ADDRESSES = frozenset(
+    [
+        "info",
+        "admin",
+        "administrator",
+        "dept",
+        "department",
+        "office",
+        "contact",
+        "help",
+        "helpdesk",
+        "webmaster",
+        "web",
+        "staff",
+        "mail",
+        "support",
+        "enquiries",
+        "inquiries",
+        "general",
+        "main",
+        "hello",
+        "hr",
+        "jobs",
+        "careers",
+        "registrar",
+        "students",
+        "undergrad",
+        "grad",
+        "gradadmissions",
+        "admissions",
+        "faculty",
+        "communications",
+        "news",
+        "events",
+        "noreply",
+        "no-reply",
+    ]
+)
+
+
+def _role_address(email: str) -> bool:
+    return email.partition("@")[0] in ROLE_ADDRESSES
+
+
 def _emails(item: Opportunity) -> set[str]:
-    found = {item.contact_email, item.contacts.email if item.contacts else None}
-    return {e.strip().casefold() for e in found if e and "@" in e}
+    found = {
+        item.contact_email,
+        item.contacts.email if item.contacts else None,
+        item.profile.email if item.profile else None,
+    }
+    return {
+        e.strip().casefold()
+        for e in found
+        if e and "@" in e and not _role_address(e.strip().casefold())
+    }
 
 
 def _same_email(a: str, b: str) -> bool:
@@ -129,8 +182,11 @@ def _pages(item: Opportunity, listings: Collection[str] = ()) -> set[str]:
             urls.add(u)
     if item.contacts:
         urls |= {item.contacts.lab_url, item.contacts.page_url}
+    if item.profile:
+        urls.add(item.profile.lab_url)
     keys = {canonical_url(u) for u in urls if u}
-    return keys - set(listings)
+    host_only = {k for k in keys if urlsplit(k).path in ("", "/")}
+    return keys - set(listings) - host_only
 
 
 def _titles(item: Opportunity) -> set[str]:

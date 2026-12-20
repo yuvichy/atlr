@@ -57,7 +57,7 @@ from atelier.collectors.browser import (
     unblock,
 )
 from atelier.collectors.discovery import Runner, default_runner
-from atelier.collectors.fetch import USER_AGENT
+from atelier.collectors.fetch import USER_AGENT, Fetcher
 from atelier.collectors.fetch import make_client as page_client
 from atelier.collectors.openalex import load_api_key
 from atelier.collectors.openalex import make_client as openalex_client
@@ -68,9 +68,13 @@ from atelier.confirm import CALL_TIMEOUT
 from atelier.confirm import DEFAULT_BUDGET as CONFIRM_BUDGET
 from atelier.confirm import DEFAULT_MAX_AGE as CONFIRM_MAX_AGE
 from atelier.confirm import DEFAULT_MINUTES as CONFIRM_MINUTES
+from atelier.enrich.thin import enrich_thin
+from atelier.enrich.thin import load_cache as load_thin
+from atelier.enrich.thin import save_cache as save_thin
 from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
+from atelier.me.areas import FILE_NAME
 from atelier.me.service import DEFAULT_CALIBRATE, DEFAULT_WORKERS, MeError, RunnerFor
 from atelier.me.suggest import SuggestError
 from atelier.me.wiring import build_service
@@ -630,6 +634,56 @@ def cmd_me_rate(args: argparse.Namespace, hooks: Hooks) -> int:
     return 0
 
 
+def cmd_me_evidence(args: argparse.Namespace, hooks: Hooks) -> int:
+    service = build_service(_paths(args), _me_runner_for(args, hooks), workers=args.workers)
+    try:
+        text = service.evidence_now(
+            model=args.model,
+            workers=args.workers,
+            limit=args.limit,
+            only=args.only or (),
+            log=lambda line: print(line, flush=True),
+        )
+    except (MeError, ValueError, OSError) as exc:
+        return _err(str(exc))
+    print(text)
+    return 0
+
+
+def cmd_me_thin(args: argparse.Namespace, hooks: Hooks) -> int:
+    """Look up what people with no profile summary work on (OpenAlex, home pages), so they can
+    be rated; the pipeline does the same on every refresh."""
+    paths = _paths(args)
+    if not paths.state.exists():
+        return _err("no results yet; run `atelier run` first")
+    env = _env(args, hooks)
+    items = load_state(paths.state, today=env.today, warnings=[])
+    warnings: list[str] = []
+    cache, report = enrich_thin(
+        items,
+        load_thin(paths.thin),
+        openalex=env.openalex,
+        fetcher=Fetcher(env.client, env.delay, sleep=env.sleep),
+        today=env.today,
+        warnings=warnings,
+        budget=args.budget,
+        log=lambda line: print(line, flush=True),
+    )
+    try:
+        with run_lock(paths.lock, holder="thin"):
+            save_thin(paths.thin, cache)
+    except LockBusy as exc:
+        return _busy("thin", exc)
+    for w in warnings:
+        print(f"warning: {w}")
+    print(
+        f"looked at {report.looked_at}; {report.found} people now have text; "
+        f"{len(report.empty)} have none and stay unrated"
+        + (": " + ", ".join(sorted(report.empty)) if report.empty else "")
+    )
+    return 0
+
+
 def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
     paths = _paths(args)
     store = TrackingStore(paths.tracking, backups=paths.tracking.parent / "backups")
@@ -652,6 +706,7 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
             smart=smart,
             me=build_service(paths, _me_runner_for(args, hooks)),
             meaning=meaning,
+            weights_path=paths.tracking.parent / FILE_NAME,
         )
     except OSError as exc:
         return _err(f"could not listen on 127.0.0.1:{args.port}: {exc}")
@@ -990,6 +1045,24 @@ def build_parser() -> argparse.ArgumentParser:
     me_rate.add_argument("--limit", type=int, help="rate at most this many this run")
     me_rate.add_argument("--claude", help="absolute path of the claude CLI")
     me_rate.set_defaults(func=cmd_me_rate)
+
+    me_thin = me_sub.add_parser(
+        "thin", help="find what people with no profile summary work on (OpenAlex, home pages)"
+    )
+    me_thin.add_argument("--budget", type=_ranged(1, 2000), default=300)
+    me_thin.set_defaults(func=cmd_me_thin)
+    me_ev = me_sub.add_parser(
+        "evidence",
+        help="rate people with a profile summary 1-5 with a concrete why and three signals",
+    )
+    me_ev.add_argument("--model", type=_model_name, default="sonnet")
+    me_ev.add_argument("--workers", type=_ranged(1, 32), default=DEFAULT_WORKERS)
+    me_ev.add_argument("--limit", type=int, help="rate at most this many this run")
+    me_ev.add_argument(
+        "--only", action="append", metavar="NAME_OR_ID", help="rate only these (repeatable)"
+    )
+    me_ev.add_argument("--claude", help="absolute path of the claude CLI")
+    me_ev.set_defaults(func=cmd_me_evidence)
 
     cal = sub.add_parser("calendar", help="write the deadline calendar (.ics) to a file")
     cal.add_argument("--write", required=True, metavar="PATH", help="where to write the .ics file")

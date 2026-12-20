@@ -10,24 +10,22 @@
   --faint: #b9b6b0;    /*  decoration only (link underlines, separators) */
   --rule: #e3e0da;     /*  header rule, panel edge */
   --rule-soft: #efede9;/*  row separators */
-  /* v7, one highlight system (DESIGN.md v7): a tint says where you are, a 2px ink-2 rule says
-     what the keys act on (3px since v14). No filled boxes, no rounded outlines. */
-  --hover: #faf9f6;    /*  the row under the mouse: a whisper of tint, never the rule (v14) */
-  --quiet: #848484;    /*  the quiet bar (chosen rows, sidebar, rail): 3.4:1 on the chosen tint, 2.4:1 apart from the cursor bar */
-  --cursor-row: #ece9e1; /* the cursor row only: 1.21:1 off the page (chosen rows 1.11, hover 1.05); ink-3 on it 4.7:1 */
-  --cursor: #4a4a4a;   /*  the cursor rule, 3px: 8:1 on the cursor row (v14) */
+  /* v16, one cursor (DESIGN.md "the cursor"): where you are is a full-row tint and never a bar.
+     One token per theme, --cursor-row (light 1.48:1 off the page, dark 1.56:1). --hover is a whisper. */
+  --hover: #faf9f6;
+  --cursor-row: #d8d4cb;
+  --cursor-strong: #ccc8bf; /* the strong-tint style: one step darker */
+  --cursor-style: tint;     /* tint | outline | strong-tint: the one switch for how the cursor looks */
+  /* the palette is unchanged; on the darker light cursor row only, the dim and signal text steps one
+     shade darker so every text token stays at AA there (ink-3 5.0:1, red 5.6, green 5.4, ochre 5.5) */
+  --on-cursor-ink-3: #555555; --on-cursor-red: #8f2a24; --on-cursor-green: #1f5c32; --on-cursor-yellow: #6b4a00;
   --track: #f4f2ee;    /*  scrollbar track (v14) */
   --thumb: #b5b1a8;    /*  scrollbar thumb: quiet; hover darkens it */
   --thumb-hover: #666666; /* 5.1:1 on the track */
-  --here: #f5f3ee;     /*  where you are: cursor row, chosen rows, chip, menu option, stage, rail, landing */
-  --rule-left: inset 3px 0 0 var(--cursor);  /* a menu option under the keys */
-  --rule-cursor: inset 4px 0 0 var(--cursor); /* v14: the table cursor row only: 4px, the brightest bar on the page */
-  --rule-quiet: inset 3px 0 0 var(--quiet);  /* v14: "you are here" in the sidebar, the rail, the jump list, Status rows;
-                                                 and chosen rows: the same shape, one step quieter than the cursor */
+  --here: #f5f3ee;     /*  a quiet tint: chosen rows, the page you are on in the sidebar, chips, the current stage */
   --rule-under: inset 0 -1px 0 var(--ink-3); /* focus on a toolbar control: 1px ink-3, quieter than the
                                                 selected tab's bold text + 2px ink-2 line (v7c) */
-  --focus: #e8e4da;    /*  the focused cell or link slot, filled edge to edge (v7c); ink-3 4.52:1,
-                           ink-2 6.98, red 5.49, green 5.11, ink 11.15 */
+  --focus: #d2cfc5;    /*  the focused cell or link slot, filled edge to edge, one step past the cursor row (on-cursor tokens: ink-3 4.8:1) */
   --red: #a3302a;      /*  7.0:1  closing soon / follow-up due (v8), always with words */
   --red-bg: #f9e4e0;   /*  the red highlight; red on it 5.71:1 */
   --yellow: #7a5600;   /*  6.65:1  worth a look (v8): ochre text, always with words */
@@ -44,6 +42,22 @@
   --sans: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
 }
 
+/* ---- v16: the cursor, one definition for every list, menu and rail ----------------------------
+   Where you are is a full-row tint (--cursor-fill); there is no bar anywhere. --cursor-style picks
+   the look: tint (default), outline (a hairline box on the quiet tint), strong-tint (one step darker).
+   Style queries on --cursor-style, so the user's pick is the one-token change in :root. */
+body { --cursor-fill: var(--cursor-row); --cursor-line: none; }
+@container style(--cursor-style: outline) {
+  body { --cursor-fill: var(--hover); --cursor-line: 1.5px solid var(--ink-2); }
+}
+@container style(--cursor-style: strong-tint) {
+  body { --cursor-fill: var(--cursor-strong); }
+}
+/* dim and signal text steps one shade darker under the cursor (a no-op in dark) */
+.cursor-scope, .grid tr.sel, .tab:focus-visible, .jump-opt[aria-selected="true"], .opt:focus, .st-col .st-row:focus, .page-list .row.sel {
+  --ink-3: var(--on-cursor-ink-3); --red: var(--on-cursor-red); --green: var(--on-cursor-green); --yellow: var(--on-cursor-yellow);
+}
+
 /* ---- dark mode (v9): one palette, written twice. macOS in dark mode (unless the ⋯ menu says
    light), or the ⋯ menu's "dark". tests/test_site_tokens.py keeps the two copies identical. */
 :root[data-theme="light"] { color-scheme: light; }
@@ -58,11 +72,11 @@
   --rule: #413f3d;
   --rule-soft: #2e2d2b;
   --hover: #2c2b29;    /*  the row under the mouse: one step off the page, no rule */
-  --here: #383634;     /*  the cursor row: two steps off the page, plus the rule */
+  --here: #383634;     /*  a quiet tint: chosen rows, the page you are on, chips */
   --focus: #464442;    /*  the focused cell: a step above the cursor row; red on it 4.5:1 */
-  --cursor-row: #42403e; /*  the cursor row only: 1.56:1 off the page (chosen 1.34, hover 1.15) */
-  --quiet: #817f7d;    /*  the quiet bar: 3.0:1 on the chosen tint, 3.2:1 below the cursor bar */
-  --cursor: #e8e6e3;   /*  the cursor rule: 9.6:1 on the cursor row */
+  --cursor-row: #42403e; /*  the cursor: 1.56:1 off the page (chosen 1.34, hover 1.15) */
+  --cursor-strong: #4d4b49; /* the strong-tint style: one step lighter than the cursor row */
+  --on-cursor-ink-3: #b7b5b2; --on-cursor-red: #f5998a; --on-cursor-green: #8fc79d; --on-cursor-yellow: #e3bc5a;
   --ring: #e8e6e3;     /*  keyboard focus ring: 12.9:1 on the page */
   --track: #292826;    /*  scrollbar track */
   --thumb: #7a7876;    /*  scrollbar thumb 3.7:1 on the page, 3.4 on the track */
@@ -88,11 +102,11 @@
   --rule: #413f3d;
   --rule-soft: #2e2d2b;
   --hover: #2c2b29;    /*  the row under the mouse: one step off the page, no rule */
-  --here: #383634;     /*  the cursor row: two steps off the page, plus the rule */
+  --here: #383634;     /*  a quiet tint: chosen rows, the page you are on, chips */
   --focus: #464442;    /*  the focused cell: a step above the cursor row; red on it 4.5:1 */
-  --cursor-row: #42403e; /*  the cursor row only: 1.56:1 off the page (chosen 1.34, hover 1.15) */
-  --quiet: #817f7d;    /*  the quiet bar: 3.0:1 on the chosen tint, 3.2:1 below the cursor bar */
-  --cursor: #e8e6e3;   /*  the cursor rule: 9.6:1 on the cursor row */
+  --cursor-row: #42403e; /*  the cursor: 1.56:1 off the page (chosen 1.34, hover 1.15) */
+  --cursor-strong: #4d4b49; /* the strong-tint style: one step lighter than the cursor row */
+  --on-cursor-ink-3: #b7b5b2; --on-cursor-red: #f5998a; --on-cursor-green: #8fc79d; --on-cursor-yellow: #e3bc5a;
   --ring: #e8e6e3;     /*  keyboard focus ring: 12.9:1 on the page */
   --track: #292826;    /*  scrollbar track */
   --thumb: #7a7876;    /*  scrollbar thumb 3.7:1 on the page, 3.4 on the track */
@@ -125,10 +139,13 @@ body {
 /* v8c: the pages live in a sidebar; everything else is one column beside it */
 .app { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 button, input, select, textarea { font: inherit; color: inherit; }
+/* bold is for page titles and dialog titles only; every other heading is the same weight as the text */
+h1, h2, h3, h4, h5, b, strong, th { font-weight: 400; }
+.dialog-box h2 { font-weight: 600; }
 .dim { color: var(--ink-3); }
 .good { color: var(--green); }
-.urgent { color: var(--red); font-weight: 600; }
-.neg { color: var(--ink); font-weight: 600; }
+.urgent { color: var(--red); }
+.neg { color: var(--ink); }
 .unconf { color: var(--ink-2); }
 
 a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
@@ -163,7 +180,7 @@ a:hover { text-decoration-color: var(--ink); }
 .side-health:hover { text-decoration: underline; text-underline-offset: 2px; }
 .side-health[data-tone="warn"] { color: var(--yellow); }
 .side-health[data-tone="error"] { color: var(--red); }
-.side-health[data-state="stale"]::before, .side-health[data-state="failed"]::before { content: "! "; font-weight: 600; }
+.side-health[data-state="stale"]::before, .side-health[data-state="failed"]::before { content: "! "; }
 .jump-open {
   display: flex; align-items: center; justify-content: space-between; gap: 1ch;
   margin: 2px 12px 10px; padding: 3px 6px 3px 8px; border: 1px solid var(--rule); border-radius: 3px;
@@ -179,8 +196,8 @@ a:hover { text-decoration-color: var(--ink); }
   transition: background-color 160ms ease, box-shadow 160ms ease;
 }
 .tab:hover { color: var(--ink); }
-.tab.active { color: var(--ink); font-weight: 600; background: var(--here); box-shadow: var(--rule-quiet); }
-.tab:focus-visible { background: var(--here); box-shadow: var(--rule-quiet); }
+.tab.active { color: var(--ink); background: var(--here); }
+.tab:focus-visible { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: none; }
 .tab-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .tab-n { margin-left: auto; color: var(--ink-3); font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
 .side-sep { display: block; height: 1px; margin: 6px 14px; background: var(--rule); }
@@ -195,7 +212,7 @@ a:hover { text-decoration-color: var(--ink); }
 .bar-right { margin-left: auto; display: inline-flex; align-items: center; gap: 2ch; flex: 0 0 auto; }
 .more { padding: 2px 6px; font-size: 15px; line-height: 1; color: var(--ink-2); }
 .search { display: inline-flex; align-items: baseline; gap: 1ch; flex: 0 0 auto; }
-.search input { width: 36ch; background: transparent; border: 0; border-bottom: 1px solid var(--faint); padding: 2px 2px; text-overflow: ellipsis; }
+.search input { width: 26ch; background: transparent; border: 0; border-bottom: 1px solid var(--faint); padding: 2px 2px; text-overflow: ellipsis; }
 .search input:focus { border-bottom-color: var(--ink-2); outline-offset: 0; }
 .search input::placeholder { color: var(--ink-3); }
 
@@ -229,7 +246,7 @@ a:hover { text-decoration-color: var(--ink); }
   display: flex; align-items: baseline; gap: 2ch; height: var(--row-h); padding: 0 16px;
   line-height: var(--row-h); cursor: pointer; white-space: nowrap;
 }
-.jump-opt[aria-selected="true"] { background: var(--here); box-shadow: var(--rule-quiet); }
+.jump-opt[aria-selected="true"] { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; }
 .jump-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
 .jump-kind { flex: 0 0 auto; color: var(--ink-3); font-size: 12px; }
 .jump-none { padding: 6px 16px; color: var(--ink-3); }
@@ -246,13 +263,16 @@ a:hover { text-decoration-color: var(--ink); }
 
 .strip { display: flex; align-items: center; gap: 8px; height: 36px; white-space: nowrap; min-width: 0; }
 .strip-label { color: var(--ink-3); width: 6ch; flex: 0 0 auto; }
+/* the page's title, first in the toolbar: the one bold thing on a page. 13ch is "Opportunities", so
+   the search box does not move when the page changes. */
+.page-title { flex: 0 0 auto; min-width: 13ch; margin: 0; font-size: inherit; font-weight: 600; color: var(--ink); }
 .chip {
   flex: 0 0 auto; border: 1px solid var(--rule); border-radius: 0; background: var(--bg);
   padding: 1px 8px; line-height: 20px; cursor: pointer; color: var(--ink-2);
 }
 .chip:hover { border-color: var(--faint); color: var(--ink); }
 .chip .chip-n { color: var(--ink-3); }
-.chip.on { background: var(--here); border-color: var(--faint); color: var(--ink); font-weight: 600; }
+.chip.on { background: var(--here); border-color: var(--faint); color: var(--ink); }
 .chip.on .chip-n { font-weight: 400; }
 .strip .plain { flex: 0 0 auto; margin-left: 4px; }
 .lens-topics { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); margin-left: 8px; }
@@ -262,7 +282,7 @@ a:hover { text-decoration-color: var(--ink); }
 main { flex: 1 1 auto; min-height: 0; display: flex; }
 .views { flex: 1 1 auto; min-width: 0; overflow: auto; padding: 0 16px 24px; scrollbar-gutter: stable; }
 .panel:focus-visible, .detail:focus-visible { outline-offset: -2px; }
-.panel:focus-visible, .detail:focus-visible { box-shadow: none; } /* the row cursor or the rail shows where focus is */
+.panel:focus-visible, .detail:focus-visible { box-shadow: none; outline: none; } /* the row cursor or the rail shows where focus is */
 .keys {
   flex: 0 0 auto; padding: 5px 16px; border-top: 1px solid var(--rule); font-size: 12px;
   white-space: nowrap; overflow: hidden; color: var(--ink-3);
@@ -289,20 +309,19 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
 /* v14: hover is a whisper of tint and no rule; the cursor row is two steps off the page and carries the
    3px rule down its left edge, so the two never read alike (and the rule is shape, not colour). */
 .grid tr[data-key]:not(.sel):not(.picked):hover > td { background: var(--hover); }
-.grid tr.sel > td { background: var(--cursor-row); }
-.grid tr.sel > td:first-child, .grid tr.sel > td.stop[tabindex="0"]:first-child { box-shadow: var(--rule-cursor); }
+.grid tr.sel > td { background: var(--cursor-fill); }
+.grid tr.sel { outline: var(--cursor-line); outline-offset: -1.5px; }
 /* v7b: the focused cell is filled edge to edge with --focus, square; a link fills the slot it
    occupies, top to bottom, and keeps its own underline. No ring, no rounding. */
 .grid td.stop[tabindex="0"], .grid a.stop[tabindex="0"] { background: var(--focus); border-radius: 0; box-shadow: none; }
+/* the filled cell and the row tint are the cursor; no ring on top of them */
+.grid td.stop:focus-visible { outline: none; }
 .grid td.links a.stop { display: inline-block; line-height: calc(var(--row-h) - 1px); padding: 0 4px; margin: 0 -4px; }
 /* Chosen rows (⇧↑↓, ⇧-click, ⌘-click): the same tint, and the quieter 3px rule down their
    left edge (the cursor row keeps the bright one), so a choice reads as one bracketed block. */
 .grid tr.picked > td { background: var(--here); }
-.grid tr.picked > td:first-child { box-shadow: var(--rule-quiet); }
-.grid tr.picked > td.stop[tabindex="0"]:first-child { box-shadow: var(--rule-quiet); }
 /* the cursor row stays the brightest even inside a chosen range */
-.grid tr.sel.picked > td { background: var(--cursor-row); }
-.grid tr.sel.picked > td:first-child, .grid tr.sel.picked > td.stop[tabindex="0"]:first-child { box-shadow: var(--rule-cursor); }
+.grid tr.sel.picked > td { background: var(--cursor-fill); }
 .grid .stop { cursor: default; }
 .grid td.stop[data-action="star"], .grid td.stop[data-action="level"], .grid td.stop[data-action="app"],
 .grid td.stop[data-action="note"], .grid td.stop[data-action="jump"], .grid a.stop { cursor: pointer; }
@@ -389,9 +408,9 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 }
 .opt { padding: 2px 1.5ch; cursor: pointer; white-space: nowrap; }
 .opt.on::before { content: "\2713\00a0"; }
-.opt:focus, .opt:hover { background: var(--here); }
+.opt:hover { background: var(--here); }
+.opt:focus { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; }
 .opt:focus-visible { outline-offset: -2px; }
-.opt:focus { box-shadow: var(--rule-left); }
 .note-editor {
   position: fixed; z-index: 20; width: 44ch; height: 7.5em; padding: 4px 6px; resize: both;
   background: var(--bg); border: 1px solid var(--ink-3); border-radius: 3px; box-shadow: 0 6px 20px var(--shadow);
@@ -407,7 +426,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 .help-box h2 { column-span: all; margin: 0 0 8px; }
 .help-box dl { margin: 0 0 6px; }
 .help-box dl > div { display: grid; grid-template-columns: 9ch 1fr; gap: 0 1.2ch; margin: 0 0 2px; break-inside: avoid; }
-.help-box dt { font-weight: 600; }
+.help-box dt { }
 .help-box dd { margin: 0; color: var(--ink-2); }
 .help-box p { margin: 4px 0 0; max-width: none; break-inside: avoid; }
 .entry-box { width: 66ch; }
@@ -430,7 +449,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 /* REVISE (v6.1) */
 tr.pin-end > td { border-bottom: 1px solid var(--faint); }
 .status-ctl { display: flex; flex-wrap: wrap; gap: 4px; }
-.act.stage.on { border-color: var(--ink-3); color: var(--ink); background: var(--here); font-weight: 600; }
+.act.stage.on { border-color: var(--ink-3); color: var(--ink); background: var(--here); }
 /* DESIGN.md entry 5: sans for the explanation only (76 vs 65 characters at 1440 under a lens) */
 td.research { font-family: var(--sans); font-size: 13.5px; }
 .grid td.notes, .grid th.h-notes { text-align: center; padding-left: 0; padding-right: 0; }
@@ -440,7 +459,7 @@ td.research { font-family: var(--sans); font-size: 13.5px; }
 .follow-due { color: var(--ink); }
 tr.fold-row td.fold { color: var(--ink-2); cursor: pointer; }
 .due-btn { flex: 0 0 auto; margin-left: 12px; color: var(--ink-2); }
-.due-btn.on { color: var(--ink); font-weight: 600; }
+.due-btn.on { color: var(--ink); }
 .bar-right .warn { color: var(--red); }
 a.lk-broken { text-decoration-line: line-through; text-decoration-color: var(--ink-3); color: var(--ink-3); }
 .lk-mark { color: var(--ink-3); }
@@ -475,7 +494,7 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 }
 .rail-item:hover { color: var(--ink); }
 .rail-n { color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.rail-item.on { color: var(--ink); font-weight: 600; background: var(--here); box-shadow: var(--rule-quiet); }
+.rail-item.on { color: var(--ink); background: var(--here); }
 .rail-item.on .rail-n { font-weight: 400; }
 .rail-keys { margin: auto 0 0; padding: 12px 16px 0; font-size: 12px; line-height: 2; color: var(--ink-3); }
 
@@ -489,12 +508,12 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .st-h {
   display: flex; align-items: baseline; justify-content: space-between; gap: 2ch;
   margin: 0; min-height: 40px; padding: 14px 8px 4px 10px;
-  font-size: 13px; font-weight: 600; color: var(--ink);
+  font-size: 13px; color: var(--ink);
   border-bottom: 1px solid var(--rule); white-space: nowrap;
 }
 .st-meta { font-size: 12px; font-weight: 400; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
 .st-row:focus-visible { outline-offset: -2px; }
-.st-col .st-row:focus { background: var(--here); box-shadow: var(--rule-quiet); }
+.st-col .st-row:focus { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; }
 .st-empty { margin: 8px 10px; color: var(--ink-3); }
 
 /* the section you jump to: the same paper tint as every "you are here", filling the section
@@ -503,27 +522,21 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 /* v7b: the bar is its own layer on the section wrapper (::before, square, full height), so
    the heading's tint and rule cannot cut it and no corner curls. */
 .st-sec.landed { animation: landed 1400ms ease-out 1; }
-.st-sec.landed::before {
-  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px;
-  background: var(--cursor); z-index: 1; animation: landed-bar 1400ms ease-out 1 forwards;
-}
 .st-sec.landed .st-row:focus { box-shadow: none; }
 @keyframes landed {
   0%, 30% { background-color: var(--here); }
   100% { background-color: transparent; }
 }
-@keyframes landed-bar { 0%, 30% { opacity: 1; } 100% { opacity: 0; } }
 @media (prefers-reduced-motion: reduce) {
   .rail-item { transition: none; }
   .st-sec.landed { animation: none; background-color: var(--here); }
-  .st-sec.landed::before { animation: none; }
 }
 
 .st-list { list-style: none; margin: 0; padding: 4px 0 0; }
 .st-list > li, .st-pathrow { padding: 6px 8px 6px 10px; line-height: 1.55; }
 .st-todo > li { display: grid; grid-template-columns: 2ch minmax(0, 1fr); column-gap: 1ch; }
 .st-todo .n { color: var(--ink-3); font-variant-numeric: tabular-nums; }
-.st-todo b { font-weight: 600; color: var(--ink); }
+.st-todo b { color: var(--ink); }
 .st-todo .opt-tag { color: var(--ink-3); }
 .st-todo .first { display: block; margin-top: 2px; color: var(--ink-2); }
 .st-group { margin: 10px 0 0; padding: 0 8px 4px 10px; font-size: 12px; color: var(--ink-3); border-bottom: 1px solid var(--rule-soft); }
@@ -547,7 +560,7 @@ code.path > span { white-space: nowrap; }
 .drop-sub { color: var(--ink-3); font-size: 12px; }
 .st-col .drop:focus { border-color: var(--ink-2); box-shadow: none; }
 body.dropping .drop, .drop:hover { border-color: var(--ink-2); background: var(--here); }
-body.dropping #views { box-shadow: inset 0 0 0 2px var(--cursor); }
+body.dropping #views { box-shadow: inset 0 0 0 2px var(--ink-2); }
 .up-log { list-style: none; margin: 0; padding: 0; }
 .up-row { padding: 3px 8px 3px 10px; line-height: 1.5; }
 .up-row .up-name { color: var(--ink); }
@@ -559,7 +572,7 @@ body.dropping #views { box-shadow: inset 0 0 0 2px var(--cursor); }
 .st-hint { margin: 6px 10px 4px; color: var(--ink-3); font-size: 12px; line-height: 1.55; max-width: 92ch; }
 /* row 3 of the header on Status and Deadlines: a lead sentence, quiet context on the right */
 .lead { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
-.lead b { color: var(--ink); font-weight: 700; }
+.lead b { color: var(--ink); }
 .strip-right { margin-left: auto; flex: 0 0 auto; color: var(--ink-3); padding-left: 2ch; }
 
 /* ---- v7: Deadlines, upgraded (checked block, mentor, notes, recommendation) ------------ */
@@ -569,9 +582,8 @@ tr.dl-cap td, tr.out-cap td { height: 24px; padding-top: 6px; color: var(--ink-3
 td.mentor { color: var(--ink); }
 td.mentor.dim { color: var(--ink-3); }
 td.vnote { color: var(--ink-2); }
-tr.near td.date, tr.near td.left { color: var(--ink); }
-tr.t1 td.date, tr.t1 td.left, tr.t1 td.program { font-weight: 700; }
-tr.t2 td.date, tr.t2 td.left { font-weight: 600; }
+tr.t1 td.date, tr.t1 td.left, tr.t1 td.program { }
+tr.t2 td.date, tr.t2 td.left { }
 .dl-rec { padding: 14px 8px 0; max-width: 92ch; }
 .dl-rec p { margin: 0 0 6px; line-height: 1.55; }
 .dl-rec .rec { color: var(--ink); }
@@ -582,25 +594,7 @@ tr.t2 td.date, tr.t2 td.left { font-weight: 600; }
 
 /* v8: the To do page (DESIGN.md v8). Red and yellow are filled labels with words, never a
    bare colour; captions split the one table into sections. */
-.flag-red, .flag-yellow { display: inline-block; padding: 0 6px; line-height: 20px; font-size: 12px; white-space: nowrap; }
-.flag-red { color: var(--red); background: var(--red-bg); }
-.flag-yellow { color: var(--yellow); background: var(--yellow-bg); }
-.grid td.flag { padding-left: 4px; padding-right: 4px; text-overflow: clip; }
 /* a caption is exactly one row tall, like every row (the geometry test holds all rows equal) */
-tr.sec-cap td { height: var(--row-h); padding-top: 8px; padding-bottom: 2px; border-bottom: 1px solid var(--rule); vertical-align: bottom; }
-.sec-name { color: var(--ink); font-weight: 600; }
-.sec-hint { color: var(--ink-3); font-size: 12px; margin-left: 2ch; }
-/* v8c: the colour key sits on the first section caption, right-aligned. The caption is one
-   flex line, so a long hint shortens with an ellipsis instead of running under the key. */
-.sec-line { display: flex; align-items: baseline; min-width: 0; white-space: nowrap; }
-.sec-name { flex: none; }
-.sec-hint { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.sec-key {
-  flex: none; margin-left: auto; padding-left: 2ch;
-  font-size: 12px; color: var(--ink-3); font-weight: 400; white-space: nowrap;
-}
-.sec-key > span + span { margin-left: 1.5ch; }
-.sec-key .unconf { font-weight: 600; }
 td.program .t-why { color: var(--ink-2); font-family: var(--sans); font-size: 13.5px; }
 td.program .t-dept { color: var(--ink-3); }
 .status-ctl .act.stage { padding: 0 0.75ch; }
@@ -609,7 +603,7 @@ tr.todo-empty td { color: var(--ink-3); }
 tr.is-done > td, tr.is-done td .cycle-value { color: var(--ink-3); }
 tr.is-done td.program { text-decoration: line-through; text-decoration-color: var(--faint); }
 .kit-q p { margin: 0 0 6px; line-height: 1.55; }
-.kit-q .kit-head { color: var(--ink); font-weight: 600; margin-top: 10px; }
+.kit-q .kit-head { color: var(--ink); margin-top: 10px; }
 .kit-q .kit-q .kit-l1 { padding-left: 2ch; }
 .kit-q .kit-l2, .kit-q .kit-l3 { padding-left: 4ch; }
 .kit-limit { display: block; color: var(--ink-3); font-size: 12px; }
@@ -625,7 +619,7 @@ td.fit.fit-core { color: var(--ink); }
 td.fit.fit-off-topic { font-style: italic; }
 .you-col .st-todo > li { grid-template-columns: 0 minmax(0, 1fr); column-gap: 0; }
 .you-col .st-todo .opt-tag { white-space: pre; }
-.you-col .you-item b { font-weight: 600; color: var(--ink); }
+.you-col .you-item b { color: var(--ink); }
 .you-col .you-item .first { display: block; margin-top: 2px; color: var(--ink-2); }
 .you-col .dim { color: var(--ink-3); }
 #you-text { width: 100%; box-sizing: border-box; font: inherit; line-height: 1.5; resize: vertical; }
@@ -662,7 +656,7 @@ td.fit.fit-off-topic { font-style: italic; }
 .terms { display: contents; list-style: none; margin: 0; padding: 0; }
 .term { display: inline-flex; }
 .term-text { white-space: nowrap; }
-.term.is-interest .term-text { font-weight: 600; padding: 0 1px; }
+.term.is-interest .term-text { padding: 0 1px; }
 .term-btn {
   display: inline-flex; gap: 4px; align-items: baseline; padding: 0 5px; cursor: pointer;
   background: var(--here); border: 1px solid transparent; border-radius: 3px; color: var(--ink);
@@ -687,6 +681,11 @@ td.matches .hit-src { flex: 0 0 auto; color: var(--ink-2); white-space: nowrap; 
   .toolbar { gap: 0 16px; }
   td.matches { font-size: 12px; } /* the longer smart-filter terms fit whole at 1280 */
 }
+/* 1024: People adds two filter dropdowns, so the gaps and the title's minimum width give way */
+@media (max-width: 1179px) {
+  .toolbar { gap: 0 8px; }
+  .page-title { min-width: 0; }
+}
 /* v12: under 820px tall the sheet scrolls as a whole (the overlay does) instead of growing a hidden column */
 @media (max-height: 819px) { #help { overflow: auto; align-items: flex-start; } .help-box { max-height: none; } }
 
@@ -695,7 +694,7 @@ td.matches .hit-src { flex: 0 0 auto; color: var(--ink-2); white-space: nowrap; 
    beside a quoted source line, a 4px progress bar in ink, and three dots for a rating. */
 .me-file { display: flex; align-items: baseline; justify-content: space-between; gap: 2ch; }
 .me-file-main { min-width: 0; }
-.me-file b, .me-sug b { font-weight: 600; color: var(--ink); overflow-wrap: anywhere; }
+.me-file b, .me-sug b { color: var(--ink); overflow-wrap: anywhere; }
 .me-file .copy { flex: 0 0 auto; font-size: 12px; line-height: 18px; }
 .me-sug { display: flex; align-items: flex-start; justify-content: space-between; gap: 2ch; }
 .me-sug-main { display: block; min-width: 0; flex: 1 1 auto; }
@@ -720,7 +719,7 @@ td.matches .hit-src { flex: 0 0 auto; color: var(--ink-2); white-space: nowrap; 
 .me-bar progress::-moz-progress-bar { background: var(--ink-2); }
 .me-dots { margin-left: 0.5ch; color: var(--ink-3); animation: me-pulse 1.4s ease-in-out infinite; }
 @keyframes me-pulse { 50% { opacity: 0.3; } }
-.me-after b { font-weight: 600; color: var(--ink); }
+.me-after b { color: var(--ink); }
 td.rating { white-space: nowrap; }
 /* v13b: three drawn circles, 1.5px ink-2 stroke (8.9:1 light, 9.5 dark; 3:1 needed for a graphic);
    the weak scores use ink-3 (5.7 light, 6.4 dark). The page's ink tone, never black. */
@@ -764,7 +763,7 @@ input, textarea { caret-color: var(--ink); }
 td.relevance { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 td.relevance .rel-why { margin-left: 0.9ch; color: var(--ink-2); }
 td.relevance .rel-tag { margin-left: 0.8ch; font-size: 0.85em; color: var(--ink-3); }
-td.relevance .rel-tag.rel-mine { color: var(--ink); font-weight: 600; }
+td.relevance .rel-tag.rel-mine { color: var(--ink); }
 .guess .dot { border-style: dashed; border-color: var(--ink-3); }
 .guess .dot.on { background: var(--ink-3); opacity: 1; }
 .rate-box {
@@ -779,11 +778,10 @@ td.relevance .rel-tag.rel-mine { color: var(--ink); font-weight: 600; }
 /* ---- v13: focus floats, nothing is hidden (DESIGN.md decision 81) ------------------------ */
 /* a focused match: a quiet bar in the first cell and a faint tint, lighter than the cursor row */
 .grid tr.is-focus > td { background: color-mix(in srgb, var(--here) 45%, var(--bg)); }
-.grid tr.is-focus > td:first-child { box-shadow: inset 3px 0 0 var(--faint); }
 .grid tr.sel.is-focus > td { background: var(--here); }
 /* the rule between the matches and everything else, and the notes under a search */
 tr.focus-divider td { height: var(--row-h); padding-top: 8px; color: var(--ink-3); font-size: 12px; border-top: 1px solid var(--rule); border-bottom: 0; }
-.narrow-btn.on { color: var(--ink); font-weight: 600; }
+.narrow-btn.on { color: var(--ink); }
 td.lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lab-flag { color: var(--ink-3); font-size: 12px; }
 /* the search box is the main tool: a firmer underline than the other controls */
@@ -805,7 +803,7 @@ td.lab { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .strip .meaning-row ~ .strip-count, .strip.wrapped .meaning-row .strip-count { margin-left: 12px; }
 .strip .strip-count.after-clear, .strip.wrapped .meaning-row .strip-count { border-left: 1px solid var(--rule); padding-left: 12px; }
 .strip.wrapped .meaning-row .strip-count { margin-left: auto; line-height: 26px; padding-left: 4px; }
-.strip .chip.term { max-width: 26ch; overflow: hidden; text-overflow: ellipsis; }
+.strip .chip.term { max-width: 32ch; overflow: hidden; text-overflow: ellipsis; }
 .strip .chip.term.off { color: var(--ink-3); text-decoration: line-through; text-decoration-color: var(--faint); background: none; }
 .strip .chip.term .chip-n { margin-left: 2px; }
 /* v6 integration: the one why column, the unrated word, and a zero that is three solid rings */
@@ -815,59 +813,19 @@ td.relevance .rel-why.ctx { color: var(--ink); }
 mark.meaning-mark.clipped { background: none; border-bottom-color: transparent; }
 mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2px solid var(--ink-3); padding: 0 1px; }
 #search-meaning-hint { margin-left: 1ch; }
-.why { color: var(--ink); font-weight: 600; }
+.why { color: var(--ink); }
 
 /* ---- v13: the To do page (key 2) and its kits (DESIGN.md v13) ------------------------------ */
-#panel-todo { padding: 8px 24px 96px; }
-.td-wrap, .kit-view { max-width: 980px; margin: 0 auto; }
-.td-sec { margin: 18px 0 0; }
-.td-sh { display: flex; align-items: baseline; gap: 10px; margin: 0 0 4px; padding-bottom: 4px;
-  border-bottom: 1px solid var(--rule); font-size: 12px; font-weight: 600; letter-spacing: .04em;
-  text-transform: uppercase; color: var(--ink-2); }
-.td-n { font-variant-numeric: tabular-nums; color: var(--ink-3); }
-.td-hint { margin-left: auto; font-weight: 400; letter-spacing: 0; text-transform: none; }
-.td-empty { margin: 6px 0; }
-.td-row { display: grid; grid-template-columns: 26px minmax(0, 1fr) 150px 236px; align-items: center;
-  column-gap: 12px; min-height: 40px; padding: 4px 8px; border-bottom: 1px solid var(--rule-soft);
-  cursor: default; }
-.td-row:hover { background: var(--hover); } /* v14: hover is one step; the focused row is the cursor band */
-.td-row:focus-visible, .kit-sec:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px;
-  background: var(--cursor-row); box-shadow: var(--rule-cursor); }
-/* a row's ring sits outside it so it never covers the red or ochre bar on its left edge */
-.td-row:focus-visible { outline-offset: 2px; position: relative; z-index: 1; }
-.td-title { display: flex; flex-direction: column; min-width: 0; }
-.td-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.td-note, .td-date { color: var(--ink-3); font-size: 12px; }
-.td-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.td-date { font-variant-numeric: tabular-nums; display: flex; flex-direction: column; }
+.kit-view { max-width: 980px; margin: 0 auto; padding-top: 8px; }
+/* the kit view's own bits (the list itself is the shared grid) */
+.td-date { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; display: flex; flex-direction: column; }
 .td-time { font-size: 11.5px; }
 .td-left { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .td-check { width: 18px; height: 18px; padding: 0; border: 1.5px solid var(--ink-2); border-radius: 3px;
-  background: none; color: var(--ink); font: 700 13px/1 var(--sans); cursor: pointer; display: grid;
+  background: none; color: var(--ink); font: 13px/1 var(--sans); cursor: pointer; display: grid;
   place-items: center; }
 .td-check:hover { background: var(--focus); }
 .td-check.on { background: var(--ink-3); border-color: var(--ink-3); color: var(--bg); }
-/* today and tomorrow are loud: a tint, bigger type, the countdown in bold, always in words */
-.td-row.lv-urgent { background: var(--red-bg); min-height: 48px; box-shadow: inset 4px 0 0 var(--red); }
-.td-row.lv-urgent .td-name { font-size: 15px; font-weight: 600; }
-.td-row.lv-urgent .td-left { color: var(--red); font-weight: 700; font-size: 14px; }
-.td-row.lv-tomorrow { background: var(--yellow-bg); min-height: 44px; box-shadow: inset 4px 0 0 var(--yellow); }
-.td-row.lv-tomorrow .td-name { font-size: 14.5px; font-weight: 600; }
-.td-row.lv-tomorrow .td-left { color: var(--yellow); font-weight: 700; }
-.td-row.lv-urgent:focus-visible { box-shadow: inset 4px 0 0 var(--red); }
-.td-row.lv-tomorrow:focus-visible { box-shadow: inset 4px 0 0 var(--yellow); }
-/* done: struck through and grey, never lighter than --ink-3 (5.7:1 light, 6.4:1 dark; WCAG asks 3:1) */
-.td-row.is-done .td-name, .kit-title.is-done { text-decoration: line-through; color: var(--ink-3); }
-.td-row.is-done .td-left, .td-row.is-done .td-date { color: var(--ink-3); }
-.td-row.is-done { background: none; box-shadow: none; min-height: 36px; }
-.td-row.is-done .td-name { font-size: 13.5px; font-weight: 400; }
-/* missed: dimmed with ink-3 (not opacity, which would cut contrast), no strike: it is not done */
-/* dimmer than done (--ink-3, 5.7:1): 89% ink-3 over the page colour, 4.5:1 light, 5.4:1 dark */
-.td-missed { --miss: color-mix(in srgb, var(--ink-3) 89%, var(--bg)); }
-.td-missed .td-sh, .td-missed .td-n, .td-missed .td-hint { color: var(--miss); }
-.td-row.lv-missed .td-name, .td-row.lv-missed .td-date, .td-row.lv-missed .td-left { color: var(--miss); }
-.td-row.lv-missed .td-left { font-style: italic; }
-.td-missed .td-check { border-color: var(--miss); }
 .kit-head { position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 8px 0 10px;
   border-bottom: 1px solid var(--rule); box-shadow: 0 8px 8px -8px var(--shadow-2); }
 .views { scroll-padding-top: 12px; }
@@ -875,18 +833,18 @@ mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2
 .td-back { font: inherit; font-size: 12px; color: var(--ink-2); background: none; border: 0; padding: 0;
   cursor: pointer; text-decoration: underline; text-decoration-color: var(--faint); }
 .kit-top { display: flex; align-items: center; gap: 12px; margin-top: 6px; }
-.kit-title { font-size: 20px; margin: 0; font-weight: 600; }
+.kit-title { font-size: 20px; margin: 0; font-weight: 600; } /* a page title: the kit's name */
 .kit-meta { display: flex; flex-wrap: wrap; gap: 6px 16px; align-items: baseline; margin: 4px 0 0 30px; }
 .kit-note { flex-basis: 100%; text-align: left; font: inherit; font-size: 12px; color: var(--ink-3);
   background: none; border: 0; padding: 0; cursor: pointer; overflow: hidden; text-overflow: ellipsis;
   white-space: nowrap; }
 .kit-note.open { white-space: normal; }
-.kit-meta .lv-urgent { color: var(--red); font-weight: 700; }
-.kit-meta .lv-tomorrow { color: var(--yellow); font-weight: 700; }
+.kit-meta .lv-urgent { color: var(--red); }
+.kit-meta .lv-tomorrow { color: var(--yellow); }
 .kit-keys { margin: 6px 0 0 30px; font-size: 12px; }
 .kit-secs { padding-top: 6px; }
 .kit-sec { margin: 12px 0; padding: 10px 16px 12px; border: 1px solid var(--rule); border-radius: 4px; }
-.kit-sec:focus-visible { border-color: var(--cursor); }
+.kit-sec:focus-visible { border-color: var(--ink-3); background: var(--cursor-fill); }
 .kit-sh { display: flex; align-items: center; gap: 12px; }
 .kit-sh h3 { margin: 0; font-size: 14px; flex: 1; }
 .kit-copy { font: inherit; font-size: 12px; color: var(--ink-2); background: none; border: 1px solid var(--rule);
@@ -904,16 +862,41 @@ mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2
   padding: 4px 12px; border-radius: 4px; font-size: 13px; /* v14: the same lifted tint as the footer toast (#msg) */
   opacity: 0; pointer-events: none; transition: opacity .15s; }
 .td-toast.on { opacity: 1; }
-@media (max-width: 1100px) {
-  .td-row { grid-template-columns: 26px minmax(0, 1fr) 140px 220px; }
-}
 .td-count { white-space: nowrap; }
 .td-aim { display: block; margin-top: 2px; font-weight: 400; font-size: 12px; color: var(--ink-3); }
-.td-row.lv-urgent .td-aim, .td-row.lv-tomorrow .td-aim { color: var(--ink-2); }
 .kit-duenote { font-size: 12px; }
 /* the sticky header covers the edge of the card scrolling under it and fades into the page */
 .kit-head::after { content: ""; position: absolute; left: 0; right: 0; top: 100%; height: 14px; pointer-events: none;
   background: linear-gradient(var(--bg), transparent); }
-/* the top band lines up with the list's centred column */
-body[data-tab="todo"] #lens-strip { max-width: 980px; margin-left: auto; margin-right: auto; }
-body[data-tab="todo"] .strip-count:empty { display: none; }
+.strip-count:empty { display: none; }
+
+/* ---- v16: group headers, the check column and the unconfirmed marker, shared by every list ---- */
+/* a group header says once what the rows below have in common (closing this week, done, missed) */
+.grid tr.grp td { height: var(--row-h); padding-top: 10px; border-bottom: 1px solid var(--rule); color: var(--ink-3); font-size: 12px; }
+.grp-name { color: var(--ink-2); }
+.grp-n { margin-left: 1ch; font-variant-numeric: tabular-nums; }
+.grid td.check { text-align: center; padding: 0; color: var(--ink); }
+tr.sel td.check:not(.on)::after { content: "\2713"; color: var(--faint); }
+.grid tr.is-done td { color: var(--ink-3); }
+.grid tr.is-done td.program { text-decoration: line-through; text-decoration-color: var(--faint); }
+/* one quiet marker for a date that is not confirmed: a dotted underline; the band explains it once */
+.unc { text-decoration: underline dotted var(--ink-3); text-underline-offset: 3px; }
+.todo-row td.date, .todo-row td.left { color: var(--ink-2); }
+td.left .t-why { color: var(--ink-3); }
+
+/* ---- v16 People: the narrow fit number, the undergrads label, lab rows ---------------------------- */
+.grid td.relevance { text-align: center; padding: 0 4px; font-variant-numeric: tabular-nums; }
+.grid th.h-relevance { text-align: center; padding: 0 4px; }
+td.ug { color: var(--ink-2); }
+td.ug.good { color: var(--green); }
+td.signal { color: var(--ink-3); }
+td.dept .lab-name { color: var(--ink-3); }
+.grid td.labmark { text-align: center; padding: 0; color: var(--ink-3); }
+/* a lab is a row like a professor; opened, its professors sit under it, indented */
+.grid tr.lab-child > td.name { padding-left: 24px; }
+.grid tr.lab-child > td.star { color: transparent; }
+
+/* the undergrads key under the toolbar (u): one muted line, only where the column is */
+.legend { padding: 0 var(--pad-x, 16px) 6px 16px; color: var(--ink-3); font-size: 0.92em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.legend[hidden] { display: none; }
+td.ug, th.h-ug { padding-left: 0; padding-right: 0; white-space: nowrap; }

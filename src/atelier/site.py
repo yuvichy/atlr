@@ -1,6 +1,6 @@
 """Static site lantern: writes ``data.json`` and ``data.js`` next to the static UI.
 
-The UI (``site/index.html``, ``theme.js``, ``smart.js``, ``app.js``, ``style.css``) is committed; the data files are
+The UI (``site/index.html``, ``theme.js``, ``smart.js``, ``ds.js``, ``app.js``, ``style.css``) is committed; the data files are
 gitignored because they hold the user's personal results. ``data.js`` exists because a page
 opened from disk (``file://``) cannot ``fetch`` a JSON file.
 
@@ -22,12 +22,13 @@ from typing import Any
 
 from atelier.appointments import group
 from atelier.labname import clean_lab_name
+from atelier.me.evidence import add_lab_fit, add_tiebreak
 from atelier.models import LAB_FROM_SEARCH, Coverage, Enrichment, Opportunity
 from atelier.netguard import public_url
 from atelier.search_index import build_blob
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
-STATIC_FILES = ("index.html", "theme.js", "smart.js", "app.js", "style.css")
+STATIC_FILES = ("index.html", "theme.js", "smart.js", "ds.js", "app.js", "style.css")
 DATA_JS_PREFIX = "window.ATELIER_DATA = "
 
 _WHITESPACE_CONTROLS = {"\n", "\r", "\t", "\x0b", "\x0c"}
@@ -154,8 +155,10 @@ def build_payload(
     health: list[str] | None = None,
     fit: dict[str, Any] | None = None,
     ratings: dict[str, dict[str, Any]] | None = None,
+    evidence: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """``ratings``: ``{item id: {score, why}}`` (``atelier.me.ratings.export_ratings``); every
+    """``evidence``: ``{item id: {fit, why, signals}}`` (``export_evidence``); every item carries
+    ``evidence`` (that object, or null). ``ratings``: ``{item id: {score, why}}`` (``atelier.me.ratings.export_ratings``); every
     item carries ``rating`` (that object, or null when unrated). ``health``: feed-health items (e.g. pages waiting for `atelier unblock`), shown on the
     Coverage tab apart from failures and warnings and never counted as issues. ``fit``: the
     You page's interests and exclusions (``atelier.fit.config_json``), left out when None."""
@@ -171,6 +174,9 @@ def build_payload(
     }
     for item in payload["items"]:
         item["rating"] = (ratings or {}).get(item["id"])
+        item["evidence"] = (evidence or {}).get(item["id"])
+    add_tiebreak(payload["items"])
+    add_lab_fit(payload["items"])
     if fit is not None:
         payload["fit"] = fit
     cleaned: dict[str, Any] = _clean(payload)
@@ -208,6 +214,7 @@ def write_site(
     health: list[str] | None = None,
     fit: dict[str, Any] | None = None,
     ratings: dict[str, dict[str, Any]] | None = None,
+    evidence: dict[str, dict[str, Any]] | None = None,
 ) -> Path:
     """Write ``data.json`` and ``data.js`` into ``out_dir`` (copying the static UI there when
     it is not the repo's ``site/``) and return the path of ``index.html``.
@@ -239,6 +246,7 @@ def write_site(
         health=health or [],
         fit=fit,
         ratings=ratings,
+        evidence=evidence,
     )
     _atomic_write(
         out_dir / "data.json",

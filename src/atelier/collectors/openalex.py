@@ -406,6 +406,7 @@ def _record_coauthors(hits: list[_Hit], coauthors: dict[str, set[str]]) -> None:
 
 AUTHOR_BATCH = 50
 _AUTHOR_URL = re.compile(r"https://openalex\.org/(A\d+)")
+_AUTHOR_ID = re.compile(r"A\d+")
 AuthorStats = dict[str, tuple[int | None, int | None]]  # author URL -> (h_index, citations)
 
 
@@ -584,12 +585,14 @@ def _recent(record: dict[str, Any], since_year: int) -> int:
     )
 
 
-def _author_search(client: httpx.Client, name: str) -> list[Any]:
+def _author_search(
+    client: httpx.Client, name: str, select: str = "id,display_name,counts_by_year"
+) -> list[Any]:
     """The /authors records named like ``name`` with a UChicago affiliation."""
     params = {
         "search": name,
         "filter": f"affiliations.institution.id:{'|'.join(UCHICAGO_INSTITUTION_IDS)}",
-        "select": "id,display_name,counts_by_year",
+        "select": select,
         "per-page": "10",
     }
     failure: SourceFailure | None = None  # raised unchained, as in _fetch_page
@@ -671,3 +674,78 @@ def recent_work_counts(
             f"(first: {errors[0]}){stop}"
         )
     return out
+
+
+# ---- what a person works on (people with no profile text) ---------------------------------
+
+MAX_OVERVIEW_TOPICS = 6
+MAX_OVERVIEW_WORKS = 8
+
+
+RateLimited = _RateLimited  # OpenAlex answered HTTP 429: stop asking for this run
+
+
+def _names(rows: object, key: str, limit: int) -> tuple[str, ...]:
+    if not isinstance(rows, list):
+        return ()
+    found = [r.get(key) for r in rows if isinstance(r, dict)]
+    return tuple(
+        dict.fromkeys(" ".join(n.split()) for n in found if isinstance(n, str) and n.strip())
+    )[:limit]
+
+
+def author_overview(
+    client: httpx.Client, name: str, urls: Sequence[str], *, since_year: int
+) -> tuple[tuple[str, ...], tuple[str, ...]]:
+    """``(topics, titles)`` of a person's OpenAlex record: the main research topics and their
+    most cited works since ``since_year``. The record is found by its author URL, else by a
+    UChicago-filtered name search (same first and last name only). ``((), ())`` when nothing is
+    found; ``SourceFailure`` (``RateLimited`` for HTTP 429) when OpenAlex fails."""
+    ids = sorted({m.group(1) for u in urls if (m := _AUTHOR_URL.fullmatch(u))})
+    records: list[Any]
+    if ids:
+        records = _author_batch(client, ids, "id,display_name,topics")
+    else:
+        want = _name_tokens(name)
+        if want is None:
+            return (), ()
+        found = _author_search(
+            client, " ".join(name.split(",")[0].split()), "id,display_name,topics"
+        )
+        records = [
+            r for r in found if isinstance(r, dict) and _same_person(want, r.get("display_name"))
+        ]
+    mine = [r for r in records if isinstance(r, dict) and isinstance(r.get("id"), str)]
+    if not mine:
+        return (), ()
+    topics: list[str] = []
+    for r in mine:
+        topics += _names(r.get("topics"), "display_name", MAX_OVERVIEW_TOPICS)
+    found_ids = {r["id"].rsplit("/", 1)[-1] for r in mine}
+    author_ids = "|".join(sorted(i for i in found_ids if _AUTHOR_ID.fullmatch(i)))
+    if not author_ids:
+        return (), ()
+    params = {
+        "filter": f"author.id:{author_ids},from_publication_date:{since_year}-01-01",
+        "sort": "cited_by_count:desc",
+        "select": "title,publication_year",
+        "per-page": str(MAX_OVERVIEW_WORKS),
+    }
+    failure: SourceFailure | None = None
+    try:
+        resp = client.get(f"{BASE_URL}/works", params=params)
+        resp.raise_for_status()
+        body = _as_dict(resp.json(), "body")
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        failure = (RateLimited if status == 429 else SourceFailure)(
+            f"openalex: HTTP {status} for works"
+        )
+    except httpx.HTTPError as exc:
+        failure = _fail(f"works request failed: {redact(str(exc))}")
+    except ValueError:
+        failure = _fail("invalid JSON for works")
+    if failure is not None:
+        raise failure
+    titles = _names(body.get("results"), "title", MAX_OVERVIEW_WORKS)
+    return tuple(dict.fromkeys(topics))[:MAX_OVERVIEW_TOPICS], titles

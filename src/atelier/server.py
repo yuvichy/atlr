@@ -77,6 +77,14 @@ from atelier.apply_kits import list_kits
 from atelier.calendar_feed import CALENDAR_PATH, build_calendar
 from atelier.inbox import MAX_UPLOAD, Inbox, UnsupportedType, UploadError
 from atelier.kits import KitError, load_kit
+from atelier.me.areas import (
+    MAX_BODY as WEIGHTS_MAX_BODY,
+)
+from atelier.me.areas import (
+    InterestWeightsError,
+    read_document,
+    save_interest_weights,
+)
 from atelier.me.materials import MAX_BYTES as ME_MAX_UPLOAD
 from atelier.me.materials import MaterialError, MissingMaterial, UnsupportedMaterial
 from atelier.me.service import MeService
@@ -102,7 +110,7 @@ LIMITS = {
     "moved": 16,
     "mine_why": 200,
 }
-LEVELS = ("interested", "emailed", "replied")
+LEVELS = ("interested", "emailed", "replied", "meeting")
 APPS = ("planning", "applied", "interview", "decision")
 KINDS = ("person", "position", "funding", "event", "other")
 BAD_KEYS = frozenset({"__proto__", "constructor", "prototype"})
@@ -150,6 +158,7 @@ STATIC = {
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
     "/smart.js": ("smart.js", "text/javascript; charset=utf-8"),
+    "/ds.js": ("ds.js", "text/javascript; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/data.js": ("data.js", "text/javascript; charset=utf-8"),
@@ -171,6 +180,7 @@ API_EXPAND = "/api/expand"
 API_EXPAND_SEARCH = "/api/expand-search"
 API_SMART = "/api/smart_filters"
 API_ME = "/api/me"
+API_WEIGHTS = "/api/interest-weights"
 ME_MATERIALS = "/api/me/materials"
 ME_MAX_BODY = 64 * 1024
 CALENDAR = CALENDAR_PATH
@@ -638,8 +648,11 @@ class AtelierServer(ThreadingHTTPServer):
         smart: "SmartFilters | None" = None,
         me: MeService | None = None,
         meaning: "MeaningSearch | None" = None,
+        weights_path: Path | None = None,
     ) -> None:
         self.me = me
+        self.weights_path = weights_path
+        self.weights_token = secrets.token_urlsafe(32)
         self.site_dir = site_dir
         self.store = store
         self.status_path = status_path
@@ -753,6 +766,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == API_ME:
             self._get_me()
             return
+        if path == API_WEIGHTS:
+            self._get_weights()
+            return
         if path == CALENDAR:
             self._get_calendar()
             return
@@ -821,6 +837,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if self._path() == API_EXPAND_SEARCH:
             self._post_expand_search()
+            return
+        if self._path() == API_WEIGHTS:
+            self._post_weights()
             return
         if self._path() != API_INBOX:
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
@@ -988,6 +1007,62 @@ class _Handler(BaseHTTPRequestHandler):
             self._too_many(exc.retry_after, str(exc))
             return
         self._json(HTTPStatus.OK, result)
+
+    def _get_weights(self) -> None:
+        """``GET /api/interest-weights``: your interest areas and weights (``local/interest-
+        weights.json``, atelier.me.areas) plus the per-process token the POST needs. Same
+        Host and Origin checks as ``/api/kits``: a page on another origin cannot read it."""
+        path = self.server.weights_path
+        if path is None:
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+        if not self._same_origin(required=False):
+            self._send(HTTPStatus.FORBIDDEN, b"forbidden origin\n")
+            return
+        self._json(HTTPStatus.OK, {**read_document(path), "token": self.server.weights_token})
+
+    def _post_weights(self) -> None:
+        """``POST /api/interest-weights`` with ``{"areas": [{"name", "weight", "description"}, ...],
+        "not_interested": [...]}``: Origin
+        present and ours, the token from the GET (constant-time), ``application/json`` only, at
+        most ``WEIGHTS_MAX_BODY`` bytes within the small-body deadline; strictly validated."""
+        path = self.server.weights_path
+        if path is None:
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+        if not self._same_origin(required=True):
+            self._json(HTTPStatus.FORBIDDEN, {"error": "forbidden origin"})
+            return
+        if not hmac.compare_digest(
+            (self.headers.get("X-Atelier-Token") or "").encode(),
+            self.server.weights_token.encode(),
+        ):
+            self._json(HTTPStatus.FORBIDDEN, {"error": "missing or stale token; reload"})
+            return
+        ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+        if ctype != "application/json":
+            self._json(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, {"error": "expected application/json"})
+            return
+        length = content_length(self.headers.get("Content-Length"))
+        if length is None:
+            self._send(HTTPStatus.LENGTH_REQUIRED, b"content length required\n")
+            return
+        if length > WEIGHTS_MAX_BODY:
+            self._json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "body too large"})
+            return
+        data = self._read_body(length, self.server.expand_deadline)
+        try:
+            if data is None or len(data) < length:
+                self.close_connection = True
+                raise InterestWeightsError("the body arrived incomplete")
+            body = parse_json(data)
+            if not isinstance(body, dict) or set(body) != {"areas", "not_interested"}:
+                raise InterestWeightsError('expected {"areas": [...], "not_interested": [...]}')
+            save_interest_weights(path, body["areas"], body["not_interested"])
+        except (ValueError, UnicodeDecodeError) as exc:  # InterestWeightsError is a ValueError
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        self._json(HTTPStatus.OK, {**read_document(path), "token": self.server.weights_token})
 
     def _get_status(self) -> None:
         """``local/status.json`` as the page shows it (atelier.status), read on every request."""
@@ -1230,12 +1305,14 @@ def make_server(
     smart: "SmartFilters | None" = None,
     me: MeService | None = None,
     meaning: "MeaningSearch | None" = None,
+    weights_path: Path | None = None,
 ) -> AtelierServer:
     """A server bound to 127.0.0.1:``port`` (0 picks a free port); ``status_path`` is the
     ``local/status.json`` that ``GET /api/status`` reads; ``kits_dir`` the
     ``local/applications`` folder that ``GET /api/kit`` reads; ``smart`` serves the
     smart-filter routes (``/api/expand``, ``/api/smart_filters``; 404 without it) and
-    ``meaning`` the search-by-meaning route (``/api/expand-search``; 404 without it)."""
+    ``meaning`` the search-by-meaning route (``/api/expand-search``; 404 without it) and
+    ``weights_path`` the ``/api/interest-weights`` file (404 without it)."""
     return AtelierServer(
         port,
         site_dir,
@@ -1246,4 +1323,5 @@ def make_server(
         smart=smart,
         me=me,
         meaning=meaning,
+        weights_path=weights_path,
     )

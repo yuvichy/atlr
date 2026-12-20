@@ -158,6 +158,9 @@ from atelier.enrich.one_liner import DEFAULT_BUDGET as ONE_LINER_BUDGET
 from atelier.enrich.one_liner import LABEL as ONE_LINER_LABEL
 from atelier.enrich.one_liner import write_one_liners
 from atelier.enrich.prestige import apply_prestige
+from atelier.enrich.thin import ThinReport, enrich_thin
+from atelier.enrich.thin import load_cache as load_thin
+from atelier.enrich.thin import save_cache as save_thin
 from atelier.faculty_check import (
     Hidden,
     check_people,
@@ -169,7 +172,7 @@ from atelier.faculty_check import (
 from atelier.fit import FitConfig, config_json, load_fit
 from atelier.fit import annotate as annotate_fit
 from atelier.links import LinkCache, apply_links, check_links, load_links, save_links
-from atelier.me.ratings import export_ratings
+from atelier.me.ratings import export_evidence, export_ratings
 from atelier.models import (
     Coverage,
     LabProfile,
@@ -330,6 +333,7 @@ class Paths:
     page_checks: Path
     readings: Path
     people_dedupe: Path
+    thin: Path
     program_dedupe: Path
     program_dedupe_light: Path
     me: Path
@@ -367,6 +371,7 @@ class Paths:
             page_checks=root / "data" / "page_checks.json",
             readings=root / "data" / "readings.json",
             people_dedupe=root / "data" / "people_dedupe.json",
+            thin=root / "data" / "thin_enrichment.json",
             program_dedupe=root / "data" / "program_dedupe.json",
             program_dedupe_light=root / "data" / "program_dedupe_light.json",
             me=root / "local" / "me",
@@ -1370,6 +1375,47 @@ def _dedupe_people(run: _Run, previous: list[Opportunity], *, last: bool = False
         )
 
 
+THIN_BUDGET = 60  # people with no summary looked up per refresh (the rest wait)
+
+
+def _thin_people(run: _Run) -> None:
+    """Find what people with no profile summary work on (OpenAlex topics and works, home-page
+    text through the polite fetcher) so they can still be rated; cached, new people each run."""
+    if run.rate_limited:
+        return
+    env = run.env
+    items = run.items
+    cache = load_thin(run.paths.thin)
+    fetcher = Fetcher(env.client, env.delay, sleep=env.sleep)
+    (cache, report), _ = _guard(
+        "People with no summary",
+        lambda: enrich_thin(
+            items,
+            cache,
+            openalex=env.openalex,
+            fetcher=fetcher,
+            today=env.today,
+            warnings=run.warnings,
+            budget=THIN_BUDGET,
+        ),
+        (cache, ThinReport()),
+        run.failed,
+        run.warnings,
+    )
+    _guard(
+        "Save thin enrichment",
+        lambda: save_thin(run.paths.thin, cache),
+        None,
+        run.failed,
+        run.warnings,
+    )
+    if report.empty:
+        run.warnings.append(
+            f"{len(report.empty)} people have no text at all (no OpenAlex record, no home page) "
+            "and stay unrated: " + ", ".join(sorted(report.empty)[:20])
+        )
+
+
 def _hidden_summary(hidden: list[Hidden], items: list[Opportunity]) -> str | None:
     shown = sum(unverified(i) for i in items)
     if not hidden and not shown:
@@ -1665,6 +1711,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     cache = _enrich(run, cache, profile_budget)
     _contacts(run)
     _dedupe_people(run, previous, last=True)
+    _thin_people(run)
     run.step(FULL_STEPS[24])
     run.items = rank(run.items, profile)
     _ai_unavailable(run)
@@ -1789,6 +1836,7 @@ def regenerate_site(
         now=now,
         health=feed_health(paths),
         ratings=export_ratings(paths.me / "ratings.json"),
+        evidence=export_evidence(paths.me / "ratings.json"),
     )
     return index, last
 

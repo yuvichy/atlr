@@ -86,6 +86,13 @@ STORED_DAYS = 14
 NAV_TIMEOUT_MS = 60_000
 IDLE_TIMEOUT_MS = 15_000
 SETTLE_MS = 2_000
+# A page whose script loads its list late (the BSD faculty list: ~450 characters of text after 6 s,
+# ~248,000 after 15 s) can look idle. After the network is idle, keep watching the page's text
+# and stop once it has not grown for GROW_STABLE_CHECKS checks GROW_STEP_MS apart, or after
+# GROW_CAP_MS at the most (so a page that never stops changing costs a bounded wait).
+GROW_STEP_MS = 2_000
+GROW_STABLE_CHECKS = 2
+GROW_CAP_MS = 30_000
 LOOK_TRIES = 3
 LOOK_RETRY_MS = 500
 HUMAN_WAIT_SECONDS = 600.0
@@ -972,12 +979,29 @@ class PlaywrightRenderer:
         except Exception:  # noqa: BLE001, S110 - a page that keeps polling is still readable
             pass
 
+    def _text_length(self) -> int:
+        return int(self._page.evaluate("document.body ? document.body.innerText.length : 0"))
+
+    def _grow(self) -> None:
+        """Wait while the page's text is still growing (hard-capped by GROW_CAP_MS)."""
+        try:
+            seen, stable, waited = self._text_length(), 0, 0
+            while stable < GROW_STABLE_CHECKS and waited < GROW_CAP_MS:
+                self._page.wait_for_timeout(GROW_STEP_MS)
+                waited += GROW_STEP_MS
+                now = self._text_length()
+                stable = stable + 1 if now <= seen else 0
+                seen = max(seen, now)
+        except Exception:  # noqa: BLE001, S110 - mid-navigation: read what is there
+            pass
+
     def open(self, url: str) -> Rendering:
         response = self._page.goto(url, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
         self._status = int(response.status) if response is not None else None
         headers = response.headers if response is not None else {}
         self._cf_ray = "cf-ray" in {str(k).lower() for k in headers}
         self._idle()  # let the page's own scripts fetch their data
+        self._grow()  # and give a late-loading list time to appear
         return self._look()
 
     def settle(self) -> Rendering:

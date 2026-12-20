@@ -1879,7 +1879,13 @@ def run_labcrawl(
     if budget is not None:
         wanted = wanted[:budget]
     own_client = env.fresh_client() if env.fresh_client is not None else None
-    fetcher = Fetcher(own_client or env.client, 0.0, sleep=env.sleep)
+    fetcher = Fetcher(
+        own_client or env.client,
+        0.0,
+        sleep=env.sleep,
+        deadline=labcrawl.lab_deadline,
+        clock=env.clock,
+    )
     gate = labcrawl.HostGate(env.delay, sleep=env.sleep)
     env.log(f"lab sites: reading {len(wanted)} labs")
     done = 0
@@ -1897,6 +1903,7 @@ def run_labcrawl(
                 workers=workers,
                 ask=env.runner,
                 progress=lambda line: env.log(line),
+                clock=env.clock,
             )
             cache = {**cache, **fresh}
             done += len(fresh)

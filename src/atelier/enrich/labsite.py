@@ -632,10 +632,19 @@ def _has_inner(node: LexborNode, selector: str) -> bool:
     return any(inner != node for inner in node.css(selector))
 
 
-def _is_item_node(node: LexborNode) -> bool:
+def _link_groups(tree: LexborHTMLParser) -> frozenset[int]:
+    """The parents holding at least three links (counted once, in one pass)."""
+    counts: dict[int, int] = {}
+    for link in tree.css("a"):
+        parent = link.parent
+        if parent is not None:
+            counts[parent.mem_id] = counts.get(parent.mem_id, 0) + 1
+    return frozenset(k for k, n in counts.items() if n >= 3)
+
+
+def _is_item_node(node: LexborNode, link_groups: frozenset[int] = frozenset()) -> bool:
     if node.tag == "a":  # a group of links, one per person: "<div><a>Ann</a><a>Bo</a>...</div>"
-        parent = node.parent
-        return parent is not None and sum(1 for c in parent.iter() if c.tag == "a") >= 3
+        return node.parent is not None and node.parent.mem_id in link_groups
     if node.tag in _ITEM_TAGS:
         return not _has_inner(node, "li,tr,p,dd,dt")
     if node.tag == "div":
@@ -745,6 +754,7 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
     tree = LexborHTMLParser(html)
     tree.strip_tags(["script", "style", "noscript", "template", "nav", "footer"], recursive=True)
     drop_hidden(tree)
+    groups = _link_groups(tree)
     scan = MemberScan()
     stack: list[tuple[int, str]] = []
     seen: dict[str, set[str]] = {"ug": set(), "alumni": set(), "members": set()}
@@ -840,7 +850,7 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
             if (_UG_HEAD.match(clean) or _MIXED_UG.search(clean)) and not _ALUMNI.search(text):
                 raw_heading = text if not raw_heading or scan.heading is None else raw_heading
             continue
-        if not (rank or label or _is_item_node(node)):
+        if not (rank or label or _is_item_node(node, groups)):
             continue  # cards often have no headings at all: a name and a role line
         heads = [h for _, h in stack]
         alumni = alumni_page or any(_ALUMNI.search(h) for h in heads)
@@ -1062,29 +1072,31 @@ def listed_as_lead(blocks: Iterable[str], name_in: Callable[[str], bool]) -> boo
     return False
 
 
-_TAG = re.compile(r"<(/?)([a-zA-Z][a-zA-Z0-9]*)[^<>]{0,2000}>")
-_IMPLIED_END = frozenset(
-    {"p", "li", "td", "th", "tr", "dt", "dd", "option", "br", "hr", "img", "input", "meta", "link"}
-)
-
-
 def too_complex(html: str) -> bool:
-    """Whether ``html`` has more than ``MAX_TAGS`` elements or nests deeper than
-    ``MAX_DEPTH``: parsing and walking it is quadratic, so such a page is not read."""
-    depth = count = 0
-    for m in _TAG.finditer(html):
-        tag = m.group(2).lower()
-        if tag in _IMPLIED_END:
+    """Whether the parsed page has more than ``MAX_TAGS`` elements or nests deeper than
+    ``MAX_DEPTH`` (counted on the real tree, one pass, stopping at the cap): walking such a page
+    is quadratic, so it is not read."""
+    # cheap guard first: parsing deeply nested markup is itself quadratic, so never parse more
+    # opening tags than we would walk
+    if html.count("<") - html.count("</") - html.count("<!") > MAX_TAGS:
+        return True
+    body = LexborHTMLParser(html).body
+    node = body.child if body is not None else None
+    count = depth = 1
+    while node is not None:
+        if not (node.tag or "").startswith("-"):  # an element, not a text/comment node
             count += 1
-        elif m.group(1):
-            depth = max(0, depth - 1)
-        elif not m.group(0).endswith("/>"):
-            depth += 1
-            count += 1
-            if depth > MAX_DEPTH:
+            if count > MAX_TAGS or depth > MAX_DEPTH:
                 return True
-        if count > MAX_TAGS:
-            return True
+        if node.child is not None:
+            node, depth = node.child, depth + 1
+            continue
+        while node is not None and node.next is None:
+            node = node.parent
+            depth -= 1
+            if node is None or (body is not None and node.mem_id == body.mem_id):
+                return False
+        node = node.next if node is not None else None
     return False
 
 

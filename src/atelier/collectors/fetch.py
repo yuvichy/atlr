@@ -43,18 +43,24 @@ BLOCK_TAGS = (
 log = logging.getLogger(__name__)
 
 
-_HIDDEN_STYLE = re.compile(r"display\s*:\s*none|visibility\s*:\s*hidden", re.IGNORECASE)
+_HIDDEN_STYLE = re.compile(
+    r"display\s*:\s*none|visibility\s*:\s*hidden|font-size\s*:\s*0(?:px|em|rem|pt|%)?\s*(?:;|$)|"
+    r"(?:left|top|text-indent)\s*:\s*-\d{3,}|clip\s*:\s*rect\(\s*0",
+    re.IGNORECASE,
+)
+_HIDDEN_CLASS = re.compile(r"(?:^|\s)(?:sr-only|visually-hidden|screen-reader-text)(?:\s|$)")
 
 
 def drop_hidden(tree: LexborHTMLParser) -> None:
     """Remove elements a browser would not show (``hidden``, ``aria-hidden="true"``,
     ``display:none``, ``visibility:hidden``): text planted there is not on the page."""
-    for node in tree.css("[hidden],[aria-hidden],[style]"):
+    for node in tree.css("[hidden],[aria-hidden],[style],[class]"):
         attrs = node.attributes
         if (
             "hidden" in attrs
             or (attrs.get("aria-hidden") or "").strip().lower() == "true"
             or _HIDDEN_STYLE.search(attrs.get("style") or "")
+            or _HIDDEN_CLASS.search(attrs.get("class") or "")
         ):
             node.decompose()
 
@@ -180,7 +186,11 @@ class Fetcher:
         delay: float = DEFAULT_DELAY,
         *,
         sleep: Callable[[float], None] | None = None,
+        deadline: Callable[[], float | None] | None = None,
+        clock: Callable[[], float] = time.monotonic,
     ) -> None:
+        self._deadline = deadline  # the clock time after which a body is not read any further
+        self._clock = clock
         self._client = client
         self._delay = delay
         self._sleep = time.sleep if sleep is None else sleep
@@ -198,6 +208,9 @@ class Fetcher:
                 raise SourceFailure(f"response larger than {MAX_BYTES} bytes for {url}")
             body = bytearray()
             for chunk in resp.iter_bytes():  # decoded, so a compression bomb is capped too
+                limit = self._deadline() if self._deadline is not None else None
+                if limit is not None and self._clock() > limit:
+                    raise SourceFailure(f"time budget used while reading {url}")
                 body += chunk
                 if len(body) > MAX_BYTES:
                     raise SourceFailure(f"response larger than {MAX_BYTES} bytes for {url}")

@@ -161,6 +161,12 @@ class LabCrawl:
     lab_name: str | None = None
     lab_check: str = "unverified"
 
+    @property
+    def evidence_kind(self) -> str:
+        """ "summary" when ``evidence`` was assembled by the crawler ("Listed under ...: name"),
+        else "quote" (words found on the page)."""
+        return "summary" if (self.evidence or "").startswith("Listed under ") else "quote"
+
 
 @dataclass(frozen=True)
 class Enrichment:

@@ -272,6 +272,7 @@ def profile_from_json(raw: object) -> LabProfile | None:
 def lab_crawl_to_json(crawl: LabCrawl) -> dict[str, Any]:
     """The JSON object for one lab crawl (date ISO, tuples as lists)."""
     out: dict[str, Any] = _plain(crawl)
+    out["evidence_kind"] = crawl.evidence_kind  # derived: read by the site, ignored on load
     return out
 
 

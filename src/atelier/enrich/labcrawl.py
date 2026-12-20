@@ -193,6 +193,14 @@ def _home_failure(url: str, exc: SourceFailure) -> Site:
 
 
 LAB_SECONDS = 120.0  # wall-clock budget for one lab (all its pages and fallbacks)
+_LOCAL = threading.local()
+
+
+def lab_deadline() -> float | None:
+    """The clock time by which the lab being read in this thread must be finished (None outside
+    ``crawl_labs``): the page fetcher stops reading a slow body once it has passed."""
+    deadline = getattr(_LOCAL, "deadline", None)
+    return deadline if isinstance(deadline, float) else None
 
 
 def crawl_site(
@@ -639,6 +647,8 @@ def accuracy_flags(site: Site, person: Person, check: str = "unverified") -> lis
     if site.final_url and registrable_changed(site):
         host = urlsplit(site.final_url).hostname or ""
         flags.append(f"the lab link now redirects to {host}")
+    elif site.final_url and not labsite.in_scope(labsite.lab_scope(site.url), site.final_url):
+        flags.append("the lab link redirects outside its own site: only that page was read")
     host = (urlsplit(site.final_url or site.url).hostname or "").lower()
     if (
         "chicago" not in folded
@@ -920,14 +930,16 @@ def crawl_labs(
                 with gate.slot(host):
                     return get(url)
             except HttpFailure as exc:
-                if exc.status != 429 or attempt == 2:
-                    raise
+                limit = lab_deadline()
+                if exc.status != 429 or attempt == 2 or (limit is not None and clock() > limit):
+                    raise  # past this lab's time budget: do not wait out a cool-down
                 gate.cool(host, 10.0 * (attempt + 1))
         raise AssertionError("unreachable")  # pragma: no cover
 
     def one(group: list[Target]) -> LabCache:
         first = group[0]
         deadline = clock() + lab_seconds
+        _LOCAL.deadline = deadline
         try:
             site = crawl_site(gated, first.url, max_pages=max_pages, deadline=deadline, clock=clock)
         except Exception as exc:  # noqa: BLE001 - one broken site must not stop the run
@@ -946,6 +958,7 @@ def crawl_labs(
                 if other.status == "ok":
                     used = other
                     break
+        _LOCAL.deadline = None  # nothing below fetches
         out = {t.id: analyze(replace_url(used, t.url), t.person, today, ask=ask) for t in group}
         if used is not site:
             people = {t.id: t.person for t in group}

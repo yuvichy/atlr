@@ -1,0 +1,59 @@
+name: CI
+
+on:
+  push:
+    branches: [dev]
+  pull_request:
+    branches: [dev]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+          python-version: "3.12"
+
+      - run: uv sync --frozen
+
+      - name: Lint
+        run: uv run ruff check .
+
+      - name: Format
+        run: uv run ruff format --check .
+
+      - name: Types
+        run: uv run mypy src/atelier
+
+      - name: Install Chromium for the browser tests
+        run: uv run playwright install --with-deps chromium
+
+      # Ubuntu 24.04 blocks unprivileged user namespaces, which Chromium's sandbox needs. The
+      # tests launch it sandboxed (and skip themselves if it will not start), so allow it here
+      # and fail loudly below rather than let ~600 browser tests skip silently.
+      - name: Allow Chromium's sandbox
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+
+      - name: Chromium launches (guards against silent skips)
+        run: |
+          uv run python - <<'PY'
+          from playwright.sync_api import sync_playwright
+          with sync_playwright() as p:
+              b = p.chromium.launch(headless=True, chromium_sandbox=True)
+              print("chromium", b.version)
+              b.close()
+          PY
+
+      - name: Tests (coverage is enforced by pyproject addopts)
+        run: uv run pytest -q -rs

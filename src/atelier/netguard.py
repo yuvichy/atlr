@@ -43,8 +43,6 @@ def _public_ip(address: str) -> bool:
     (NAT64 64:ff9b::/96, 6to4 2002::/16) is public only when the IPv4 address inside is: the
     wrapped address is what a NAT64 gateway or 6to4 relay connects to. Raises ValueError."""
     ip = ipaddress.ip_address(address)
-    if not ip.is_global or ip.is_multicast:
-        return False
     if isinstance(ip, ipaddress.IPv6Address):
         if any(ip in net for net in _IPV6_REFUSED):
             return False
@@ -52,8 +50,9 @@ def _public_ip(address: str) -> bool:
         if wrapped is None and ip in _NAT64:
             wrapped = ipaddress.IPv4Address(int(ip) & 0xFFFFFFFF)
         if wrapped is not None:
+            # judged by the wrapped IPv4 alone: newer Pythons call all of 2002::/16 non-global
             return wrapped.is_global
-    return True
+    return ip.is_global and not ip.is_multicast
 
 
 def public_url(url: str, *, https_only: bool = False, any_port: bool = False) -> bool:

@@ -32,6 +32,7 @@ from pathlib import Path
 from typing import Any
 
 from atelier.collectors.faculty import JUNK_NAME_KEYS, normalized_name
+from atelier.collectors.labstaff import is_lab_staff
 from atelier.collectors.listings import roster_name_keys
 from atelier.collectors.openalex import UCHICAGO_INSTITUTION_IDS, author_urls
 from atelier.models import Opportunity, OppType
@@ -54,8 +55,14 @@ NOT_CHECKED = "carried from an earlier run without a faculty check"
 
 
 def is_openalex_only(item: Opportunity) -> bool:
-    """A person known only from OpenAlex: no directory or people-page record."""
-    return item.type is OppType.LAB and item.origin == "openalex" and not item.in_directory
+    """A person known only from OpenAlex: no directory or people-page record. National-lab
+    staff (``collectors.labstaff``) are not UChicago faculty and are never checked as such."""
+    return (
+        item.type is OppType.LAB
+        and item.origin == "openalex"
+        and not item.in_directory
+        and not is_lab_staff(item)
+    )
 
 
 @dataclass(frozen=True)

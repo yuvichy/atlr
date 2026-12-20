@@ -38,6 +38,7 @@ marks no one except "unverified" (the faculty check's own label).
 import re
 from dataclasses import replace
 
+from atelier.collectors.labstaff import JOINT_DEPARTMENT, is_lab_staff
 from atelier.models import Opportunity, OppType
 from atelier.profile import FacultyStatus
 
@@ -207,6 +208,9 @@ def _elsewhere(item: Opportunity, config: FacultyStatus) -> str | None:
     if item.departments and all(d in outside for d in item.departments):
         places = dict.fromkeys(outside[d] for d in item.departments)
         return f"primary appointment elsewhere: {', '.join(places)}"
+    if is_lab_staff(item) and JOINT_DEPARTMENT not in item.departments:
+        # national-lab staff from OpenAlex, not on any UChicago page and not a joint appointee
+        return f"primary appointment elsewhere: {', '.join(dict.fromkeys(item.departments))}"
     return None
 
 

@@ -102,6 +102,12 @@ from atelier.collectors.discovery import (
 from atelier.collectors.faculty import collect_faculty, link_publications
 from atelier.collectors.fetch import DEFAULT_DELAY, MAX_BYTES, FetchedPage, Fetcher, page_text
 from atelier.collectors.inbox import InboxMessage, inbox_source, mark_seen, read_inbox
+from atelier.collectors.labstaff import (
+    STAFF_LABS,
+    collect_lab_staff,
+    merge_lab_staff,
+    staff_source,
+)
 from atelier.collectors.listings import attach_listed_people
 from atelier.collectors.openalex import (
     MAX_PAGES,
@@ -821,6 +827,7 @@ class _Run:
     failed: list[str] = field(default_factory=list)
     unread: set[str] = field(default_factory=set)  # non-directory sources not read
     unavailable: set[str] = field(default_factory=set)
+    joint_staff: set[str] = field(default_factory=set)
     coverage: list[Coverage] = field(default_factory=list)
     items: list[Opportunity] = field(default_factory=list)
     coauthors: dict[str, set[str]] = field(default_factory=dict)
@@ -888,6 +895,40 @@ def _collect_browser(run: _Run, previous: list[Opportunity]) -> None:
         run.failed,
         run.warnings,
     )
+
+
+def _collect_lab_staff(run: _Run, topics: tuple[str, ...]) -> list[Opportunity]:
+    """Argonne and Fermilab staff from OpenAlex (``atelier.collectors.labstaff``). Skipped, with
+    the labs reported unavailable (their people are carried), after an HTTP 429 earlier."""
+    env = run.env
+    failed: list[str] = []
+    no_staff: list[Opportunity] = []
+    if run.rate_limited:
+        failed = [staff_source(lab) for lab in STAFF_LABS]
+        run.warnings.append("OpenAlex lab staff: skipped after HTTP 429 earlier this run")
+        staff: list[Opportunity] = []
+    else:
+        staff, ok = _guard(
+            "OpenAlex lab staff",
+            lambda: collect_lab_staff(
+                env.openalex,
+                STAFF_LABS,
+                topics,
+                env.today,
+                warnings=run.warnings,
+                failed=failed,
+                joint=run.joint_staff,
+                max_pages=MAX_PAGES_WITH_KEY if env.openalex_keyed else MAX_PAGES,
+            ),
+            no_staff,
+            [],
+            run.warnings,
+        )
+        if not ok:
+            failed = [staff_source(lab) for lab in STAFF_LABS]
+    _add(run.failed, *failed)
+    run.unavailable.update(failed)
+    return staff
 
 
 def _collect_reporter(run: _Run) -> list[Opportunity]:
@@ -975,6 +1016,8 @@ def _collect_people(run: _Run, previous: list[Opportunity]) -> None:
     _add(run.failed, *oa_failed)
     run.unavailable.update(oa_failed)
     run.rate_limited = any("HTTP 429" in w for w in run.warnings)
+    staff = _collect_lab_staff(run, topics)
+    run.rate_limited = any("HTTP 429" in w for w in run.warnings)
     labs = labs + _collect_reporter(run)
 
     run.step(FULL_STEPS[3])
@@ -990,6 +1033,7 @@ def _collect_people(run: _Run, previous: list[Opportunity]) -> None:
         run.failed,
         run.warnings,
     )
+    people = merge_lab_staff(people, staff, joint=run.joint_staff)
 
     run.step(FULL_STEPS[4])
     linked = [p for p in people if p.in_directory]

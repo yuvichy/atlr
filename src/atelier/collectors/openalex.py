@@ -153,14 +153,21 @@ def _as_list(value: object, what: str) -> list[Any]:
     return value
 
 
-def _fetch_page(client: httpx.Client, topic: str, cursor: str, since: date) -> dict[str, Any]:
+def _fetch_page(
+    client: httpx.Client,
+    topic: str,
+    cursor: str,
+    since: date,
+    institutions: tuple[str, ...] = UCHICAGO_INSTITUTION_IDS,
+    select: str = _SELECT,
+) -> dict[str, Any]:
     clean = " ".join(topic.replace(",", " ").replace('"', " ").split())
     params = {
         "filter": (
-            f"authorships.institutions.id:{'|'.join(UCHICAGO_INSTITUTION_IDS)},"
+            f"authorships.institutions.id:{'|'.join(institutions)},"
             f'title_and_abstract.search:"{clean}",from_publication_date:{since.isoformat()}'
         ),
-        "select": _SELECT,
+        "select": select,
         "sort": "publication_date:desc",
         "per-page": str(PER_PAGE),
         "cursor": cursor,
@@ -195,7 +202,13 @@ def _since(today: date, years: int) -> date:
 
 
 def _works(
-    client: httpx.Client, topic: str, since: date, warnings: list[str], max_pages: int
+    client: httpx.Client,
+    topic: str,
+    since: date,
+    warnings: list[str],
+    max_pages: int,
+    institutions: tuple[str, ...] = UCHICAGO_INSTITUTION_IDS,
+    select: str = _SELECT,
 ) -> tuple[list[Any], bool, bool]:
     """Works for one topic, whether the list is complete and whether a later page hit HTTP 429.
     A failure on the first page raises; a failure on a later page keeps the earlier pages and
@@ -204,7 +217,7 @@ def _works(
     cursor = "*"
     for page in range(max_pages):
         try:
-            body = _fetch_page(client, topic, cursor, since)
+            body = _fetch_page(client, topic, cursor, since, institutions, select)
             results = _as_list(body.get("results"), "results")
             meta = _as_dict(body.get("meta"), "meta")
         except SourceFailure as exc:

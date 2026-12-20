@@ -6,9 +6,17 @@ configurable delay, and the User-Agent is generic (no email or personal details)
 robots.txt is enforced by an in-house matcher (no ``robotparser``): ``*`` and ``$`` wildcards,
 longest-match precedence with Allow winning ties, groups for ``research-atelier`` overriding the
 ``*`` group. Redirects are followed manually (max 5) with a robots check on every hop, including
-other hosts. Bodies over MAX_BYTES (decoded) are refused. A missing robots.txt (4xx except 429) allows everything; an unreachable one, a 429 or a
-5xx disallows everything. Limitations: no percent-encoding normalization, no Crawl-delay support (we use our
-own delay), and only the longest-match rule decides (no per-line ordering).
+other hosts. Bodies over MAX_BYTES (decoded) are refused. A missing robots.txt (4xx except 429) allows
+everything; an unreachable one, a 429 or a 5xx disallows everything (RFC 9309), but only after one
+retry following a short backoff (``Retry-After`` honoured up to ROBOTS_RETRY_AFTER_CAP), and a
+transient denial is re-checked after ROBOTS_RECHECK seconds so a long run recovers.
+
+``Crawl-delay`` is honoured per host as max(our delay, the host's value) capped at
+``max_crawl_delay`` (default 10 s). The cap is a trade-off: a host asking for 30 s between requests
+(voices.uchicago.edu) would cost 30 s x hundreds of pages and stall a run, so we space by at most
+10 s: slower than our 1 s default and gentler on that host, but not the full requested delay.
+Limitations: no percent-encoding normalization, and only the longest-match rule decides (no
+per-line ordering).
 
 ``page_text`` is the single HTML-to-text extraction: the AI extraction step and ``verify`` must
 both use it, or evidence quotes that span inline tags will not match.
@@ -31,6 +39,10 @@ from atelier.tls import ssl_context
 USER_AGENT = "research-atelier/0.1"
 DEFAULT_DELAY = 1.0
 MAX_REDIRECTS = 5
+MAX_CRAWL_DELAY = 10.0  # cap on a host's robots.txt Crawl-delay (see the module docstring)
+ROBOTS_BACKOFF = 2.0  # wait before the one retry of a transient robots.txt failure
+ROBOTS_RETRY_AFTER_CAP = 30.0  # longest Retry-After we will wait out
+ROBOTS_RECHECK = 600.0  # a transient denial is re-checked after this many seconds
 MAX_BYTES = 5 * 1024 * 1024  # decoded body cap per response; larger pages are refused
 _NON_TEXT_TAGS = ["script", "style", "noscript", "template"]
 # Elements that break a line when rendered: they get spaces around them so words in adjacent
@@ -115,8 +127,11 @@ class _Robots:
     """robots.txt rules for our User-Agent: ``*`` and ``$`` wildcards, longest match wins,
     Allow beats Disallow on a tie. Groups naming our product token override the ``*`` group."""
 
-    def __init__(self, rules: list[tuple[bool, str, re.Pattern[str]]]) -> None:
+    def __init__(
+        self, rules: list[tuple[bool, str, re.Pattern[str]]], crawl_delay: float = 0.0
+    ) -> None:
         self._rules = rules
+        self.crawl_delay = crawl_delay  # seconds between requests the host asks for, or 0
 
     @classmethod
     def deny_all(cls) -> "_Robots":
@@ -124,9 +139,10 @@ class _Robots:
 
     @classmethod
     def parse(cls, text: str) -> "_Robots":
-        groups: list[tuple[list[str], list[tuple[bool, str]]]] = []
+        groups: list[tuple[list[str], list[tuple[bool, str]], list[float]]] = []
         agents: list[str] = []
         rules: list[tuple[bool, str]] = []
+        delays: list[float] = []
         in_rules = False
         for raw in text.splitlines():
             field, sep, value = raw.split("#", 1)[0].partition(":")
@@ -135,17 +151,26 @@ class _Robots:
                 continue
             if field == "user-agent":
                 if in_rules:
-                    groups.append((agents, rules))
-                    agents, rules, in_rules = [], [], False
+                    groups.append((agents, rules, delays))
+                    agents, rules, delays, in_rules = [], [], [], False
                 agents.append(value.lower())
             elif field in ("allow", "disallow") and agents:
                 in_rules = True
                 if value:  # an empty Disallow allows everything
                     rules.append((field == "allow", value))
-        groups.append((agents, rules))
+            elif field == "crawl-delay" and agents:
+                in_rules = True
+                try:
+                    seconds = float(value)
+                except ValueError:
+                    continue
+                if 0 < seconds < float("inf"):
+                    delays.append(seconds)
+        groups.append((agents, rules, delays))
         token = USER_AGENT.split("/")[0].lower()
         ours = [g for g in groups if token in g[0]] or [g for g in groups if "*" in g[0]]
-        return cls([(allow, pat, _compile(pat)) for g in ours for allow, pat in g[1]])
+        crawl = max((d for g in ours for d in g[2]), default=0.0)
+        return cls([(allow, pat, _compile(pat)) for g in ours for allow, pat in g[1]], crawl)
 
     def allows(self, target: str) -> bool:
         """``target`` is the URL path plus query string."""
@@ -188,7 +213,9 @@ class Fetcher:
         sleep: Callable[[float], None] | None = None,
         deadline: Callable[[], float | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
+        max_crawl_delay: float = MAX_CRAWL_DELAY,
     ) -> None:
+        self._max_crawl_delay = max_crawl_delay
         self._deadline = deadline  # the clock time after which a body is not read any further
         self._clock = clock
         self._client = client
@@ -196,11 +223,29 @@ class Fetcher:
         self._sleep = time.sleep if sleep is None else sleep
         self._requested = False
         self._robots: dict[str, tuple[_Robots, bool]] = {}
+        self._recheck: dict[str, float] = {}  # origin -> clock time a transient denial may retry
+        self._crawl_delay: dict[str, float] = {}  # origin -> capped Crawl-delay above our delay
+        self._why: dict[str, str] = {}  # origin -> why robots.txt was unavailable
+        self._last: dict[str, float] = {}  # origin -> clock time of its latest request
 
-    def _get(self, url: str) -> httpx.Response:
-        if self._requested and self._delay > 0:
+    def _space(self, url: str) -> None:
+        """Wait before a request: the host's Crawl-delay (per host, so other hosts are not
+        slowed) when it exceeds our delay, else our own delay between any two requests."""
+        parts = urlsplit(url)
+        origin = f"{parts.scheme}://{parts.netloc}"
+        crawl = self._crawl_delay.get(origin, 0.0)
+        if crawl > self._delay and origin in self._last:
+            wait = crawl - (self._clock() - self._last[origin])
+            if wait > 0:
+                self._sleep(wait)
+        elif self._requested and self._delay > 0:
             self._sleep(self._delay)
         self._requested = True
+
+    def _get(self, url: str) -> httpx.Response:
+        self._space(url)
+        parts = urlsplit(url)
+        self._last[f"{parts.scheme}://{parts.netloc}"] = self._clock()
         headers = {"User-Agent": USER_AGENT}
         with self._client.stream("GET", url, headers=headers, follow_redirects=False) as resp:
             declared = resp.headers.get("content-length", "")
@@ -249,24 +294,53 @@ class Fetcher:
             url = urljoin(url, location)
         raise SourceFailure(f"too many redirects for {url}")
 
+    def _robots_once(
+        self, origin: str, allow: Callable[[str], bool] | None
+    ) -> tuple[httpx.Response | None, str, bool]:
+        """One robots.txt request: the response (None on failure), why it failed or what it
+        said, and whether a failure looks transient (timeout, connection error, 429, 5xx)."""
+        try:
+            resp = self._fetch(origin, f"{origin}/robots.txt", check_robots=False, allow=allow)
+        except httpx.TransportError as exc:
+            return None, type(exc).__name__, True
+        except (httpx.HTTPError, SourceFailure) as exc:
+            return None, type(exc).__name__, False
+        return resp, f"HTTP {resp.status_code}", resp.status_code == 429 or resp.status_code >= 500
+
     def _rules(self, url: str, allow: Callable[[str], bool] | None = None) -> tuple[_Robots, bool]:
         parts = urlsplit(url)
         origin = f"{parts.scheme}://{parts.netloc}"
-        if origin not in self._robots:
-            try:
-                resp: httpx.Response | None = self._fetch(
-                    origin, f"{origin}/robots.txt", check_robots=False, allow=allow
-                )
-            except (httpx.HTTPError, SourceFailure):
-                resp = None
-            if resp is not None and resp.status_code == 200:
-                entry = (_Robots.parse(resp.text), True)
-            elif resp is not None and 400 <= resp.status_code < 500 and resp.status_code != 429:
-                entry = (_Robots.parse(""), True)  # no robots.txt: everything is allowed
-            else:  # unreachable or 5xx: be conservative and treat the host as disallowed
-                entry = (_Robots.deny_all(), False)
-            self._robots[origin] = entry
-        return self._robots[origin]
+        due = self._recheck.get(origin)
+        if origin in self._robots and (due is None or self._clock() < due):
+            return self._robots[origin]
+        resp, why, transient = self._robots_once(origin, allow)
+        if transient:
+            wait = ROBOTS_BACKOFF
+            retry_after = resp.headers.get("retry-after", "") if resp is not None else ""
+            if retry_after.strip().isdigit():
+                wait = min(float(retry_after), ROBOTS_RETRY_AFTER_CAP)
+            self._sleep(wait)
+            resp, why, transient = self._robots_once(origin, allow)
+        if resp is not None and resp.status_code == 200:
+            entry = (_Robots.parse(resp.text), True)
+            self._recheck.pop(origin, None)
+        elif resp is not None and 400 <= resp.status_code < 500 and resp.status_code != 429:
+            entry = (_Robots.parse(""), True)  # no robots.txt: everything is allowed
+            self._recheck.pop(origin, None)
+        else:  # unreachable or 5xx: be conservative and treat the host as disallowed
+            self._why[origin] = why
+            entry = (_Robots.deny_all(), False)
+            if transient:
+                self._recheck[origin] = self._clock() + ROBOTS_RECHECK
+            else:
+                self._recheck.pop(origin, None)
+        crawl = min(entry[0].crawl_delay, self._max_crawl_delay)
+        if crawl > 0:
+            self._crawl_delay[origin] = crawl
+        else:
+            self._crawl_delay.pop(origin, None)
+        self._robots[origin] = entry
+        return entry
 
     def _allowed(self, name: str, url: str, allow: Callable[[str], bool] | None = None) -> bool:
         rules, available = self._rules(url, allow)
@@ -274,8 +348,16 @@ class Fetcher:
         target = (parts.path or "/") + (f"?{parts.query}" if parts.query else "")
         if rules.allows(target):
             return True
-        reason = "disallows" if available else "unavailable (treated as disallowed) for"
-        log.warning("%s: robots.txt %s %s; skipped", name, reason, url)
+        if available:
+            log.warning("%s: robots.txt disallows %s; skipped", name, url)
+        else:
+            why = self._why.get(f"{parts.scheme}://{parts.netloc}", "unknown")
+            log.warning(
+                "%s: robots.txt unavailable (%s; treated as disallowed) for %s; skipped",
+                name,
+                why,
+                url,
+            )
         return False
 
     def allowed(self, name: str, url: str) -> bool:

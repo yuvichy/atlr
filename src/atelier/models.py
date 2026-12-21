@@ -35,8 +35,11 @@ class SourceFailure(Exception):
 ORIGINS = ("parser", "openalex", "ai", "directory", "catalogue", "reporter")
 
 
-UndergradPolicy = Literal["welcomes", "no", "not_mentioned"]
-UNDERGRAD_POLICIES: tuple[UndergradPolicy, ...] = ("welcomes", "no", "not_mentioned")
+# "welcomes": the lab invites undergraduates; "has": a roster or bio line shows undergraduates
+# (no invitation); "past": only former undergraduates or an old quote (``quote_year`` before the
+# current academic year); "no": it says it does not take them (``collectors.profiles``).
+UndergradPolicy = Literal["welcomes", "has", "past", "no", "not_mentioned"]
+UNDERGRAD_POLICIES: tuple[UndergradPolicy, ...] = ("welcomes", "has", "past", "no", "not_mentioned")
 CoverageStatus = Literal["ok", "failed", "empty", "skipped"]
 
 
@@ -52,13 +55,23 @@ class Quote:
 class Grant:
     """One active public award (NSF or NIH) with the person as PI at the University of
     Chicago. ``amount`` is whole US dollars (None when the API gives none); ``end`` is the
-    award's end date (never before the day it was fetched)."""
+    award's end date (never before the day it was fetched); ``fiscal_year`` the latest US
+    fiscal year the project was funded in (NIH RePORTER; None when not known)."""
 
     source: str
     title: str
     amount: int | None
     end: date
     url: str
+    fiscal_year: int | None = None
+
+
+@dataclass(frozen=True)
+class DatedWork:
+    """One publication with its OpenAlex publication date."""
+
+    title: str
+    date: date
 
 
 @dataclass(frozen=True)
@@ -177,7 +190,12 @@ class LabProfile:
     ``one_liner`` is the AI-written line (at most 80 characters, no name, role, obvious opener
     or restated field) saying what the person is working on now, valid while ``one_liner_key``
     equals the hash of its inputs and model (``atelier.enrich.one_liner``); an empty or refused line is
-    kept as None with its key (the site then shows no line)."""
+    kept as None with its key (the site then shows no line).
+    ``stub`` marks a placeholder profile made only to hold a one-liner written from recent
+    paper titles (no AI profile yet: the profiler treats it as due). ``quote_year`` is the
+    latest year written in ``undergrad_quote`` (None: no year). ``departure_claim`` holds the
+    summary sentences that said the person left UChicago without citing a source: they are
+    taken out of ``summary`` and kept here for the status check and for review."""
 
     lab_url: str | None
     summary: str | None
@@ -202,6 +220,9 @@ class LabProfile:
     # The model last asked for this line, even when its empty answer kept the old line: a
     # model that has had its try is not asked again until the input changes (None: unrecorded).
     one_liner_tried: str | None = None
+    stub: bool = False
+    quote_year: int | None = None
+    departure_claim: str | None = None
 
 
 LAB_SIGNALS = (
@@ -273,7 +294,15 @@ class Enrichment:
     ids, ``funding_routes`` program ids. ``grants_checked`` is True when the grant APIs were
     queried for the person (so an empty ``grants`` means "none found", not "no data").
     ``prestige`` is on a 0-1 scale and equals the sum of the contributions in
-    ``prestige_parts`` (component, contribution, human-readable value)."""
+    ``prestige_parts`` (component, contribution, human-readable value).
+
+    Freshness (``collectors.openalex``): ``last_work_date`` is the date of the latest OpenAlex
+    work seen with a publication date, ``last_work_year`` the latest year with any work
+    (OpenAlex ``counts_by_year``), ``works_24mo`` the works in the last 24 months (None: OpenAlex
+    was not asked; yearly counts only count whole calendar years inside the window, so it can
+    undercount) and ``recent_works_dated`` the newest works with their dates. ``large_collab``:
+    the OpenAlex profile publishes like a large collaboration (very many works a year, e.g.
+    detector author lists), so its h-index and citations say little about the person."""
 
     title: str | None = None
     h_index: int | None = None
@@ -288,6 +317,11 @@ class Enrichment:
     prestige: float | None = None
     prestige_parts: tuple[tuple[str, float, str], ...] = ()
     grants_checked: bool = False
+    last_work_date: date | None = None
+    last_work_year: int | None = None
+    works_24mo: int | None = None
+    recent_works_dated: tuple[DatedWork, ...] = ()
+    large_collab: bool = False
 
 
 # Where a lab link came from (``Contacts.lab_status``): printed on the person's own profile
@@ -390,11 +424,13 @@ class Opportunity:
     "emeritus", "visiting", "non_tenure_line" or "unverified"; non-core people carry a short
     ``faculty_note`` ("primary appointment elsewhere: Westbrook University"), as do core
     joint appointees ("Argonne joint appointment"). The site pins non-core people in a
-    separate group at the bottom.
+    separate group at the bottom. ``status_note`` is the reason for the status in a few words
+    ("profile page gone; lab now at Rice"; people-audit contract).
     ``contacts`` (people only; ``atelier.enrich.contacts``): email and lab link read from the
     person's own pages. ``research_active`` (``atelier.researchers``): True with
     ``research_evidence`` (short reasons) when a research signal fired, False only when every
-    check answered and none fired, None when unknown (never hidden).
+    check answered and none fired, or when OpenAlex answered and shows no work in the
+    ``recent_years`` window ("quiet"); None when unknown (never hidden).
     ``speakers`` (talks only; ``atelier.collectors.talks``): the display names of the swept
     people who speak at this event; when set, only they get the talk in their connections.
 
@@ -460,6 +496,7 @@ class Opportunity:
     faculty_check: str | None = None
     faculty_status: str | None = None
     faculty_note: str | None = None
+    status_note: str | None = None
     contacts: Contacts | None = None
     research_active: bool | None = None
     research_evidence: tuple[str, ...] = ()

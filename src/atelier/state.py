@@ -21,6 +21,7 @@ from atelier.models import (
     LAB_STATUSES,
     UNDERGRAD_POLICIES,
     Contacts,
+    DatedWork,
     DeadlineClaim,
     DeadlineKind,
     DigestItem,
@@ -56,6 +57,7 @@ _OPT_TEXT_FIELDS = frozenset(
         "faculty_check",
         "faculty_status",
         "faculty_note",
+        "status_note",
         "category",
         "organisation",
         "description",
@@ -183,6 +185,15 @@ def _grant(raw: object) -> Grant:
         amount=_opt_int(obj["amount"], "grant amount"),
         end=date.fromisoformat(_text(obj["end"], "grant end")),
         url=_text(obj["url"], "grant url"),
+        fiscal_year=_opt_int(obj.get("fiscal_year"), "grant fiscal_year"),
+    )
+
+
+def _dated_work(raw: object) -> DatedWork:
+    obj = _obj(raw, "dated work")
+    return DatedWork(
+        title=_text(obj["title"], "dated work title"),
+        date=date.fromisoformat(_text(obj["date"], "dated work date")),
     )
 
 
@@ -221,8 +232,13 @@ _OPTIONAL_PROFILE_FIELDS = frozenset(
         "one_liner_key",
         "one_liner_model",
         "one_liner_tried",
+        "stub",
+        "quote_year",
+        "departure_claim",
     }
 )
+# Before ``LabProfile.stub`` existed a stub profile was marked by this check date.
+_LEGACY_STUB_CHECKED = "2000-01-01"
 _PROFILE_TEXT_FIELDS = (
     "lab_url",
     "summary",
@@ -238,6 +254,7 @@ _PROFILE_TEXT_FIELDS = (
     "one_liner_key",
     "one_liner_model",
     "one_liner_tried",
+    "departure_claim",
 )
 
 
@@ -267,6 +284,10 @@ def profile_from_json(raw: object) -> LabProfile | None:
     if values["undergrad_policy"] not in UNDERGRAD_POLICIES:
         raise ValueError(f"unknown undergrad_policy {values['undergrad_policy']!r}")
     values["tags"] = _str_tuple(values["tags"], "profile tags")
+    if "stub" not in obj:
+        values["stub"] = values["checked"] == _LEGACY_STUB_CHECKED and not values["summary"]
+    values["stub"] = _flag(values["stub"], "profile stub")
+    values["quote_year"] = _opt_int(values["quote_year"], "profile quote_year")
     values["checked"] = date.fromisoformat(values["checked"])
     values["title"] = None if values["title"] is None else _quote(values["title"])
     values["awards"] = tuple(_quote(q) for q in _list(values["awards"], "profile awards"))
@@ -365,7 +386,20 @@ def extras_from_json(raw: object) -> Enrichment | None:
             _part(p) for p in _list(obj.get("prestige_parts", []), "extras prestige_parts")
         ),
         grants_checked=grants_checked,
+        last_work_date=_opt_date(obj.get("last_work_date"), "extras last_work_date"),
+        last_work_year=_opt_int(obj.get("last_work_year"), "extras last_work_year"),
+        works_24mo=_opt_int(obj.get("works_24mo"), "extras works_24mo"),
+        recent_works_dated=tuple(
+            _dated_work(w)
+            for w in _list(obj.get("recent_works_dated", []), "extras recent_works_dated")
+        ),
+        large_collab=_flag(obj.get("large_collab", False), "extras large_collab"),
     )
+
+
+def _opt_date(value: object, what: str) -> date | None:
+    text = _opt_text(value, what)
+    return None if text is None else date.fromisoformat(text)
 
 
 _CONTACT_TEXT_FIELDS = (

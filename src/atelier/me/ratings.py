@@ -18,7 +18,9 @@ from atelier.me.files import VERSION, read_json, write_json
 Rating = dict[str, Any]
 _KEEP: Any = object()
 SIGNALS = ("frontier", "cross_field", "public_presence", "builds_things")
-AI_ROLES = ("builds_ai", "studies_ai", "uses_ai", "none")
+# "uncertain": the rater named a role but the text does not back it (one paper title, or
+# "studies AI" for work where AI is not the object of study); the site treats it as unknown
+AI_ROLES = ("builds_ai", "studies_ai", "uses_ai", "none", "uncertain")
 FIELDS = (
     "CS",
     "Statistics/Data Science",
@@ -65,6 +67,60 @@ def says_no_work(why: str) -> bool:
     return bool(_NO_WORK.search(why))
 
 
+_THIN = re.compile(
+    r"\bthin(?:,| (?:topic |text |listing |directory )?(?:evidence|text|listing|record|description))"
+    r"|\b(?:details|evidence|text|information) (?:is|are) thin\b"
+    r"|\buncertain (?:rating|fit|score|link|match)\b"
+    r"|\bno (?:specific |concrete |named |described |particular )?projects?\b"
+    r"|\bnames no (?:specific |concrete |particular )?(?:projects?|papers?)\b",
+    re.IGNORECASE,
+)
+
+
+def says_thin(why: str) -> bool:
+    """True when a why admits its own evidence is thin: "a thin, uncertain rating", "the text
+    names no specific project". Such a rating is not enough public information, whatever its
+    score. ("Atomically thin films" and "uncertainty" are research topics, not admissions.)"""
+    return says_no_work(why) or bool(_THIN.search(why))
+
+
+# words that make AI the object of study (its risks, rules, people, effects), as against work
+# that only uses or builds a model
+_ABOUT_AI = re.compile(
+    r"\b(?:safe\w*|risks?|polic(?:y|ies)|laws?|legal|regulat\w*|govern\w*|ethic\w*|fair\w*"
+    r"|bias\w*|disparit\w*|discriminat\w*|human\w*|people|social\w*|societ\w*|interaction\w*"
+    r"|hci|trust\w*|audit\w*|interpretab\w*|explain\w*|explanation\w*|align\w*|evaluat\w*"
+    r"|benchmark\w*|impacts?|labou?r|workers?|philosoph\w*|minds?|moral\w*|decept\w*|secur\w*"
+    r"|privacy|harms?|elections?|democra\w*|persua\w*|misinformation|disinformation"
+    r"|education\w*|existential|agi|race|accountab\w*|transparen\w*|oversight|cognit\w*"
+    r"|users?|adoption|politic\w*|journalis\w*|creativ\w*|culture|slop)\b",
+    re.IGNORECASE,
+)
+
+
+# AI named as a thing in the world (what a study of AI is about), as against a model class
+_AI_OBJECT = re.compile(
+    r"\b(?:ai|artificial intelligence|llms?|(?:large )?language models?|chatbots?|chatgpt"
+    r"|gpt\w*|generative|robots?|robotic|(?:voice )?assistants?|algorithm\w*|automat\w*)\b",
+    re.IGNORECASE,
+)
+
+
+def about_ai(text: str) -> bool:
+    """True when ``text`` (an ``ai_evidence`` phrase) can make AI the object of study, as
+    "studies_ai" requires: it names AI as a thing in the world ("how Medicare should pay for
+    AI", "chatbot performance") or a question about it ("existential risk", "disparities").
+    "Loops applied to a network of looms" and "knots in the diffusion
+    model" do neither: that is ML theory or another field's model, not a study of AI."""
+    return bool(_ABOUT_AI.search(text) or _AI_OBJECT.search(text))
+
+
+def doubtful_study(entry: dict[str, Any]) -> bool:
+    """A "studies_ai" rating whose evidence does not make AI the object of study."""
+    evidence = str(entry.get("ai_evidence") or "") or str(entry.get("why") or "")
+    return entry.get("ai_role") == "studies_ai" and not about_ai(evidence)
+
+
 class Busy(Exception):
     """The run lock is held by another command."""
 
@@ -88,6 +144,12 @@ def _valid_fit(entry: dict[str, Any]) -> bool:
     return isinstance(fit, int) and not isinstance(fit, bool) and 1 <= fit <= 5
 
 
+def _closeness_ok(value: object) -> bool:
+    return value is None or (
+        isinstance(value, int) and not isinstance(value, bool) and 0 <= value <= 100
+    )
+
+
 def _valid_evidence(entry: object) -> bool:
     if not (
         isinstance(entry, dict)
@@ -100,6 +162,8 @@ def _valid_evidence(entry: object) -> bool:
         and isinstance(entry.get("fields"), list)
         and (0 if entry.get("insufficient") is True else 1) <= len(entry["fields"]) <= 3
         and all(f in FIELDS for f in entry["fields"])
+        and isinstance(entry.get("thread"), str | None)
+        and _closeness_ok(entry.get("closeness"))
     ):
         return False
     sigs = entry["signals"]
@@ -212,17 +276,22 @@ def _shown_insufficient(e: dict[str, Any]) -> bool:
 
 
 def export_evidence(path: Path) -> dict[str, dict[str, Any]]:
-    """What the site data carries: ``{person id: {fit, insufficient, why, signals, ...}}``;
-    ``fit`` is null and ``insufficient`` true when there was not enough public information."""
+    """What the site data carries: ``{person id: {fit, insufficient, why, signals, ai_role,
+    ai_evidence, fields, thread, closeness}}``; ``fit`` is null and ``insufficient`` true when
+    there was not enough public information; ``thread`` and ``closeness`` are null for a rating
+    made before they existed; a "studies_ai" role whose evidence does not make AI the object of
+    study is exported as "uncertain"."""
     return {
         pid: {
             "fit": None if _shown_insufficient(e) else e["fit"],
             "insufficient": _shown_insufficient(e),
             "why": e["why"],
             "signals": e["signals"],
-            "ai_role": e["ai_role"],
+            "ai_role": "uncertain" if doubtful_study(e) else e["ai_role"],
             "ai_evidence": e["ai_evidence"],
             "fields": e["fields"],
+            "thread": e.get("thread"),
+            "closeness": e.get("closeness"),
         }
         for pid, e in _normalised(read_json(path))["evidence"].items()
     }

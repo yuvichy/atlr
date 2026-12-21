@@ -279,11 +279,13 @@ def crawl_site(
 @dataclass(frozen=True)
 class Person:
     """What we hold about the person, for the accuracy checks: ``name``, ``topics`` (our
-    one-liner, summary and fields) and ``departments``."""
+    one-liner, summary and fields), ``departments`` and ``role`` (their academic title as
+    printed on their page, None when unknown)."""
 
     name: str
     topics: tuple[str, ...] = ()
     departments: tuple[str, ...] = ()
+    role: str | None = None
 
 
 _WORD = re.compile(r"[a-z][a-z-]{3,}")
@@ -717,11 +719,27 @@ def lab_name_of(title: str | None, heading: str | None) -> str | None:
     return None
 
 
+_TRAINEE = re.compile(
+    r"post-?doc|post-?doctoral|\bstudent|\bcandidate\b|\bgraduate\b|\bfellow\b|\bintern\b|"
+    r"research\s+(?:associate|scientist|staff|specialist|assistant|fellow)",
+    re.IGNORECASE,
+)
+_FACULTY = re.compile(r"professor|lecturer|\bdirector\b|\bchair\b", re.IGNORECASE)
+
+
+def is_trainee(role: str | None) -> bool:
+    """Whether an academic title is a postdoc, student or research staff (not faculty): the
+    lab they list is their PI's, not their own."""
+    return bool(role) and bool(_TRAINEE.search(role or "")) and not _FACULTY.search(role or "")
+
+
 def check_lab(site: Site, person: Person, lab_name: str | None) -> str:
     """ "verified" when a page names the person as the lab's lead (their family name is in the
     lab's title or heading, or beside PI / director / professor), "mismatch" when the family
     name is nowhere on the site, the title is a department page, or the lab is named for
-    someone else and nothing ties the person to it, else "unverified"."""
+    someone else and nothing ties the person to it, "pi_lab" for that last case when the
+    person is a postdoc, student or research staff (the link is their PI's lab), else
+    "unverified"."""
     parts = surnames(person.name)
     if not parts or not site.pages:
         return "unverified"
@@ -754,7 +772,7 @@ def check_lab(site: Site, person: Person, lab_name: str | None) -> str:
         return "mismatch"
     named = _EPONYM.match(lab_name or "")
     if named and _fold(named.group(1)) not in _fold(person.name):
-        return "mismatch"
+        return "pi_lab" if is_trainee(person.role) else "mismatch"
     return "verified" if own_host else "unverified"
 
 
@@ -888,7 +906,12 @@ def targets(items: Iterable[Opportunity]) -> list[Target]:
             Target(
                 item.id,
                 link,
-                Person(item.contact_name or item.title, topics, item.departments),
+                Person(
+                    item.contact_name or item.title,
+                    topics,
+                    item.departments,
+                    (item.contacts.title if item.contacts else None) or None,
+                ),
                 alts,
             )
         )

@@ -206,7 +206,7 @@ def _pages(item: Opportunity, listings: Collection[str] = ()) -> set[str]:
         urls |= {item.contacts.lab_url, item.contacts.page_url}
     if item.profile:
         urls.add(item.profile.lab_url)
-    if item.lab_crawl and item.lab_crawl.lab_check != "mismatch":
+    if item.lab_crawl and item.lab_crawl.lab_check not in ("mismatch", "pi_lab"):
         urls.add(item.lab_crawl.lab_url)
     keys = {canonical_url(u) for u in urls if u}
     host_only = {k for k in keys if urlsplit(k).path in ("", "/")}

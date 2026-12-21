@@ -207,7 +207,7 @@ LAB_SIGNALS = (
     "unread",
 )
 LAB_STATUSES = ("ok", "dead", "unreachable", "blocked", "empty")
-LAB_CHECKS = ("verified", "mismatch", "dead", "unverified")
+LAB_CHECKS = ("verified", "mismatch", "pi_lab", "dead", "unverified")
 
 
 @dataclass(frozen=True)
@@ -231,7 +231,8 @@ class LabCrawl:
     ``lab_name`` is the lab's name cleaned from its site's title or heading (None when the site
     gives none: never guessed). ``lab_check`` is one of ``LAB_CHECKS``: "verified" (the site
     names this person as its PI or lead), "mismatch" (it is someone else's lab or a generic
-    department page), "dead" (the link is broken) or "unverified" (could not tell)."""
+    department page), "pi_lab" (the person is a postdoc, student or research staff and the link
+    is their PI's lab, named for the PI: not a mismatch), "dead" (the link is broken) or "unverified" (could not tell)."""
 
     lab_url: str
     checked: date

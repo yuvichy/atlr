@@ -147,6 +147,21 @@ def _names_match(a: set[str], b: set[str]) -> bool:
     return len(shared) >= MIN_SHARED and len(shared) / min(len(a), len(b)) >= MIN_COVER
 
 
+_ACRONYM = re.compile(r"\(\s*([A-Z][A-Z0-9&.]{1,7})\s*\)")
+
+
+def _acronyms(title: str) -> set[str]:
+    """Acronym labels in brackets ("(SPER)"), which name the program."""
+    return {w for m in _ACRONYM.finditer(title) for w in name_tokens(m.group(1))}
+
+
+def _both_differ(a: str, b: str) -> bool:
+    """Whether each name has a word of its own outside brackets (acronym labels kept), years
+    and seasons (``base_tokens``): "Redacted Program" and "Redacted Program Program (... research grant)" are two programs on one site."""
+    ta, tb = (base_tokens(t) | _acronyms(t) for t in (a, b))
+    return bool(ta - tb and tb - ta)
+
+
 def _dates_close(a: Opportunity, b: Opportunity, days: int = TITLE_DEADLINE_DAYS) -> bool:
     da = {c.deadline for c in claims_of(a)}
     db = {c.deadline for c in claims_of(b)}
@@ -174,7 +189,11 @@ def same_program(entry: Opportunity, copy: Opportunity) -> bool:
     if not _dates_close(entry, copy):
         return False
     a, b = name_tokens(entry.title), name_tokens(copy.title)
-    if (_hosts(entry) & _hosts(copy) or _stems(entry) & _stems(copy)) and _names_match(a, b):
+    if (
+        (_hosts(entry) & _hosts(copy) or _stems(entry) & _stems(copy))
+        and _names_match(a, b)
+        and not _both_differ(entry.title, copy.title)
+    ):
         return True
     org = name_tokens(entry.organisation or "")
     named = name_tokens(f"{copy.title} {copy.organisation or ''}")

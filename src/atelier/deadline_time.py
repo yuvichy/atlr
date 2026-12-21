@@ -18,6 +18,9 @@ of what was assumed. Rules:
 * "noon" and "12 PM" are 12:00; "12 AM" is 00:00, the very start of the date; "midnight" is
   read as the start of the date too (the earlier reading), with a note that the end may be
   meant; "end of day" is 23:59, but only with a stated zone.
+* "AoE" with no time of day ("closes Jan 10, AoE", or a page-wide "All deadlines are anywhere
+  on Earth") is 23:59 AoE: AoE means the end of the date everywhere on Earth. No other zone
+  without a time is read.
 * A zone counts only within ``NEAR`` characters of the clock time.
 * Another sentence (an extra quote or a page sentence) is used only when it is about a deadline
   ("due", "deadline", "submit", "applications close" ...; a bare "closes" is not) and names the
@@ -231,6 +234,8 @@ def _build(day: date, clock: _Clock, zone: _Zone, text: str, extra: str | None) 
         notes.append(f"12:00 AM is the very start of {_pretty(day)}")
     elif clock.note == "end of day":
         notes = [f"\u201cend of day\u201d {zone.label} read as 11:59 PM"]
+    elif clock.note == "aoe":
+        notes = ["AoE with no time of day read as 11:59 PM AoE, the end of the day everywhere"]
     if zone.dst is not None and isinstance(zone.tz, ZoneInfo):
         actual = bool(aware.dst())
         if actual != zone.dst:
@@ -277,6 +282,24 @@ def _from(day: date, sentence: str, page: Sequence[str]) -> DeadlineTime | None:
     return _build(day, clock, zones[0], sentence, extra)
 
 
+def _only_aoe(sentence: str) -> bool:
+    """Whether ``sentence`` names AoE and no other time zone."""
+    return {z.key for _m, z in _zones(sentence)} == {"aoe"}
+
+
+def _bare_aoe(day: date, sentences: Iterable[str], page: Sequence[str]) -> DeadlineTime | None:
+    """23:59 AoE on ``day`` when a deadline sentence (one of ``sentences``) names AoE alone, or
+    the page's only all-times rule is AoE (None otherwise)."""
+    found = next((s for s in sentences if _only_aoe(s)), None)
+    if found is None:
+        rules = [s for s in page if _ALL_TIMES.search(s) and _zones(s)]
+        if len(rules) != 1 or not _only_aoe(rules[0]):
+            return None
+        found = rules[0]
+    clock = _Clock(23, 59, 0, "11:59 PM", "aoe")
+    return _build(day, clock, _Zone("aoe", AOE, "AoE (UTC-12)"), found, None)
+
+
 def _about(day: date, sentence: str) -> bool:
     """Whether ``sentence`` may give the time of the deadline on ``day``: it is about a deadline
     and names that date or no date at all ("Recommendation letters are due January 20" is not
@@ -302,7 +325,8 @@ def read_deadline_time(
     by one of ``also`` (other verbatim deadline quotes), else by the one deadline sentence of
     ``page`` (the page's sentences) that states a time. Several such sentences that disagree
     leave the date only."""
-    for sentence in (quote, *(a for a in also if _about(day, a))):
+    told = (quote, *(a for a in also if _about(day, a)))
+    for sentence in told:
         found = _from(day, sentence, page)
         if found is not None:
             return found
@@ -319,7 +343,7 @@ def read_deadline_time(
         return next(iter(readings.values()))
     if len(readings) > 1:
         return DeadlineTime(None, None, "several deadline times on the page; date only")
-    return DeadlineTime(None, None, DATE_ONLY)
+    return _bare_aoe(day, told, page) or DeadlineTime(None, None, DATE_ONLY)
 
 
 def instant_from_iso(value: object, day: date | None) -> datetime | None:

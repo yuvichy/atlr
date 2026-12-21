@@ -149,15 +149,17 @@ def _text(value: object) -> int:
     return len(value) if isinstance(value, str) else 0
 
 
-def _evidence_weight(entry: dict[str, Any]) -> tuple[int, int]:
-    """How concrete a rating's evidence is: signals backed by a quote, then words of why."""
+def _evidence_weight(entry: dict[str, Any]) -> tuple[int, int, int]:
+    """How concrete a rating's evidence is: a real fit before an "insufficient" answer, then
+    signals backed by a quote, then words of why."""
     signals = entry.get("signals")
     backed = (
         sum(1 for s in signals.values() if isinstance(s, dict) and _text(s.get("evidence")))
         if isinstance(signals, dict)
         else 0
     )
-    return backed, _text(entry.get("why")) + _text(entry.get("ai_evidence"))
+    scored = 1 if isinstance(entry.get("fit"), int) else 0
+    return scored, backed, _text(entry.get("why")) + _text(entry.get("ai_evidence"))
 
 
 def _rating_weight(entry: dict[str, Any]) -> tuple[int, int]:
@@ -167,7 +169,7 @@ def _rating_weight(entry: dict[str, Any]) -> tuple[int, int]:
 def best_copy(
     item: dict[str, Any],
     table: dict[str, dict[str, Any]],
-    weight: Callable[[dict[str, Any]], tuple[int, int]],
+    weight: Callable[[dict[str, Any]], tuple[int, ...]],
 ) -> dict[str, Any] | None:
     """The entry in ``table`` for the item: of the entries under its own id, its merged ids
     (duplicate records folded into it, ``people_dedupe``) and former ids, the best-evidenced

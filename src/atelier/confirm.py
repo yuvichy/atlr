@@ -53,6 +53,8 @@ from atelier.models import (
     Status,
     canonical_url,
 )
+from atelier.quotes import MAX_QUOTE, on_page, page_quote  # noqa: F401 (re-export)
+from atelier.quotes import norm as _norm
 from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.verify import _quote_mentions_date
 
@@ -61,7 +63,6 @@ DEFAULT_MAX_AGE = 7  # days a reading is kept before the page is read again
 DEFAULT_BUDGET = 150
 DEFAULT_MINUTES = 45.0  # the whole run stops after this long
 CALL_TIMEOUT = 60.0  # seconds for one AI call
-MAX_QUOTE = 400
 MAX_TEXT = 200_000  # characters of a page that are read; the rest is ignored
 MAX_TAG = 80
 LOOKBACK = 20  # characters before a sentence boundary that name the word it ends
@@ -72,21 +73,6 @@ CURATED_OPEN = frozenset({"rolling", "upcoming", "next_year"})
 _SKIPPED = (OppType.LAB,)
 
 # ---- text ---------------------------------------------------------------------------------
-
-
-def _norm(text: str) -> str:
-    """Whitespace collapsed, quotes and dashes straightened, case folded: for comparing quotes."""
-    table = str.maketrans({"\u2018": "'", "\u2019": "'", "\u201c": '"', "\u201d": '"'})
-    return " ".join(
-        text.translate(table).replace("\u2013", "-").replace("\u2014", "-").split()
-    ).casefold()
-
-
-def on_page(quote: str, page: str) -> bool:
-    """Whether ``quote`` (non-empty) appears in ``page`` as written, ignoring whitespace runs,
-    case and curly quotes."""
-    q = _norm(quote)
-    return bool(q) and q in _norm(page)
 
 
 _ABBREV = frozenset(
@@ -109,6 +95,8 @@ _ABBREV = frozenset(
         "vs",
         "etc",
         "u.s",
+        "a.m",
+        "p.m",
         "e.g",
         "i.e",
         "approx",
@@ -510,10 +498,8 @@ def _object(text: str) -> dict[str, Any] | None:
 def _quote(raw: object, page: str, needs: re.Pattern[str] | None = None) -> str | None:
     """``raw`` (an object's "quote") when it is a short string found on ``page`` that matches
     ``needs`` (the words a quote for this claim must contain)."""
-    if not isinstance(raw, str):
-        return None
-    quote = " ".join(raw.split())
-    if not quote or len(quote) > MAX_QUOTE or not on_page(quote, page):
+    quote = page_quote(raw, page)
+    if quote is None:
         return None
     if needs is not None and not needs.search(quote):
         return None

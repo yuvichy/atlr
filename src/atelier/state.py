@@ -101,6 +101,7 @@ def _plain(value: Any) -> Any:
 def _to_json(item: Opportunity) -> dict[str, Any]:
     out: dict[str, Any] = _plain(item)
     out["reading"] = None  # site-only: derived from data/readings.json when the site is written
+    out["assessment"] = None  # site-only: derived from the reading when the site is written
     return out
 
 
@@ -443,7 +444,7 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
             value = _str_tuple(value, f.name)
         elif f.name == "application":
             value = _flag(value, f.name)
-        elif f.name == "reading":
+        elif f.name in ("reading", "assessment"):
             continue
         changes[f.name] = value
     return replace(base, **changes)

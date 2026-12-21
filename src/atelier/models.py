@@ -73,6 +73,47 @@ class Fact:
     by: str
 
 
+PERK_KINDS = ("travel", "stipend", "housing", "credits", "prize", "fee_waiver", "equipment")
+TRAVEL_VALUES = ("full", "partial", "none")
+FUNDED_KINDS = frozenset({"travel", "stipend", "housing", "credits"})
+PROVENANCES = ("page", "web-fetch (Claude)", "deep research")
+
+
+@dataclass(frozen=True)
+class Perk:
+    """Something a program gives regardless of fit (``atelier.assess``): ``kind`` is one of
+    ``PERK_KINDS``; ``value`` is "full", "partial" or "none" for travel (None otherwise);
+    ``amount`` the sum as the page writes it ("$5,000", "$20/hour"); ``provider`` the credit
+    provider ("AWS", "OpenAI"); ``quote`` the verbatim sentence; ``by`` "code" or "ai"."""
+
+    kind: str
+    quote: str
+    by: str
+    value: str | None = None
+    amount: str | None = None
+    provider: str | None = None
+
+    @property
+    def funds(self) -> bool:
+        """Whether this perk pays for something (travel, stipend, housing or credits)."""
+        return self.kind in FUNDED_KINDS and self.value != "none"
+
+
+@dataclass(frozen=True)
+class Standing:
+    """How open a program is to a current first-year undergraduate, 1-5 (``atelier.assess``):
+    5 explicitly for first-years or all undergraduates; 4 undergraduates, no year limit stated;
+    3 unclear, or eligible but aimed at older students; 2 strongly favours juniors, seniors or
+    graduate students, or asks for experience a first-year rarely has; 1 excludes them.
+    ``reason`` is one line; ``quote`` the verbatim sentence it rests on (None only for
+    "nothing stated"); ``by`` "code", "ai" or "catalogue"."""
+
+    score: int
+    reason: str
+    quote: str | None
+    by: str
+
+
 @dataclass(frozen=True)
 class PageReading:
     """What re-reading an item's own page (``url``, on ``checked``) showed (``atelier.confirm``).
@@ -80,7 +121,17 @@ class PageReading:
     (``deadline_by``: "code" or "ai"); ``closed_quote`` is the sentence saying applications are
     closed. ``first_year`` ("yes", "no" or "unclear") is read from ``facts`` and
     ``first_year_quote`` is the quote that decides it. Facts always carry a quote found on the
-    page; nothing is recorded without one."""
+    page; nothing is recorded without one.
+
+    ``deadline_at`` is the deadline's exact instant (ISO-8601 with offset; None when the page
+    states no time and zone) with ``deadline_text`` (the verbatim sentence giving the time) and
+    ``deadline_note`` (what was assumed; ``atelier.deadline_time``). ``standing`` is the 1-5
+    "open to a first-year" score and ``perks`` what the program pays for (``atelier.assess``).
+    ``provenance`` is one of ``PROVENANCES``: "page" (atlr read the page itself and found every
+    quote on it), "web-fetch (Claude)" (atlr could not read the page; a web-enabled model call
+    read ``source_url`` and atlr could not re-check its quotes) or "deep research" (imported
+    from a deep-research answer). ``unreadable`` says why no page could be read (then nothing
+    else is known)."""
 
     checked: date
     url: str
@@ -91,6 +142,14 @@ class PageReading:
     first_year: str = "unclear"
     first_year_quote: str | None = None
     facts: tuple[Fact, ...] = ()
+    deadline_at: str | None = None
+    deadline_text: str | None = None
+    deadline_note: str | None = None
+    standing: Standing | None = None
+    perks: tuple[Perk, ...] = ()
+    provenance: str = "page"
+    source_url: str | None = None
+    unreadable: str | None = None
 
 
 @dataclass(frozen=True)
@@ -336,7 +395,8 @@ class Opportunity:
     ``rec_why`` (one-line reason), ``application`` (one of the user's chosen applications),
     ``stage`` (its stage, e.g. "not started"), ``kit`` (the file name of its kit in
     ``local/applications/``; never its contents) and ``reading`` (the page re-read that
-    confirmed its deadline and eligibility, ``atelier.confirm``).
+    confirmed its deadline and eligibility, ``atelier.confirm``) with ``assessment`` (exact
+    deadline instant, the 1-5 "open to a first-year" score and the perks, ``atelier.assess``).
     """
 
     id: str
@@ -404,6 +464,38 @@ class Opportunity:
     apply_url: str | None = None
     apply_source: str | None = None
     reading: PageReading | None = None
+    assessment: "Assessment | None" = None
+
+
+@dataclass(frozen=True)
+class Assessment:
+    """The site's summary of one opportunity (``atelier.assess.assess``; site-only, never
+    saved in the state). ``deadline_at`` is the exact instant (ISO-8601 with offset; None: date
+    only) with ``deadline_text`` (verbatim) and ``deadline_note``; ``open_score`` 1-5 for a
+    first-year (``Standing``) with ``open_label``, ``open_reason``, ``open_quote`` and
+    ``open_by``; ``citizenship`` the citizenship or residency rule (kept apart from the score)
+    with its quote; ``perks`` and ``funded`` (any travel, stipend, housing or credits);
+    ``provenance`` ("page", "web-fetch (Claude)", "deep research" or "catalogue"),
+    ``confidence`` ("high": atlr read it on the page with code; "medium": a model read it and
+    atlr found the quote on the page; "low": atlr could not check the quote) and ``source_url``
+    (the page the facts come from); ``unreadable`` why atlr could not read the page."""
+
+    open_score: int
+    open_label: str
+    open_reason: str
+    open_quote: str | None
+    open_by: str
+    provenance: str
+    confidence: str
+    funded: bool
+    perks: tuple[Perk, ...] = ()
+    deadline_at: str | None = None
+    deadline_text: str | None = None
+    deadline_note: str | None = None
+    citizenship: str | None = None
+    citizenship_quote: str | None = None
+    source_url: str | None = None
+    unreadable: str | None = None
 
 
 def from_snapshot(

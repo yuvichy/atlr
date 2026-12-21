@@ -9,10 +9,10 @@ produces a precise, idempotent plan and Claude applies it:
 
 The events are exactly the ones in the .ics feed (``calendar_feed.events``), with the same
 title, link and stage, and nothing more. Each has a stable key, ``atlr-`` plus a hash of the item
-id and the kind ("deadline"); it is stored in the Google event's
+id and the kind ("deadline" or "follow"); it is stored in the Google event's
 ``extendedProperties.private.atlrKey`` so a later sync finds the event again. The date is not
-in the key: a moved deadline updates the event. (The feed holds deadlines only; atlr has no
-follow-up reminders to export.)
+in the key: a moved deadline updates the event. Follow-up reminders for people you have emailed
+are events of kind "follow" (summary "Follow up: <name>").
 
 ``local/gcal-sync.json`` is the ledger of what was last pushed: key -> google event id and a
 hash of the event body. A key missing from the ledger is created, a changed hash updated, and a
@@ -30,7 +30,7 @@ from datetime import date, timedelta
 from pathlib import Path
 from typing import Any
 
-from atelier.calendar_feed import description_lines, event_link, event_title, events
+from atelier.calendar_feed import Event, description_lines, event_link, event_summary, events
 from atelier.state import atomic_write_json
 
 CALENDAR_NAME = "atlr"
@@ -44,10 +44,11 @@ def event_key(item_id: str, kind: str = "deadline") -> str:
     return f"atlr-{digest[:20]}"
 
 
-def _body(item: dict[str, Any], due: date, stage: str, key: str) -> dict[str, Any]:
-    lines = description_lines(item, stage, event_link(item))
+def _body(ev: Event, key: str) -> dict[str, Any]:
+    item, due = ev.item, ev.due
+    lines = description_lines(item, ev.stage, event_link(item, ev.kind), ev.kind)
     return {
-        "summary": f"{event_title(item)} deadline",
+        "summary": event_summary(item, ev.kind),
         "description": "\n".join(lines),
         "start": {"date": due.isoformat(), "timeZone": TIME_ZONE},
         "end": {"date": (due + timedelta(days=1)).isoformat(), "timeZone": TIME_ZONE},
@@ -83,9 +84,9 @@ def build_plan(
     create: list[dict[str, Any]] = []
     update: list[dict[str, Any]] = []
     wanted: set[str] = set()
-    for item, due, stage in events(items, state, today):
-        key = event_key(item["id"])
-        body = _body(item, due, stage, key)
+    for ev in events(items, state, today):
+        key = event_key(ev.item["id"], ev.kind)
+        body = _body(ev, key)
         entry: dict[str, Any] = {"key": key, "hash": _hash(body), "event": body}
         wanted.add(key)
         known = ledger.get(key)

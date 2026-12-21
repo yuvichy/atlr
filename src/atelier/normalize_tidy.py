@@ -2,7 +2,13 @@
 
 ``tidy`` runs once carried and added items have joined this run's: junk is dropped
 (``is_junk``), gatherings that a feed typed as positions become events
-(``retype_gatherings``), then repeats are folded (``normalize_repeats.fold_repeats``).
+(``retype_gatherings``), dates about a year or more ahead are unconfirmed
+(``unconfirm_distant``), then repeats are folded (``normalize_repeats.fold_repeats``).
+
+A source's REAL date more than ``FAR_DAYS`` ahead is unconfirmed: Devpost listed "Jan 07 - 09,
+2028" and "Dec 20, 2027" for hackathons due within weeks, and a board gave a job 2028-09-30.
+The date is kept (it may be right) but never shown as confirmed; catalogue dates are curated
+and stay as they are. Nothing here moves a date to another year.
 
 Junk (``is_junk``; labs are never junk, ``people_dedupe`` owns them) is narrow on purpose, like
 ``discovery._LIST_TITLE``: a page that lists other opportunities (a title starting "List of",
@@ -24,7 +30,7 @@ from datetime import date
 from urllib.parse import urlsplit
 
 from atelier.catalogue import SOURCE_NAME as CATALOGUE_SOURCE
-from atelier.models import Opportunity, OppType
+from atelier.models import DeadlineKind, Opportunity, OppType
 from atelier.normalize_repeats import fold_repeats
 
 # Event platforms: a page there is a gathering, whatever a feed called it.
@@ -58,6 +64,23 @@ def is_junk(item: Opportunity) -> bool:
         return False
     placeholder = _PLACEHOLDER.fullmatch(title) and not _NAMED.search(title)
     return bool(_TEST_TITLE.search(title) or placeholder)
+
+
+# About eleven months: a feed's date further ahead is more likely a wrong year than a plan.
+FAR_DAYS = 330
+
+
+def unconfirm_distant(items: list[Opportunity], today: date) -> list[Opportunity]:
+    """``items`` with each non-catalogue REAL date more than ``FAR_DAYS`` ahead unconfirmed."""
+    return [
+        replace(item, deadline_kind=DeadlineKind.UNCONFIRMED)
+        if item.deadline_kind is DeadlineKind.REAL
+        and item.deadline is not None
+        and (item.deadline - today).days > FAR_DAYS
+        and CATALOGUE_SOURCE not in item.sources
+        else item
+        for item in items
+    ]
 
 
 def _host(url: str) -> str:
@@ -95,4 +118,5 @@ def tidy(
 ) -> list[Opportunity]:
     """``items`` tidied for the site (see the module docstring)."""
     kept = [item for item in items if not is_junk(item)]
-    return fold_repeats(retype_gatherings(kept), today=today, listing_urls=listing_urls)
+    kept = unconfirm_distant(retype_gatherings(kept), today)
+    return fold_repeats(kept, today=today, listing_urls=listing_urls)

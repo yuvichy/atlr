@@ -21,6 +21,7 @@ deep-research prompt (``unreadable_prompt``); the TOML it asks for comes back th
 ``provenance="deep research"`` and the same checks.
 """
 
+import contextlib
 import json
 import tomllib
 from collections.abc import Callable, Iterable, Mapping
@@ -139,7 +140,8 @@ def reading_from_answer(
     timed = None
     if deadline is not None and quote:
         also = (ai.time_quote,) if ai.time_quote else ()
-        timed = read_deadline_time(deadline, quote, (), also=also)
+        with contextlib.suppress(ValueError):  # an odd time never costs the reading its date
+            timed = read_deadline_time(deadline, quote, (), also=also)
     return PageReading(
         today,
         url,

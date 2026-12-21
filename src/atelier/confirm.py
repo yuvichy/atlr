@@ -734,7 +734,8 @@ def read_text(
     timed = None
     if deadline is not None and quote:
         also = (ai.time_quote,) if ai is not None and ai.time_quote else ()
-        timed = read_deadline_time(deadline, quote, sentences, also=also)
+        with contextlib.suppress(ValueError):  # an odd time never costs the reading its date
+            timed = read_deadline_time(deadline, quote, sentences, also=also)
     return PageReading(
         today,
         url,

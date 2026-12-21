@@ -67,6 +67,7 @@ MAX_RECENT_WORKS = 5
 FRESH_DAYS = 730  # "recent" means the last 24 months
 LARGE_COLLAB_WORKS_PER_YEAR = 75
 LARGE_COLLAB_YEARS = 5
+NICKNAME_PREFIX = 3
 _SELECT = "id,display_name,publication_date,authorships"
 SOURCE_PREFIX = "OpenAlex: "
 
@@ -694,12 +695,24 @@ def _name_tokens(name: str) -> tuple[str, str] | None:
 
 
 def _same_person(want: tuple[str, str], name: object) -> bool:
-    """Same last name and the same first name, or a first initial that agrees."""
+    """Same last name and the same first name, a first initial that agrees, or first names
+    sharing their first ``NICKNAME_PREFIX`` letters ("Nati" and "Nathan"; the search is by
+    the full name and filtered to UChicago, so this rarely joins two people)."""
     got = _name_tokens(name) if isinstance(name, str) else None
     if got is None or got[1] != want[1]:
         return False
     a, b = sorted((got[0], want[0]), key=len)
+    if len(a) >= NICKNAME_PREFIX and a[:NICKNAME_PREFIX] == b[:NICKNAME_PREFIX]:
+        return True
     return a == b or (len(a) == 1 and b.startswith(a))
+
+
+def _recent_total(records: Sequence[dict[str, Any]], since_year: int) -> int | None:
+    """Works since ``since_year`` summed over ``records``; None when no record carries a
+    ``counts_by_year`` list (OpenAlex said nothing about the years: unknown, not zero)."""
+    if not any(isinstance(r.get("counts_by_year"), list) for r in records):
+        return None
+    return sum(_recent(r, since_year) for r in records)
 
 
 def _recent(record: dict[str, Any], since_year: int) -> int:
@@ -756,8 +769,8 @@ def recent_work_counts(
     person's name and their OpenAlex author URLs. With author URLs the records are fetched in
     batches; otherwise one UChicago-filtered author search per person, summing the records
     with the same name (OpenAlex splits people). None means unknown: the lookup failed, or
-    the search found UChicago authors but none with this name (a name variant). A search
-    with no UChicago author at all gives 0. After HTTP 429 nothing more is requested; all
+    the search found UChicago authors but none with this name (a name variant), or the
+    records carry no yearly counts. After HTTP 429 nothing more is requested; all
     failures give one warning."""
     out: dict[str, int | None] = {key: None for key in people}
     linked = {k: urls for k, (_, urls) in people.items() if urls}
@@ -777,7 +790,7 @@ def recent_work_counts(
         for key, urls in linked.items():
             found = [records[u] for u in urls if u in records]
             if found:
-                out[key] = sum(_recent(r, since_year) for r in found)
+                out[key] = _recent_total(found, since_year)
     errors: list[str] = []
     wanted = {k: (n, t) for k, (n, urls) in people.items() if not urls and (t := _name_tokens(n))}
     limited = False
@@ -797,7 +810,7 @@ def recent_work_counts(
             r for r in found if isinstance(r, dict) and _same_person(want, r.get("display_name"))
         ]
         if mine:
-            out[key] = sum(_recent(r, since_year) for r in mine)
+            out[key] = _recent_total(mine, since_year)
     if errors:
         stop = "; stopped after the rate limit" if limited else ""
         warnings.append(

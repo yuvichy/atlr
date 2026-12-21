@@ -1,22 +1,33 @@
 """Research activity and the researchers-only view (``[researchers]`` in the profile).
 
-A person (LAB item) is **research-active** when any signal fires:
+``research_active`` says whether a person is publishing now, with dates:
 
-* at least ``min_recent_works`` OpenAlex works since ``since_year`` (looked up per person by
-  ``lookup_works``, cached in ``data/contacts.json``), or that many recent works already
-  listed on the item (they come from the OpenAlex window);
-* a lab link from their own pages (``LAB_FROM_PAGE``, or the AI profile's lab URL); a link
-  found only by web search is unverified and does not count (``lab_page_counts``);
-* an active NSF/NIH grant (``grant_counts``);
-* research wording on their profile page (``profile_text_counts``).
+* True: a dated OpenAlex work in the last 24 months (``extras.last_work_date`` or
+  ``extras.works_24mo``), at least ``min_recent_works`` OpenAlex works since ``since_year``
+  (looked up per person by ``lookup_works``, cached in ``data/contacts.json``) or that many
+  recent works listed on the item, or an active NSF/NIH grant (``grant_counts``);
+* False ("quiet"): OpenAlex answered and shows no work since ``since_year`` (the
+  ``recent_years`` window: the count lookup gave 0, or the yearly counts' last work is older),
+  and no active grant; also, as before, when OpenAlex counted fewer than ``min_recent_works``
+  works, the profile page was read and no other signal fired;
+* otherwise True when an undated research signal fires, else None (unknown, never hidden).
 
-``research_active`` is False only when OpenAlex answered, the profile page was read, and no
-signal fired; anything unknown stays None. With ``only_active`` on, ``researchers_only``
-moves the False people out of the site into ``data/non_research_faculty.json``, except anyone
-the user tracks (star, status, note, ...; ``faculty_check.tracked_ids``, matched on current,
-former and merged ids). An unreadable tracking file moves nobody.
+Undated research signals (``research_evidence`` lists them; they never make a quiet person
+active, but they keep a quiet person on the site): a lab link from their own pages
+(``LAB_FROM_PAGE``, or the AI profile's lab URL; a link found only by web search is
+unverified and does not count; ``lab_page_counts``), research wording on their profile page
+or an AI profile summary that describes a lab or research program (``profile_text_counts``;
+a stub profile written from paper titles does not count), and a listing on a research roster
+(``RESEARCH_ROSTERS``, e.g. the Computational Neuroscience faculty).
+
+With ``only_active`` on, ``researchers_only`` moves a person out of the site into
+``data/non_research_faculty.json`` only when ``research_active`` is False, their profile page
+was read and no undated research signal fired, except anyone the user tracks (star, status,
+note, ...; ``faculty_check.tracked_ids``, matched on current, former and merged ids). An
+unreadable tracking file moves nobody.
 """
 
+import re
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date, timedelta
@@ -24,13 +35,30 @@ from pathlib import Path
 
 import httpx
 
-from atelier.collectors.openalex import author_urls, recent_work_counts
+from atelier.collectors.openalex import author_urls, recent_work_counts, window_start
 from atelier.enrich.contacts import ContactCache, Entry, cache_key
-from atelier.models import LAB_FROM_PAGE, Opportunity, OppType
+from atelier.models import LAB_FROM_PAGE, Contacts, Enrichment, Opportunity, OppType
 from atelier.profile import Researchers
 from atelier.state import STATE_VERSION, atomic_write_json
 
 NON_RESEARCH_FILE = Path("data") / "non_research_faculty.json"
+QUIET_PREFIX = "no OpenAlex work since"
+# Pages that list only research faculty: a person on one is never moved off the site.
+RESEARCH_ROSTERS = (
+    "cns.uchicago.edu/program/faculty",
+    "neuroscience.uchicago.edu/grossman-center-core-faculty",
+)
+_RESEARCH_WORDS = re.compile(
+    r"\b(?:lab|labs|laborator\w*|group|research\w*|stud(?:y|ies|ying)|investigat\w*|"
+    r"model\w*|theor\w*|experiment\w*)\b",
+    re.IGNORECASE,
+)
+# An AI summary that says the person mainly teaches is no research signal (measured
+# 2026-12-21: teaching-track summaries mention "earlier research" or "models"). "No lab to
+# join" is not a negation: theorists do research without a lab.
+_NOT_RESEARCH = re.compile(
+    r"\b(?:teaching[- ]focused|(?:mainly|primarily|mostly) teach\w*)", re.IGNORECASE
+)
 
 
 def since_year(today: date, config: Researchers) -> int:
@@ -38,15 +66,27 @@ def since_year(today: date, config: Researchers) -> int:
     return today.year - config.recent_years + 1
 
 
-def _evidence(
-    item: Opportunity, entry: Entry | None, config: Researchers, today: date
-) -> list[str]:
+def _roster(item: Opportunity) -> str | None:
+    for url in item.source_urls:
+        bare = url.split("://", 1)[-1].split("?", 1)[0].rstrip("/").lower()
+        if bare.removeprefix("www.") in RESEARCH_ROSTERS:
+            return url
+    return None
+
+
+def _ai_profile_describes_research(item: Opportunity) -> bool:
+    p = item.profile
+    if p is None or p.stub:
+        return False
+    texts = [t for t in (p.summary, p.one_liner) if t]
+    return not any(_NOT_RESEARCH.search(t) for t in texts) and any(
+        _RESEARCH_WORDS.search(t) for t in texts
+    )
+
+
+def _support(item: Opportunity, entry: Entry | None, config: Researchers) -> list[str]:
+    """Undated research signals (see the module docstring)."""
     found: list[str] = []
-    first = since_year(today, config)
-    if entry is not None and entry.works is not None and entry.works >= config.min_recent_works:
-        found.append(f"{entry.works} works since {first} (OpenAlex)")
-    elif len(item.recent_works) >= config.min_recent_works:
-        found.append(f"{len(item.recent_works)} recent works listed")
     contacts = entry.contacts if entry is not None else None
     if config.lab_page_counts:
         lab = (
@@ -56,21 +96,64 @@ def _evidence(
         ) or (item.profile.lab_url if item.profile is not None else None)
         if lab:
             found.append(f"lab page: {lab}")
-    if config.grant_counts and item.extras is not None and item.extras.grants:
-        grant = item.extras.grants[0]
-        found.append(f"active {grant.source} grant: {grant.title}")
     if config.profile_text_counts and contacts is not None and contacts.research_text:
         found.append("profile describes research")
+    if config.profile_text_counts and _ai_profile_describes_research(item):
+        found.append("AI profile describes research")
+    roster = _roster(item)
+    if roster is not None:
+        found.append(f"on a research roster: {roster}")
     return found
+
+
+def _recent(item: Opportunity, entry: Entry | None, config: Researchers, today: date) -> str | None:
+    """Why the person counts as publishing now, or None."""
+    extras = item.extras or Enrichment()
+    if extras.last_work_date is not None and extras.last_work_date >= window_start(today):
+        return f"last work {extras.last_work_date.strftime('%b %Y')} (OpenAlex)"
+    if extras.works_24mo:
+        return f"{extras.works_24mo} works in the last 24 months (OpenAlex)"
+    if entry is not None and entry.works is not None and entry.works >= config.min_recent_works:
+        return f"{entry.works} works since {since_year(today, config)} (OpenAlex)"
+    if len(item.recent_works) >= config.min_recent_works:
+        return f"{len(item.recent_works)} recent works listed"
+    return None
+
+
+def _grant(item: Opportunity, config: Researchers, today: date) -> str | None:
+    if not config.grant_counts or item.extras is None:
+        return None
+    grant = next((g for g in item.extras.grants if g.end >= today), None)
+    return None if grant is None else f"active {grant.source} grant: {grant.title}"
+
+
+def _quiet(item: Opportunity, entry: Entry | None, config: Researchers, today: date) -> bool:
+    """OpenAlex answered and shows no work since ``since_year`` (nothing on the item says
+    otherwise)."""
+    first = since_year(today, config)
+    extras = item.extras or Enrichment()
+    counted = entry is not None and entry.works is not None
+    yearly = extras.works_24mo is not None
+    if not (counted or yearly) or len(item.recent_works) >= config.min_recent_works:
+        return False
+    if counted and entry is not None and entry.works:
+        return False
+    last = max(extras.last_work_year or 0, (extras.last_work_date or date.min).year)
+    return last < first
 
 
 def research_signal(
     item: Opportunity, entry: Entry | None, config: Researchers, today: date
 ) -> tuple[bool | None, tuple[str, ...]]:
     """(research_active, research_evidence) for one person (see the module docstring)."""
-    found = _evidence(item, entry, config, today)
-    if found:
-        return True, tuple(found)
+    support = _support(item, entry, config)
+    now = _recent(item, entry, config, today) or _grant(item, config, today)
+    if now is not None:
+        return True, (now, *support)
+    if _quiet(item, entry, config, today):
+        return False, (f"{QUIET_PREFIX} {since_year(today, config)}", *support)
+    if support:
+        return True, tuple(support)
     answered = entry is not None and entry.works is not None and entry.contacts.page_read
     return (False if answered else None), ()
 
@@ -90,9 +173,17 @@ def mark_research(
     return out
 
 
-def _due(entry: Entry, today: date, config: Researchers) -> bool:
-    checked = entry.works_checked
+def _due(entry: Entry | None, today: date, config: Researchers) -> bool:
+    checked = entry.works_checked if entry is not None else None
     return checked is None or today - checked > timedelta(days=config.max_age_days)
+
+
+def _known(item: Opportunity, config: Researchers, today: date) -> bool:
+    """Freshness already known without a count: the yearly counts answered, or the item has
+    a fresh dated work or enough recent works listed."""
+    if item.extras is not None and item.extras.works_24mo is not None:
+        return True
+    return _recent(item, None, config, today) is not None
 
 
 def lookup_works(
@@ -104,40 +195,59 @@ def lookup_works(
     *,
     warnings: list[str],
 ) -> ContactCache:
-    """The cache with OpenAlex recent-work counts for people who have a cache entry, no other
-    signal and no fresh count (at most ``budget`` people per run). A failed lookup leaves the
+    """The cache with OpenAlex recent-work counts for people whose freshness is unknown and
+    whose count is missing or older than ``max_age_days``: people with no other research
+    signal first, then everyone else, at most ``budget`` people per run. A person with no
+    cache entry gets one (empty contacts) to keep the count in. A failed lookup leaves the
     count unknown (retried next run)."""
-    wanted: dict[str, tuple[str, tuple[str, ...]]] = {}
-    left = 0
+    first: dict[str, tuple[str, tuple[str, ...]]] = {}
+    later: dict[str, tuple[str, tuple[str, ...]]] = {}
     for item in items:
         key = cache_key(item) if item.type is OppType.LAB else None
-        entry = cache.get(key) if key else None
-        if key is None or entry is None or not _due(entry, today, config):
+        if key is None or key in first or key in later:
             continue
-        if _evidence(item, replace(entry, works=None), config, today):
+        entry = cache.get(key)
+        if not _due(entry, today, config) or _known(item, config, today):
             continue
-        if len(wanted) >= config.budget:
-            left += 1
-            continue
-        wanted[key] = (item.contact_name or item.title, author_urls(item))
-    if left:
+        quiet = not _support(item, entry, config) and _grant(item, config, today) is None
+        (first if quiet else later)[key] = (item.contact_name or item.title, author_urls(item))
+    wanted = {**first, **later}
+    chosen = dict(list(wanted.items())[: max(config.budget, 0)])
+    if len(wanted) > len(chosen):
         warnings.append(
-            f"Research activity: per-run budget reached; {left} OpenAlex lookups left for later"
+            f"Research activity: per-run budget reached; {len(wanted) - len(chosen)} OpenAlex "
+            "lookups left for later"
         )
-    if not wanted:
+    if not chosen:
         return dict(cache)
     counts = recent_work_counts(
-        client, wanted, since_year=since_year(today, config), warnings=warnings
+        client, chosen, since_year=since_year(today, config), warnings=warnings
     )
     new = dict(cache)
     for key, works in counts.items():
         if works is not None:
-            new[key] = replace(new[key], works=works, works_checked=today)
+            old = new.get(key) or Entry(Contacts())
+            new[key] = replace(old, works=works, works_checked=today)
     return new
 
 
 def _ids(item: Opportunity) -> set[str]:
     return {item.id, *item.former_ids, *item.merged_ids}
+
+
+def _supported(evidence: Iterable[str]) -> bool:
+    return any(not e.startswith(QUIET_PREFIX) for e in evidence)
+
+
+def _moves(item: Opportunity) -> bool:
+    """Quiet, profile page read and no undated research signal."""
+    return (
+        item.type is OppType.LAB
+        and item.research_active is False
+        and item.contacts is not None
+        and item.contacts.page_read
+        and not _supported(item.research_evidence)
+    )
 
 
 def researchers_only(
@@ -146,8 +256,9 @@ def researchers_only(
     config: Researchers,
     warnings: list[str],
 ) -> tuple[list[Opportunity], list[Opportunity]]:
-    """(kept, moved): with ``only_active``, people marked not research-active move out unless
-    tracked. ``tracked`` None (the tracking file was unreadable) moves nobody."""
+    """(kept, moved): with ``only_active``, people who are not research-active (``_moves``)
+    move out unless tracked. ``tracked`` None (the tracking file was unreadable) moves
+    nobody."""
     if not config.only_active:
         return list(items), []
     if tracked is None:
@@ -159,20 +270,27 @@ def researchers_only(
     kept: list[Opportunity] = []
     moved: list[Opportunity] = []
     for item in items:
-        quiet = item.type is OppType.LAB and item.research_active is False
-        (moved if quiet and not _ids(item) & tracked else kept).append(item)
+        (moved if _moves(item) and not _ids(item) & tracked else kept).append(item)
     return kept, moved
+
+
+def _reason(item: Opportunity, today: date, config: Researchers) -> str:
+    first = since_year(today, config)
+    works = (
+        f"no OpenAlex work since {first}"
+        if any(e.startswith(QUIET_PREFIX) for e in item.research_evidence)
+        else f"fewer than {config.min_recent_works} OpenAlex works since {first}"
+    )
+    return (
+        f"{works}, no lab link, no active grant and no research described on the profile page "
+        "or in the AI profile"
+    )
 
 
 def save_non_research(
     path: Path, moved: Iterable[Opportunity], today: date, config: Researchers
 ) -> None:
     """Write the moved people (id, name, page, departments, title, reason)."""
-    reason = (
-        f"fewer than {config.min_recent_works} OpenAlex works since "
-        f"{since_year(today, config)}, no lab link, no active grant and no research described "
-        "on the profile page"
-    )
     people = [
         {
             "id": item.id,
@@ -180,7 +298,7 @@ def save_non_research(
             "url": item.contact_url,
             "departments": list(item.departments),
             "title": item.contacts.title if item.contacts is not None else None,
-            "reason": reason,
+            "reason": _reason(item, today, config),
         }
         for item in moved
     ]

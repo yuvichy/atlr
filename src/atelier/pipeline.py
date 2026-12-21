@@ -33,7 +33,8 @@ write the site):
    Blueprint's public RSS and club iCal calendars; ``[feeds] campus_events``), connections, digest,
    prestige; rebuilt every run), ``rank`` again;
 3. ``carry_over`` (with ``unavailable`` = configured sources that failed, were skipped or were
-   not run this run, so their items are kept rather than dropped), then ``hide_unchecked``
+   not run this run, so their items are kept rather than dropped), people folded once more
+   now that carried records and lab sites are in (``_dedupe_carried``), then ``hide_unchecked``
    (carried OpenAlex-only people without a faculty check are hidden unless tracked);
 4. ``apply_placeholders``, 5. ``rank``, 6. ``apply_status``, then past and no-longer-listed
    talks and campus events dropped (``prune_talks``, ``prune_events``) and talks linked to their
@@ -223,6 +224,7 @@ from atelier.netguard import public_url, safe_url
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
 from atelier.orphans import repair_tracking_orphans
 from atelier.people_dedupe import (
+    Ambiguous,
     Merge,
     PeopleReport,
     dedupe_people,
@@ -941,6 +943,7 @@ class _Run:
     browser: BrowserPages | None = None
     people_merges: list[Merge] = field(default_factory=list)  # ``dedupe_people`` this run
     people_groups: dict[str, list[Opportunity]] = field(default_factory=dict)  # survivor: originals
+    people_apart: set[str] = field(default_factory=set)  # ids of merges ``split_conflicts`` undid
 
     def step(self, name: str) -> None:
         self.env.log(name)
@@ -1596,19 +1599,29 @@ def _dedupe_people(run: _Run, previous: list[Opportunity], *, last: bool = False
     the faculty check (directory data) and again after the contacts step (emails and lab pages,
     ``last``): merges the new emails contradict are undone first (``split_conflicts``), then
     the report (``data/people_dedupe.json``) and the coverage row are written."""
-    known = {i for p in previous for i in (p.id, *p.former_ids)}
-    listings = _listing_urls(run.sources)
-    apart: set[str] = set()
     if last:
         run.items, split = split_conflicts(run.items, run.people_groups)
-        apart = {o.id for s in split for o in run.people_groups[s]}
+        run.people_apart = {o.id for s in split for o in run.people_groups[s]}
         run.people_merges = [m for m in run.people_merges if m.survivor not in split]
-    items = run.items
+    run.items, report = _fold_people(run, run.items, previous, "People dedupe")
+    if last:
+        _people_report(run, report.ambiguous)
+
+
+def _fold_people(
+    run: _Run, items: list[Opportunity], previous: list[Opportunity], label: str
+) -> tuple[list[Opportunity], PeopleReport]:
+    """``dedupe_people`` over ``items`` (isolated under ``label``), its merges recorded on the
+    run; merges ``split_conflicts`` undid (``run.people_apart``) are never redone."""
+    known = {i for p in previous for i in (p.id, *p.former_ids)}
+    listings = _listing_urls(run.sources)
     before = {i.id: i for i in items}
     empty = PeopleReport((), ())
-    (run.items, report), _ = _guard(
-        "People dedupe",
-        lambda: dedupe_people(items, previous_ids=known, listing_urls=listings, apart=apart),
+    (out, report), _ = _guard(
+        label,
+        lambda: dedupe_people(
+            items, previous_ids=known, listing_urls=listings, apart=run.people_apart
+        ),
         (items, empty),
         run.failed,
         run.warnings,
@@ -1618,19 +1631,35 @@ def _dedupe_people(run: _Run, previous: list[Opportunity], *, last: bool = False
         run.people_groups[m.survivor] = [
             o for i in m.ids for o in run.people_groups.get(i, [before[i]])
         ]
-    if not last:
-        return
+    return out, report
+
+
+def _dedupe_carried(
+    run: _Run, items: list[Opportunity], previous: list[Opportunity]
+) -> list[Opportunity]:
+    """Fold people once more after carry-over, once every record is in and every lab site is
+    attached: last run's records carried past a failed step (a rate-limited OpenAlex run
+    leaves its people to carry-over) and lab sites attached after the contacts step
+    (``_researched``, ``labcrawl.attach``) were never compared. The report and coverage row
+    are written again when this pass ran."""
+    out, report = _fold_people(run, items, previous, "People dedupe after carry-over")
+    if out is not items:
+        _people_report(run, report.ambiguous)
+    return out
+
+
+def _people_report(run: _Run, ambiguous: Sequence[Ambiguous]) -> None:
+    """Write ``data/people_dedupe.json`` and the run's one coverage row for it."""
     _guard(
         "People dedupe report",
-        lambda: save_report(
-            run.paths.people_dedupe, run.people_merges, report.ambiguous, run.env.today
-        ),
+        lambda: save_report(run.paths.people_dedupe, run.people_merges, ambiguous, run.env.today),
         None,
         run.failed,
         run.warnings,
     )
+    run.coverage = [c for c in run.coverage if c.unit != PEOPLE_DEDUPE_UNIT]
     removed = sum(len(m.ids) - 1 for m in run.people_merges)
-    if removed or report.ambiguous:
+    if removed or ambiguous:
         run.coverage.append(
             Coverage(
                 PEOPLE_DEDUPE_UNIT,
@@ -1638,7 +1667,7 @@ def _dedupe_people(run: _Run, previous: list[Opportunity], *, last: bool = False
                 "ok",
                 removed,
                 f"{removed} duplicate rows of cross-listed people folded into one; "
-                f"{len(report.ambiguous)} same-name pairs left apart without proof they are one "
+                f"{len(ambiguous)} same-name pairs left apart without proof they are one "
                 "person (data/people_dedupe.json)",
             )
         )
@@ -2017,6 +2046,9 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     items = labcrawl.attach(
         items, labcrawl.load_cache(paths.labcrawl, warnings=run.warnings, today=today)
     )
+    items = _dedupe_carried(run, items, previous)
+    # TODO(integration): call P4's ``rerate_stale`` here, so a merged person is rated once
+    # from the merged record instead of keeping whichever copy's rating was better evidenced.
     items, carried_hidden = hide_unchecked(
         items, config=profile.faculty_check, tracked=run.tracked, today=today
     )

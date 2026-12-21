@@ -117,6 +117,15 @@ def _item(entry: dict[str, Any], source: Source, today: date) -> Opportunity | N
     )
 
 
+def _safe_item(entry: dict[str, Any], source: Source, today: date) -> Opportunity | None:
+    """``_item``, or None when one hackathon has a wrong-typed field (it must not cost the rest)."""
+    try:
+        return _item(entry, source, today)
+    except (TypeError, AttributeError, ValueError, KeyError) as exc:
+        log.warning("%s: skipped a malformed hackathon: %s", source.name, exc)
+        return None
+
+
 def parse_page(text: str, source: Source, today: date) -> tuple[list[Opportunity], int | None]:
     """One API response: its hackathons and ``meta.total_count`` (None when absent).
     A response that is not the expected JSON raises SourceFailure."""
@@ -128,7 +137,7 @@ def parse_page(text: str, source: Source, today: date) -> tuple[list[Opportunity
         raise SourceFailure(f"{source.name}: not the Devpost hackathons JSON: {exc}") from exc
     if not isinstance(entries, list):
         raise SourceFailure(f"{source.name}: not the Devpost hackathons JSON")
-    items = [i for e in entries if isinstance(e, dict) and (i := _item(e, source, today))]
+    items = [i for e in entries if isinstance(e, dict) and (i := _safe_item(e, source, today))]
     return items, total if isinstance(total, int) else None
 
 

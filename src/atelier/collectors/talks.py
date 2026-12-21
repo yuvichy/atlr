@@ -32,7 +32,6 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Any
-from urllib.parse import urlsplit
 
 from atelier.collectors.faculty import normalized_name
 from atelier.collectors.fetch import page_text
@@ -46,6 +45,7 @@ from atelier.models import (
     make_id,
     make_opportunity,
 )
+from atelier.netguard import public_url
 
 SOURCE = "UChicago events calendar"
 API = "https://events.uchicago.edu/live/json/events"
@@ -218,16 +218,20 @@ def _event(raw: object) -> Event | None:
     if not isinstance(raw, dict) or raw.get("is_canceled"):
         return None
     title, url, start = _text(raw.get("title")), raw.get("url"), raw.get("date_iso")
-    if not title or not isinstance(url, str) or urlsplit(url).scheme not in ("http", "https"):
-        return None
+    if not title or not isinstance(url, str) or not public_url(url):
+        return None  # a link to a private or local address is dropped with its event
     if not isinstance(start, str) or not isinstance(raw.get("id"), int):
+        return None
+    try:
+        day = date.fromisoformat(start[:10])
+    except ValueError:  # one bad date skips that record only
         return None
     when = "all day" if raw.get("is_all_day") else _text(raw.get("date_time")) or start[11:16]
     return Event(
         record_id=raw["id"],
         title=title,
         url=url,
-        day=date.fromisoformat(start[:10]),
+        day=day,
         when=when,
         venue=_text(raw.get("location")) or None,
         group=_text(raw.get("group_title")) or None,

@@ -37,6 +37,7 @@ event listed by several sources or groups is one item.
 """
 
 import html
+import logging
 import re
 import tomllib
 import xml.etree.ElementTree as ET
@@ -63,8 +64,10 @@ from atelier.models import (
     make_id,
     make_opportunity,
 )
+from atelier.netguard import public_url
 from atelier.search_index import normalize, variants
 
+log = logging.getLogger(__name__)
 CALENDAR_SOURCE = "UChicago campus events"
 CALENDAR_HOME = talks.HOME
 BLUEPRINT_SOURCE = "Blueprint student-organization events"
@@ -76,6 +79,10 @@ CHICAGO = ZoneInfo("America/Chicago")
 SNIPPET = 240
 MAX_TERMS = 400
 MAX_CALENDARS = 30
+MAX_ICAL_LINES = (
+    200_000  # raw lines read from one calendar; the rest are ignored (feeds are <= 5 MB)
+)
+MAX_ICAL_EVENTS = 5_000  # VEVENT blocks read from one calendar; the rest are ignored
 _SLUG = re.compile(r"[a-z][a-z0-9_]{0,19}")
 _URL = re.compile(r"https?://[^\s<>\"']+")
 
@@ -311,7 +318,8 @@ def _clean(value: str | None) -> str:
 
 
 def _web(url: str | None) -> str | None:
-    return url if url and urlsplit(url).scheme in ("http", "https") else None
+    """The link when it is a public web page (no private or local address), else None."""
+    return url if url and public_url(url) else None
 
 
 def parse_engage_rss(text: str) -> list[Listing]:
@@ -329,10 +337,11 @@ def parse_engage_rss(text: str) -> list[Listing]:
             continue
         try:
             moment = parsedate_to_datetime(start)
-        except (TypeError, ValueError):
+            if moment.tzinfo is None:
+                moment = moment.replace(tzinfo=UTC)
+            day, when = moment.astimezone(CHICAGO).date(), _clock(moment)
+        except (TypeError, ValueError, OverflowError):  # unreadable or out-of-range date
             continue
-        if moment.tzinfo is None:
-            moment = moment.replace(tzinfo=UTC)
         if (item.findtext("{events}status") or "").casefold() == "cancelled":
             continue
         body = page_text(f"<body>{item.findtext('description') or ''}</body>")
@@ -342,8 +351,8 @@ def parse_engage_rss(text: str) -> list[Listing]:
                 source=BLUEPRINT_SOURCE,
                 title=title,
                 url=link,
-                day=moment.astimezone(CHICAGO).date(),
-                when=_clock(moment),
+                day=day,
+                when=when,
                 venue=_clean(item.findtext("{events}location")) or None,
                 host=_clean(item.findtext("{events}host")) or None,
                 text=body.removeprefix(title).strip(),
@@ -354,13 +363,16 @@ def parse_engage_rss(text: str) -> list[Listing]:
 
 
 def _unfold(text: str) -> list[str]:
-    lines: list[str] = []
-    for raw in text.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
-        if raw[:1] in (" ", "\t") and lines:
-            lines[-1] += raw[1:]
+    """Logical lines (RFC 5545 folding undone). Pieces are joined once at the end, so a feed of
+    millions of continuation lines is linear; only the first MAX_ICAL_LINES raw lines count."""
+    pieces: list[list[str]] = []
+    raws = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    for raw in raws[:MAX_ICAL_LINES]:
+        if raw[:1] in (" ", "\t") and pieces:
+            pieces[-1].append(raw[1:])
         elif raw:
-            lines.append(raw)
-    return lines
+            pieces.append([raw])
+    return ["".join(p) for p in pieces]
 
 
 def _ical_text(value: str) -> str:
@@ -392,7 +404,10 @@ def _start(value: str, params: Mapping[str, str]) -> tuple[date, str] | None:
             zone = ZoneInfo(params.get("TZID") or "America/Chicago")
         except (ZoneInfoNotFoundError, ValueError):
             zone = CHICAGO
-    local = moment.replace(tzinfo=zone).astimezone(CHICAGO)
+    try:
+        local = moment.replace(tzinfo=zone).astimezone(CHICAGO)
+    except (OverflowError, ValueError):  # year 1 or 9999 in UTC: out of range in Chicago
+        return None
     return local.date(), _clock(local)
 
 
@@ -405,9 +420,13 @@ def parse_ical(text: str, calendar: Calendar) -> list[Listing]:
         raise SourceFailure(f"{calendar.source}: not an iCal calendar")
     out: list[Listing] = []
     event: dict[str, tuple[dict[str, str], str]] | None = None
+    blocks = 0
     for line in lines:
         name, params, value = _property(line)
         if name == "BEGIN" and value.upper() == "VEVENT":
+            blocks += 1
+            if blocks > MAX_ICAL_EVENTS:
+                break
             event = {}
         elif name == "END" and value.upper() == "VEVENT" and event is not None:
             listing = _ical_listing(event, calendar)
@@ -431,7 +450,7 @@ def _ical_listing(
         return None
     body = text("DESCRIPTION")
     linked = _URL.search(body)
-    url = _web(text("URL")) or (linked[0] if linked else None) or calendar.page or calendar.url
+    url = _web(text("URL")) or _web(linked[0] if linked else None) or calendar.page or calendar.url
     return Listing(
         key=text("UID") or f"{title} {start[0].isoformat()}",
         source=calendar.source,
@@ -666,6 +685,11 @@ def collect_events(
         try:
             listings += parse(fetch(source, url))
         except SourceFailure:
+            failed.append(source)
+            continue
+        except Exception:
+            # An unexpected error in one feed must not fail the other calendars.
+            log.exception("%s: unexpected error reading the feed; source marked failed", source)
             failed.append(source)
             continue
         sources.append((source, home, "public feed, no sign-in"))

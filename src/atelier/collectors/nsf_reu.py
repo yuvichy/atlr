@@ -159,6 +159,17 @@ def _item(entry: dict[str, Any], source: Source, today: date) -> tuple[Opportuni
     return item, _started(entry)
 
 
+def _safe_item(
+    entry: dict[str, Any], source: Source, today: date
+) -> tuple[Opportunity, date] | None:
+    """``_item``, or None when one award has a wrong-typed field (it must not cost the rest)."""
+    try:
+        return _item(entry, source, today)
+    except (TypeError, AttributeError, ValueError, KeyError) as exc:
+        log.warning("%s: skipped a malformed award: %s", source.name, exc)
+        return None
+
+
 def _started(entry: dict[str, Any]) -> date:
     text = entry.get("startDate")
     try:
@@ -184,7 +195,7 @@ def parse_page(
         raise SourceFailure(f"{source.name}: not the NSF Award API JSON: {exc}") from exc
     if not isinstance(awards, list) or not isinstance(total, int):
         raise SourceFailure(f"{source.name}: not the NSF Award API JSON")
-    rows = [r for e in awards if isinstance(e, dict) and (r := _item(e, source, today))]
+    rows = [r for e in awards if isinstance(e, dict) and (r := _safe_item(e, source, today))]
     return rows, len(awards), total
 
 

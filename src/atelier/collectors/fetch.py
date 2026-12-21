@@ -158,8 +158,7 @@ class _Robots:
                 in_rules = True
                 if value:  # an empty Disallow allows everything
                     rules.append((field == "allow", value))
-            elif field == "crawl-delay" and agents:
-                in_rules = True
+            elif field == "crawl-delay" and agents:  # not a rule: user-agent lines may follow
                 try:
                     seconds = float(value)
                 except ValueError:
@@ -319,8 +318,12 @@ class Fetcher:
             retry_after = resp.headers.get("retry-after", "") if resp is not None else ""
             if retry_after.strip().isdigit():
                 wait = min(float(retry_after), ROBOTS_RETRY_AFTER_CAP)
-            self._sleep(wait)
-            resp, why, transient = self._robots_once(origin, allow)
+            limit = self._deadline() if self._deadline is not None else None
+            if limit is not None:  # never sleep past the per-lab time budget
+                wait = min(wait, limit - self._clock())
+            if wait > 0:
+                self._sleep(wait)
+                resp, why, transient = self._robots_once(origin, allow)
         if resp is not None and resp.status_code == 200:
             entry = (_Robots.parse(resp.text), True)
             self._recheck.pop(origin, None)

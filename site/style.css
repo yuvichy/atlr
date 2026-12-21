@@ -559,6 +559,10 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .st-col .st-row:focus { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); }
 /* the cursor row here is the same tint as the tables': no rule under it */
 .st-col .st-row:focus, .st-col .st-row:focus-visible { box-shadow: none; }
+/* v20: a heading under the cursor is a row like the tables': a faint row tint, and the deep fill
+   only on its title, the place you are ("…") */
+.st-col .st-h.st-row:focus { background: var(--cursor-row); }
+.st-col .st-h:focus > span:first-child { background: var(--cursor-fill); box-shadow: var(--cursor-mark); padding: 2px 6px; margin: -2px -6px; }
 .st-empty { margin: 8px 10px; color: var(--ink-3); }
 
 /* the section you jump to: the same paper tint as every "you are here", filling the section

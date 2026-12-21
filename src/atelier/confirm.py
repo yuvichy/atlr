@@ -82,6 +82,7 @@ DEFAULT_MAX_AGE = 7  # days a reading is kept before the page is read again
 DEFAULT_BUDGET = 150
 DEFAULT_WEB_BUDGET = 25  # web-enabled fallback calls per run (slow; quotes cannot be re-checked)
 KEEP_PAGE_DAYS = 30  # a page reading this young survives a failed fetch of the page
+NOT_NAMED = "page does not name the program"
 RESEARCH_MAX_AGE = 45  # days an imported deep-research reading is trusted before asking again
 MAX_NOTE = 700
 MAX_URL = 2000
@@ -683,6 +684,24 @@ def time_fields(timed: DeadlineTime | None) -> tuple[str | None, str | None, str
     return timed.at, text, timed.note[:MAX_NOTE]
 
 
+def timed_from_quote(reading: PageReading) -> PageReading:
+    """``reading`` with the instant its own deadline quote states, when it is a page reading
+    saved before instants were read (or a hub reading that only confirmed the date): a deadline
+    and its quote but no deadline note. Any other reading is returned as is."""
+    if (
+        reading.provenance != "page"
+        or reading.deadline is None
+        or not reading.deadline_quote
+        or reading.deadline_note is not None
+    ):
+        return reading
+    with contextlib.suppress(ValueError):  # an odd time never costs the reading its date
+        timed = read_deadline_time(reading.deadline, reading.deadline_quote)
+        at, text, note = time_fields(timed)
+        return replace(reading, deadline_at=at, deadline_text=text, deadline_note=note)
+    return reading
+
+
 def read_text(
     title: str,
     text: str,
@@ -836,6 +855,7 @@ def apply_readings(
         reading = readings.get(item.id)
         pages = {*item.source_urls, item.apply_url}
         if reading is not None and fresh(reading, today, max_age) and reading.url in pages:
+            reading = timed_from_quote(reading)
             item = apply_reading(item, reading, today)
         else:
             reading = None
@@ -981,14 +1001,17 @@ def confirm_pages(
     web_budget: int = DEFAULT_WEB_BUDGET,
 ) -> dict[str, PageReading]:
     """``readings`` plus a fresh reading of each due item's own page (at most ``budget``
-    items). ``fetch`` returns a page's HTML (and raises ``SourceFailure`` for a page it must not
-    or cannot read). The first page that names the item and gives a deadline or an eligibility
-    fact is the reading; items off-topic for their page are skipped. ``checkpoint`` gets the
-    readings so far after every ``checkpoint_every`` new ones (an interruption loses little).
-    When no page of an item can be read (an error, robots.txt, a bot check or a JavaScript
-    wall), a page reading younger than ``KEEP_PAGE_DAYS`` is kept; failing that, ``fallback``
-    (the web-enabled model call, at most ``web_budget`` times) may read it instead; otherwise
-    the item gets an ``unreadable`` reading (listed by ``--unreadable``)."""
+    items that have a page atlr may read; the others cost nothing). ``fetch`` returns a page's
+    HTML (and raises ``SourceFailure`` for a page it must not or cannot read). The first page
+    that names the item and gives a deadline or an eligibility fact is the reading; an item
+    none of whose pages names it gets a ``NOT_NAMED`` unreadable reading (it changes nothing,
+    and the item is not due again until the reading ages). ``checkpoint`` gets the readings so
+    far after every ``checkpoint_every`` new ones (an interruption loses little). When no page
+    of an item can be read (an error, robots.txt, a bot check or a JavaScript wall), or no page
+    names it, a page reading younger than ``KEEP_PAGE_DAYS`` is kept; failing that, for an
+    unreadable page ``fallback`` (the web-enabled model call, at most ``web_budget`` times) may
+    read it instead; otherwise the item gets an ``unreadable`` reading (listed by
+    ``--unreadable``)."""
     if budget < 0 or max_age < 0:
         raise ValueError("budget and max_age cannot be negative")
     listing = {canonical_url(u) for u in listing_urls}
@@ -1000,13 +1023,20 @@ def confirm_pages(
     web_used = 0
     timed_out = False
     due = due_for_reading(items, readings, today, max_age=max_age, only=only)
-    for item in due[:budget]:
+    # an item with no page atlr may read costs no budget: it would stay due, first in line, and
+    # starve every item after it
+    todo = [
+        (item, urls)
+        for item in due
+        if (urls := _page_urls(item, listing, blocked_hosts, source_hosts, pages))
+    ]
+    for item, urls in todo[:budget]:
         if stop():
             timed_out = True
             break
         best: PageReading | None = None
-        urls = _page_urls(item, listing, blocked_hosts, source_hosts, pages)
         why: list[str] = []
+        off_topic: str | None = None
         for url in urls:
             try:
                 html = fetch(url)
@@ -1021,6 +1051,7 @@ def confirm_pages(
                 continue
             named = _names(item, html)
             if not named and item.origin != "catalogue":
+                off_topic = off_topic or url
                 continue
             text = _content_text(html) or page_text(html)
             reading = read_text(
@@ -1031,7 +1062,7 @@ def confirm_pages(
             if reading.deadline is not None and reading.facts:
                 break
         old = readings.get(item.id)
-        if best is None and why and old is not None and _recent_page(old, today):
+        if best is None and (why or off_topic) and old is not None and _recent_page(old, today):
             continue  # a failed fetch never replaces what atlr itself read lately
         if best is None and why:
             if fallback is not None and web_used < web_budget:
@@ -1039,6 +1070,9 @@ def confirm_pages(
                 best = fallback(item, urls[0])
             if best is None:
                 best = PageReading(today, urls[0], unreadable=why[0])
+        if best is None and off_topic is not None:
+            # recorded so the item ages out of the queue; an unreadable reading changes nothing
+            best = PageReading(today, off_topic, unreadable=NOT_NAMED)
         if best is not None:
             out[item.id] = best
             log(f"read {item.title[:60]}")
@@ -1053,8 +1087,8 @@ def confirm_pages(
         )
     if timed_out:
         warnings.append("Page re-read: stopped at the time limit; run it again to continue")
-    if len(due) > budget:
-        warnings.append(f"Page re-read: {len(due) - budget} items not read (budget)")
+    if len(todo) > budget:
+        warnings.append(f"Page re-read: {len(todo) - budget} items not read (budget)")
     return out
 
 

@@ -115,6 +115,83 @@ def normalized_name(name: str) -> str:
     return " ".join(tokens)
 
 
+# ---- is it a person's name? --------------------------------------------------------------
+
+# Words no person's name on a directory page contains: a list, a group or a page title.
+_NOT_NAME_WORDS = frozenset(
+    {
+        "directory",
+        "directories",
+        "group",
+        "groups",
+        "members",
+        "faculty",
+        "research",
+        "program",
+        "programs",
+        "undergraduate",
+        "undergraduates",
+        "student",
+        "students",
+        "roster",
+        "committee",
+        "partial",
+        "laboratory",
+        "laboratories",
+        "lab",
+        "labs",
+    }
+)
+MAX_NAME_TOKENS = 6
+_NAME_TAIL = re.compile(r"\s+[\u2013\u2014-]\s+")
+
+
+def _given_family(tokens: list[str]) -> bool:
+    """At least a given and a family name, each starting with a capital (or an uncased script
+    such as Chinese, where one token is a whole name); small particles may sit between."""
+    if len(tokens) == 1:
+        return not tokens[0][0].isupper() and not tokens[0][0].islower()
+    first, last = tokens[0][0], tokens[-1][0]
+    return (first.isupper() or not first.islower()) and (last.isupper() or not last.islower())
+
+
+def is_person_name(name: str) -> bool:
+    """False for text that is clearly not a person's name (a list, a directory, a group, a
+    page title): it contains a word like "faculty", "directory" or "members", has more than
+    ``MAX_NAME_TOKENS`` words before the first comma (a degree list after it is fine), or is
+    not a given name plus a family name."""
+    head = re.sub(r"\([^)]*\)", " ", name).split(",")[0]
+    tokens = [t for t in re.split(r"\s+", head.strip()) if t]
+    if not tokens or len(tokens) > MAX_NAME_TOKENS:
+        return False
+    if any(re.sub(r"\W", "", t).casefold() in _NOT_NAME_WORDS for t in tokens):
+        return False
+    if not any(c.isalpha() for c in head):
+        return False
+    return _given_family(tokens)
+
+
+def split_name_tail(name: str) -> tuple[str, tuple[str, ...]] | None:
+    """The person's name and topic hints from a roster entry, or None when it is not a person.
+    "Name Redacted, MD MPH - Harbor Imaging & AI" gives ("Name Redacted, MD MPH", ("Harbor Imaging
+    & AI",)); a lab-first entry "NOVA Lab - Name Redacted (Psychology)" is turned around
+    (name "Name Redacted", hints "NOVA Lab" and "Psychology"). The text after a spaced dash
+    is the topic; a parenthesised part of a lab-first entry is its department."""
+    clean = re.sub(r"\s+[\u2013\u2014-]$", "", " ".join(name.split()))
+    parts = _NAME_TAIL.split(clean, maxsplit=1)
+    if len(parts) == 1:
+        return (clean, ()) if is_person_name(clean) else None
+    head, tail = parts
+    if is_person_name(head):
+        hint = re.sub(r"\s*\([^)]*\)\s*$", "", tail).strip()
+        return head, ((hint,) if hint else ())
+    bare = re.sub(r"\([^)]*\)", " ", tail).strip()
+    if not is_person_name(bare):
+        return None
+    dept = re.findall(r"\(([^)]*)\)", tail)
+    return " ".join(bare.split()), tuple(h for h in (head.strip(), *(d.strip() for d in dept)) if h)
+
+
 def _collapse(text: str) -> str:
     return " ".join(text.split())
 
@@ -163,11 +240,12 @@ def _html_cards(source: Source, page_url: str, html: str) -> list[_Card]:
             name = _collapse(name_node.text()) if name_node is not None else ""
             if link_sel is None:
                 name = name.split(",")[0].strip()
-            if not name:
+            person = split_name_tail(name) if name else None
+            if person is None:
                 continue
             link_node = node.css_first(link_sel) if link_sel is not None else None
             href = _href(link_node)
-            cards.append(_Card(name, _link(page_url, href), source, source.name))
+            cards.append(_Card(person[0], _link(page_url, href), source, source.name, person[1]))
     except SelectolaxError as exc:
         raise SourceFailure(f"invalid selector in {source.selector_hint!r}: {exc}") from exc
     return cards
@@ -231,9 +309,11 @@ def _cqe_people(source: Source, text: str) -> list[_Card]:
             continue
         labs = [lab for lab, pattern in _JOINT_LABS if pattern.search(f"{group} {positions}")]
         department = f"{source.name} ({', '.join(labs)})" if labs else source.name
-        cards.append(
-            _Card(name, _link(source.url, href), source, department, tuple(t for t in tags if t))
-        )
+        card = split_name_tail(name)
+        if card is None:
+            continue
+        hints = tuple(dict.fromkeys((*card[1], *(t for t in tags if t))))
+        cards.append(_Card(card[0], _link(source.url, href), source, department, hints))
     return cards
 
 
@@ -275,7 +355,13 @@ def _roster_people(source: Source) -> tuple[list[_Card], date, str]:
         if not isinstance(interests, list) or not all(isinstance(i, str) for i in interests):
             raise SourceFailure(f"roster {name}: interests must be a list of strings")
         home = _roster_text(person, "department", name)
-        tags = tuple(dict.fromkeys(_collapse(i) for i in [home, *interests] if _collapse(i)))
+        split = split_name_tail(name)
+        if split is None:
+            continue
+        name, hints = split
+        tags = tuple(
+            dict.fromkeys(_collapse(i) for i in [home, *hints, *interests] if _collapse(i))
+        )
         cards.append(
             _Card(name, _link(source.url, href), source, source.name, tags, snapshot=captured)
         )

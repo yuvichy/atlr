@@ -936,15 +936,16 @@ def link_publications(
         claims.setdefault(matches[0], []).append((n, author))
         proven.add(n)
     for at, found in claims.items():
-        found = sorted(
-            found, key=lambda c: (tuple(-v for v in _match_score(people[at], c[1])), c[0])
+        named = sorted(
+            (c for c in found if c[0] not in proven),
+            key=lambda c: (tuple(-v for v in _match_score(people[at], c[1])), c[0]),
         )
-        (_, best), rest = found[0], found[1:]
-        people[at] = _attach(people[at], best)
-        for n, author in rest:
-            if n in proven or _same_author(best, author, links):
+        # initials with evidence against this person always join; of the full-name authors
+        # only the best match does (the others are other people of the same name)
+        for n, author in found:
+            if n in proven or (named and n == named[0][0]):
                 people[at] = _attach(people[at], author)
-            else:  # another person of the same name: never attached to this one
+            else:
                 unlinked.append((n, replace(author, in_directory=False)))
     return people + [a for _, a in sorted(unlinked, key=lambda x: x[0])]
 

@@ -7,7 +7,9 @@ from urllib.parse import parse_qsl, urlencode, urlsplit
 from atelier.models import canonical_url
 
 _TAGS = re.compile(r"<[^>]+>")
-_TRACKING = re.compile(r"^(utm_.*|ref|ref_src|gh_src|gclid|fbclid|source|lever-source.*)$", re.I)
+_TRACKING = re.compile(
+    r"^(utm_.*|ref|ref_src|gh_src|gclid|fbclid|source|lever-source.*)$", re.IGNORECASE
+)
 
 
 def clean_url(url: str) -> str | None:

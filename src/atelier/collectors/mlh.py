@@ -39,7 +39,9 @@ from atelier.models import (
 log = logging.getLogger(__name__)
 
 MAX_PAGES = 15  # 24 events a page; a whole season is a handful of pages
-_DATA_PAGE = re.compile(r'<script data-page="app" type="application/json">(.*?)</script>', re.S)
+_DATA_PAGE = re.compile(
+    r'<script data-page="app" type="application/json">(.*?)</script>', re.DOTALL
+)
 _MONTHS = ("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC")
 _RANGE_START = re.compile(r"^([A-Z]{3})\s+(\d{1,2})\b")
 _ONLY = re.compile(r"\bonly\b|focused", re.IGNORECASE)
@@ -48,11 +50,7 @@ _FORMATS = {"physical": "In person", "digital": "Online", "hybrid": "Hybrid"}
 
 def _timestamp(raw: object) -> date | None:
     try:
-        return (
-            datetime.fromisoformat(raw.replace("Z", "+00:00")).date()
-            if isinstance(raw, str)
-            else None
-        )
+        return datetime.fromisoformat(raw).date() if isinstance(raw, str) else None
     except ValueError:
         return None
 

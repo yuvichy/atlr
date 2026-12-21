@@ -81,6 +81,7 @@ READINGS_VERSION = 1
 DEFAULT_MAX_AGE = 7  # days a reading is kept before the page is read again
 DEFAULT_BUDGET = 150
 DEFAULT_WEB_BUDGET = 25  # web-enabled fallback calls per run (slow; quotes cannot be re-checked)
+KEEP_PAGE_DAYS = 30  # a page reading this young survives a failed fetch of the page
 RESEARCH_MAX_AGE = 45  # days an imported deep-research reading is trusted before asking again
 MAX_NOTE = 700
 MAX_SHORT = 80
@@ -903,6 +904,13 @@ def _page_urls(
     return urls[:2]
 
 
+def _recent_page(reading: PageReading, today: date) -> bool:
+    """Whether ``reading`` is one atlr read on the page itself less than ``KEEP_PAGE_DAYS`` ago
+    (a failed fetch or an unchecked reading does not replace it)."""
+    young = reading.checked > today - timedelta(days=KEEP_PAGE_DAYS)
+    return reading.provenance == "page" and reading.unreadable is None and young
+
+
 def _kept(reading: PageReading, today: date, max_age: int) -> bool:
     """Whether ``reading`` is still young enough not to read the page again."""
     age = RESEARCH_MAX_AGE if reading.provenance == "deep research" else max_age
@@ -967,8 +975,9 @@ def confirm_pages(
     fact is the reading; items off-topic for their page are skipped. ``checkpoint`` gets the
     readings so far after every ``checkpoint_every`` new ones (an interruption loses little).
     When no page of an item can be read (an error, robots.txt, a bot check or a JavaScript
-    wall), ``fallback`` (the web-enabled model call, at most ``web_budget`` times) may read it
-    instead; otherwise the item gets an ``unreadable`` reading (listed by ``--unreadable``)."""
+    wall), a page reading younger than ``KEEP_PAGE_DAYS`` is kept; failing that, ``fallback``
+    (the web-enabled model call, at most ``web_budget`` times) may read it instead; otherwise
+    the item gets an ``unreadable`` reading (listed by ``--unreadable``)."""
     if budget < 0 or max_age < 0:
         raise ValueError("budget and max_age cannot be negative")
     listing = {canonical_url(u) for u in listing_urls}
@@ -1010,6 +1019,9 @@ def confirm_pages(
                 best = reading
             if reading.deadline is not None and reading.facts:
                 break
+        old = readings.get(item.id)
+        if best is None and why and old is not None and _recent_page(old, today):
+            continue  # a failed fetch never replaces what atlr itself read lately
         if best is None and why:
             if fallback is not None and web_used < web_budget:
                 web_used += 1

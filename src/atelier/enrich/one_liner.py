@@ -45,7 +45,6 @@ import json
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import replace
-from datetime import date
 from typing import Any
 
 from atelier.collectors.discovery import (
@@ -67,9 +66,6 @@ MAX_ONE_LINER = 80
 DEFAULT_BUDGET = 600
 DEFAULT_BATCH = 20
 RULES_VERSION = 4  # bump when check_one_liner or the prompt changes: every line is re-asked
-# A stub profile (people with recent works but no summary yet) is dated long ago, so the real
-# profiler still treats the person as due.
-STUB_CHECKED = date(2000, 1, 1)
 _NAME_CONTEXT = frozenset(
     {"s", "lab", "labs", "laboratory", "group", "team", "center", "centre", "et"}
 )
@@ -454,6 +450,9 @@ def _thin_enough(item: Opportunity, minimum: int) -> bool:
 
 
 def _stub(item: Opportunity) -> LabProfile:
+    """A placeholder profile for a line written from recent paper titles: flagged ``stub``
+    (the real profiler treats it as due and the page says where the line came from) and dated
+    by the run that made it (``item.last_checked``), never by a sentinel date."""
     return LabProfile(
         lab_url=None,
         summary=None,
@@ -465,7 +464,8 @@ def _stub(item: Opportunity) -> LabProfile:
         undergrad_policy="not_mentioned",
         strict_rule_quote=None,
         strict_rule_url=None,
-        checked=STUB_CHECKED,
+        checked=item.last_checked,
+        stub=True,
     )
 
 

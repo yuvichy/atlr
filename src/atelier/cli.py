@@ -78,6 +78,7 @@ from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
 from atelier.me.areas import FILE_NAME
+from atelier.me.evidence import stale_ids
 from atelier.me.service import DEFAULT_CALIBRATE, DEFAULT_WORKERS, MeError, RunnerFor
 from atelier.me.suggest import SuggestError
 from atelier.me.wiring import build_service
@@ -711,12 +712,18 @@ def cmd_me_evidence(args: argparse.Namespace, hooks: Hooks) -> int:
     service = build_service(
         _paths(args), _me_runner_for(args, hooks), workers=args.workers, models=args.models
     )
+    only = list(args.only or ())
     try:
+        if args.stale:
+            only = stale_ids(service.evidence_people(), service.store.load())
+            if not only:
+                print("nothing stale: every rating matches its person's current text")
+                return 0
         text = service.evidence_now(
             model=args.model,
             workers=args.workers,
             limit=args.limit,
-            only=args.only or (),
+            only=only,
             log=lambda line: print(line, flush=True),
         )
     except (MeError, ValueError, OSError) as exc:
@@ -1218,6 +1225,12 @@ def build_parser() -> argparse.ArgumentParser:
     me_ev.add_argument("--limit", type=int, help="rate at most this many this run")
     me_ev.add_argument(
         "--only", action="append", metavar="NAME_OR_ID", help="rate only these (repeatable)"
+    )
+    me_ev.add_argument(
+        "--stale",
+        action="store_true",
+        help="rate again only ratings that are out of date (text changed since, a thin why, "
+        "a top fit with no thread); never-rated people are left for the plain command",
     )
     me_ev.add_argument("--claude", help="absolute path of the claude CLI")
     me_ev.set_defaults(func=cmd_me_evidence, model_steps={})

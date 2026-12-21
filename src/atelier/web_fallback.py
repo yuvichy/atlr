@@ -289,8 +289,9 @@ def import_research(
     *,
     warnings: list[str],
 ) -> dict[str, PageReading]:
-    """``readings`` plus the deep-research answers in the TOML file at ``path``. A block for an
-    unknown id, or one with nothing usable, is skipped with a warning. Raises ValueError for a
+    """``readings`` plus the deep-research answers in the TOML file at ``path``. Only items whose
+    current reading is unreadable (the ones ``--unreadable`` lists) take an answer; a block for
+    any other id, or one with nothing usable, is skipped with a warning. Raises ValueError for a
     file that is not TOML."""
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
@@ -309,8 +310,10 @@ def import_research(
             skipped += 1
             continue
         old = readings.get(item.id)
-        url = old.url if old is not None else (item.source_urls or ("",))[0]
-        reading = reading_from_answer(_answer(block), url, today, RESEARCH_PROVENANCE)
+        if old is None or old.unreadable is None or not old.url:
+            skipped += 1  # only the items --unreadable lists; a page reading is never replaced
+            continue
+        reading = reading_from_answer(_answer(block), old.url, today, RESEARCH_PROVENANCE)
         if reading is None:
             skipped += 1
             continue

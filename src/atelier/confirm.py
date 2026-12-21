@@ -768,17 +768,21 @@ def _merge_restrictions(item: Opportunity, facts: tuple[Fact, ...]) -> tuple[str
 
 def apply_reading(item: Opportunity, reading: PageReading, today: date) -> Opportunity:
     """``item`` as its page reading shows it (see the module docstring); ``reading`` is kept on
-    the item for the site's details. A reading of a page atlr could not read changes nothing."""
-    if reading.unreadable is not None:
+    the item for the site's details. A reading of a page atlr could not read changes nothing, and
+    neither does a reading atlr could not check on the page (web-enabled or deep research) for
+    an item whose deadline is curated or page-confirmed: it is attached for display only."""
+    checked = reading.provenance == "page"  # atlr found the quote on the page itself
+    curated = item.open_status in CURATED_OPEN
+    if reading.unreadable is not None or (
+        not checked and (curated or item.deadline_kind is DeadlineKind.REAL)
+    ):
         return replace(item, reading=reading)
     out = replace(
         item,
         reading=reading,
         restrictions=_merge_restrictions(item, reading.facts),
     )
-    curated = item.open_status in CURATED_OPEN
     when, quote = reading.deadline, reading.deadline_quote
-    checked = reading.provenance == "page"  # atlr found the quote on the page itself
     if when is not None and quote and when >= today:
         out = replace(
             out,

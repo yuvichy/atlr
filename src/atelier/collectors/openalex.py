@@ -15,8 +15,18 @@ include every co-author of a matching work, not only UChicago ones, and return n
 Author stats (Task 10d): GET https://api.openalex.org/authors with
 ``filter=ids.openalex:A1|A2|...`` (at most ``AUTHOR_BATCH`` = 50 ids per request; the API
 accepts up to 100 ORed ids, checked 2026-12-17) and ``select=id,cited_by_count,summary_stats``
-for ``summary_stats.h_index`` and ``cited_by_count``. Co-authorship comes from the works
-``collect_labs`` already fetched; no extra requests.
+for ``summary_stats.h_index`` and ``cited_by_count``, plus ``counts_by_year`` (works per year)
+for freshness at no extra request. Co-authorship comes from the works ``collect_labs`` already
+fetched; no extra requests.
+
+Freshness (people-audit contract, ``Enrichment``): ``collect_labs`` keeps each work's
+publication date, so an OpenAlex person carries ``last_work_date``, ``works_24mo`` and their
+newest ``recent_works_dated``; ``apply_author_stats`` adds ``last_work_year`` and the 24-month
+count from ``counts_by_year`` (whole calendar years inside the window only, so it can
+undercount) and flags ``large_collab`` when the profile averages more than
+``LARGE_COLLAB_WORKS_PER_YEAR`` works a year over the last ``LARGE_COLLAB_YEARS`` complete
+years (detector author lists: name-redacted-style h-index 200 profiles, measured 2026-12-21 at
+about 100 works a year; prolific single-lab authors stay under 70).
 """
 
 import logging
@@ -25,14 +35,21 @@ import re
 import stat
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 import httpx
 
 from atelier.collectors.faculty import normalized_name
-from atelier.models import Enrichment, Opportunity, OppType, SourceFailure, make_opportunity
+from atelier.models import (
+    DatedWork,
+    Enrichment,
+    Opportunity,
+    OppType,
+    SourceFailure,
+    make_opportunity,
+)
 
 BASE_URL = "https://api.openalex.org"
 USER_AGENT = "research-atelier/0.1"
@@ -47,6 +64,9 @@ MAX_PAGES = 5
 MAX_PAGES_WITH_KEY = 20
 PER_PAGE = 50
 MAX_RECENT_WORKS = 5
+FRESH_DAYS = 730  # "recent" means the last 24 months
+LARGE_COLLAB_WORKS_PER_YEAR = 75
+LARGE_COLLAB_YEARS = 5
 _SELECT = "id,display_name,publication_date,authorships"
 SOURCE_PREFIX = "OpenAlex: "
 
@@ -394,9 +414,38 @@ def _skip_rest(
         failed.extend(source_name(t) for t in rest)
 
 
+def _day(text: str) -> date | None:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def window_start(today: date) -> date:
+    """The first day of the 24-month freshness window ending ``today``."""
+    return today - timedelta(days=FRESH_DAYS)
+
+
+def _dated_extras(works: Iterable[tuple[str, str]], today: date) -> Enrichment | None:
+    """Freshness from (ISO date, title) pairs; None when no work has a valid date."""
+    dated = sorted(
+        ((day, title) for when, title in works if (day := _day(when)) is not None),
+        reverse=True,
+    )
+    if not dated:
+        return None
+    start = window_start(today)
+    return Enrichment(
+        last_work_date=dated[0][0],
+        last_work_year=dated[0][0].year,
+        works_24mo=sum(1 for day, _ in dated if day >= start),
+        recent_works_dated=tuple(DatedWork(t, d) for d, t in dated[:MAX_RECENT_WORKS]),
+    )
+
+
 def _to_opportunity(author: _Author, today: date) -> Opportunity:
     recent = sorted(author.works.values(), key=lambda w: w[0], reverse=True)[:MAX_RECENT_WORKS]
-    return make_opportunity(
+    item = make_opportunity(
         # Keyed by the OpenAlex author URL (names collide); enrich_contacts re-keys a lab by
         # its contact page once one is found (see the id contract in models.py).
         type=OppType.LAB,
@@ -408,6 +457,7 @@ def _to_opportunity(author: _Author, today: date) -> Opportunity:
         sources=tuple(source_name(t) for t in author.fields),
         origin="openalex",
     )
+    return replace(item, extras=_dated_extras(author.works.values(), today))
 
 
 def _record_coauthors(hits: list[_Hit], coauthors: dict[str, set[str]]) -> None:
@@ -426,7 +476,18 @@ def _record_coauthors(hits: list[_Hit], coauthors: dict[str, set[str]]) -> None:
 AUTHOR_BATCH = 50
 _AUTHOR_URL = re.compile(r"https://openalex\.org/(A\d+)")
 _AUTHOR_ID = re.compile(r"A\d+")
-AuthorStats = dict[str, tuple[int | None, int | None]]  # author URL -> (h_index, citations)
+
+
+class AuthorStat(NamedTuple):
+    """One OpenAlex author's h-index, citation count and ``(year, works)`` counts (ascending
+    years; malformed rows dropped)."""
+
+    h_index: int | None
+    citations: int | None
+    years: tuple[tuple[int, int], ...] = ()
+
+
+AuthorStats = dict[str, AuthorStat]  # author URL -> stats
 
 
 def author_urls(item: Opportunity) -> tuple[str, ...]:
@@ -440,7 +501,21 @@ def _count(value: object) -> int | None:
     return None
 
 
-_STATS_SELECT = "id,cited_by_count,summary_stats"
+_STATS_SELECT = "id,cited_by_count,summary_stats,counts_by_year"
+
+
+def _years(rows: object) -> tuple[tuple[int, int], ...]:
+    if not isinstance(rows, list):
+        return ()
+    found = {
+        y: n
+        for r in rows
+        if isinstance(r, dict)
+        and isinstance(y := r.get("year"), int)
+        and not isinstance(y, bool)
+        and (n := _count(r.get("works_count"))) is not None
+    }
+    return tuple(sorted(found.items()))
 
 
 def _author_batch(client: httpx.Client, ids: list[str], select: str = _STATS_SELECT) -> list[Any]:
@@ -504,15 +579,18 @@ def _author_records(
 
 
 def author_stats(client: httpx.Client, urls: Iterable[str], *, warnings: list[str]) -> AuthorStats:
-    """h-index and citation count per OpenAlex author URL (batched as in ``_author_records``;
-    anything that is not an author URL is ignored). A value that is missing or malformed is
-    None. Failures give one warning; those people show no citation data."""
+    """h-index, citation count and yearly work counts per OpenAlex author URL (batched as in
+    ``_author_records``; anything that is not an author URL is ignored). A value that is
+    missing or malformed is None (a malformed year row is dropped). Failures give one warning;
+    those people show no citation data."""
     out: AuthorStats = {}
     notes: list[str] = []
     for raw in _author_records(client, urls, _STATS_SELECT, notes, "author stats"):
         stats = raw.get("summary_stats")
         h = _count(stats.get("h_index")) if isinstance(stats, dict) else None
-        out[raw["id"]] = (h, _count(raw.get("cited_by_count")))
+        out[raw["id"]] = AuthorStat(
+            h, _count(raw.get("cited_by_count")), _years(raw.get("counts_by_year"))
+        )
     warnings += [f"{n}; those people show no citation data" for n in notes]
     return out
 
@@ -550,16 +628,48 @@ def author_institutions(
     return out
 
 
-def apply_author_stats(items: list[Opportunity], stats: AuthorStats) -> list[Opportunity]:
-    """Set ``extras.h_index``/``citations`` on LAB items from their author URLs. A person
-    linked to several OpenAlex profiles (one person split by OpenAlex) gets the sum of the
-    citations and the largest h-index. Items with no stats are unchanged."""
+def _large_collab(years: dict[int, int], today: date) -> bool:
+    """More than ``LARGE_COLLAB_WORKS_PER_YEAR`` works a year on average over the last
+    ``LARGE_COLLAB_YEARS`` complete calendar years."""
+    span = range(today.year - LARGE_COLLAB_YEARS, today.year)
+    return sum(years.get(y, 0) for y in span) > LARGE_COLLAB_WORKS_PER_YEAR * LARGE_COLLAB_YEARS
+
+
+def _fresh_from_years(extras: Enrichment, years: dict[int, int], today: date) -> Enrichment:
+    """``extras`` with ``last_work_year``, ``works_24mo`` and ``large_collab`` from summed yearly
+    counts; a dated count already present wins when it is larger (a whole-year count can miss
+    the start of the window)."""
+    first = window_start(today)
+    inside = [n for y, n in years.items() if date(y, 1, 1) >= first and y <= today.year]
+    counted = sum(inside)
+    worked = [y for y, n in years.items() if n > 0]
+    last = max([*worked, *([extras.last_work_year] if extras.last_work_year else [])], default=None)
+    return replace(
+        extras,
+        works_24mo=max(counted, extras.works_24mo or 0),
+        last_work_year=last,
+        large_collab=_large_collab(years, today),
+    )
+
+
+def apply_author_stats(
+    items: list[Opportunity], stats: AuthorStats, *, today: date | None = None
+) -> list[Opportunity]:
+    """Set ``extras.h_index``/``citations`` on LAB items from their author URLs, and the
+    freshness fields from their yearly counts (``today`` defaults to each item's
+    ``last_checked``, the run's day). A person linked to several OpenAlex profiles (one person
+    split by OpenAlex) gets the sum of the citations and yearly counts and the largest
+    h-index. Items with no stats are unchanged."""
     out: list[Opportunity] = []
     for item in items:
         found = [stats[u] for u in author_urls(item) if u in stats]
-        hs = [h for h, _ in found if h is not None]
-        cites = [c for _, c in found if c is not None]
-        if item.type is not OppType.LAB or not (hs or cites):
+        hs = [s.h_index for s in found if s.h_index is not None]
+        cites = [s.citations for s in found if s.citations is not None]
+        years: dict[int, int] = {}
+        for s in found:
+            for y, n in s.years:
+                years[y] = years.get(y, 0) + n
+        if item.type is not OppType.LAB or not (hs or cites or years):
             out.append(item)
             continue
         extras = replace(
@@ -567,6 +677,8 @@ def apply_author_stats(items: list[Opportunity], stats: AuthorStats) -> list[Opp
             h_index=max(hs) if hs else None,
             citations=sum(cites) if cites else None,
         )
+        if years:
+            extras = _fresh_from_years(extras, years, today or item.last_checked)
         out.append(replace(item, extras=extras))
     return out
 

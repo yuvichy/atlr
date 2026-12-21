@@ -78,7 +78,7 @@ from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
 from atelier.me.areas import FILE_NAME
-from atelier.me.evidence import stale_ids
+from atelier.me.evidence import select_people, stale_ids
 from atelier.me.service import DEFAULT_CALIBRATE, DEFAULT_WORKERS, MeError, RunnerFor
 from atelier.me.suggest import SuggestError
 from atelier.me.wiring import build_service
@@ -715,7 +715,9 @@ def cmd_me_evidence(args: argparse.Namespace, hooks: Hooks) -> int:
     only = list(args.only or ())
     try:
         if args.stale:
-            only = stale_ids(service.evidence_people(), service.store.load())
+            people = service.evidence_people()
+            named = {p.id for p in select_people(people, only)}
+            only = [i for i in stale_ids(people, service.store.load()) if i in named]
             if not only:
                 print("nothing stale: every rating matches its person's current text")
                 return 0
@@ -1230,7 +1232,9 @@ def build_parser() -> argparse.ArgumentParser:
         "--stale",
         action="store_true",
         help="rate again only ratings that are out of date (text changed since, a thin why, "
-        "a top fit with no thread); never-rated people are left for the plain command",
+        "a top fit with no thread), of those named by --only if given; unlike a refresh's "
+        "re-rate, never-rated people are left for the plain command and there is no limit "
+        "unless --limit",
     )
     me_ev.add_argument("--claude", help="absolute path of the claude CLI")
     me_ev.set_defaults(func=cmd_me_evidence, model_steps={})

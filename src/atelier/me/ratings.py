@@ -8,7 +8,7 @@ A busy lock is retried a few times, then ``Busy`` is raised and the caller keeps
 
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
@@ -18,9 +18,12 @@ from atelier.me.files import VERSION, read_json, write_json
 Rating = dict[str, Any]
 _KEEP: Any = object()
 SIGNALS = ("frontier", "cross_field", "public_presence", "builds_things")
-# "uncertain": the rater named a role but the text does not back it (one paper title, or
-# "studies AI" for work where AI is not the object of study); the site treats it as unknown
-AI_ROLES = ("builds_ai", "studies_ai", "uses_ai", "none", "uncertain")
+# the roles stored on disk (older code drops any entry with another one, so this never grows).
+# A role the text does not back (one paper title, or "studies AI" for work where AI is not the
+# object of study) is stored as the rater gave it with ``role_unbacked: true`` and exported as
+# "uncertain", which the site treats as unknown.
+AI_ROLES = ("builds_ai", "studies_ai", "uses_ai", "none")
+UNCERTAIN = "uncertain"
 FIELDS = (
     "CS",
     "Statistics/Data Science",
@@ -49,12 +52,14 @@ CALIBRATION_KEYS = (
 )
 
 _WHAT = r"(?:works?|research|projects?|papers?|publications?|description|details|information|text)"
+# "No"/"no", never "NO": "the NO project" (nitric oxide) is research, not an admission
+_NO = r"(?-i:[Nn]o)"
 _NO_WORK = re.compile(
-    rf"\bno (?:specific |actual |concrete |research |further )?(?:described |listed |stated )?{_WHAT}\b"
-    rf"|\bno {_WHAT} (?:is |are |was |were )?(?:described|given|listed|stated|provided)\b"
+    rf"\b{_NO} (?:specific |actual |concrete |research |further )?(?:described |listed |stated )?{_WHAT}\b"
+    rf"|\b{_NO} {_WHAT} (?:is |are |was |were )?(?:described|given|listed|stated|provided)\b"
     rf"|\bwithout (?:any )?(?:described |specific )?{_WHAT}\b|\bwithout details\b"
     r"|\b(?:does not|doesn't|do not|don't) describe\b"
-    r"|\bno description\b"
+    rf"|\b{_NO} description\b"
     r"|\b(?:text|listing|entry|page) (?:gives|names|lists) (?:only|no)\b"
     r"|\b(?:listed|appears) only\b",
     re.IGNORECASE,
@@ -68,10 +73,11 @@ def says_no_work(why: str) -> bool:
 
 
 _THIN = re.compile(
-    r"\bthin(?:,| (?:topic |text |listing |directory )?(?:evidence|text|listing|record|description))"
+    r"\bthin,? (?:(?:topic |text |listing |directory )?(?:evidence|text|listing|record"
+    r"|description)|uncertain)\b"
     r"|\b(?:details|evidence|text|information) (?:is|are) thin\b"
     r"|\buncertain (?:rating|fit|score|link|match)\b"
-    r"|\bno (?:specific |concrete |named |described |particular )?projects?\b"
+    rf"|\b{_NO} (?:specific |concrete |named |described |particular )?projects?\b"
     r"|\bnames no (?:specific |concrete |particular )?(?:projects?|papers?)\b",
     re.IGNORECASE,
 )
@@ -80,7 +86,8 @@ _THIN = re.compile(
 def says_thin(why: str) -> bool:
     """True when a why admits its own evidence is thin: "a thin, uncertain rating", "the text
     names no specific project". Such a rating is not enough public information, whatever its
-    score. ("Atomically thin films" and "uncertainty" are research topics, not admissions.)"""
+    score. ("Atomically thin, layered films", "uncertainty" and "the NO project" are research,
+    not admissions.)"""
     return says_no_work(why) or bool(_THIN.search(why))
 
 
@@ -164,6 +171,7 @@ def _valid_evidence(entry: object) -> bool:
         and all(f in FIELDS for f in entry["fields"])
         and isinstance(entry.get("thread"), str | None)
         and _closeness_ok(entry.get("closeness"))
+        and isinstance(entry.get("role_unbacked", False), bool)
     ):
         return False
     sigs = entry["signals"]
@@ -185,6 +193,7 @@ def _normalised(raw: dict[str, Any] | None) -> dict[str, Any]:
     raw = raw or {}
     ratings = raw.get("ratings")
     evidence = raw.get("evidence")
+    tried = raw.get("tried")  # {person id: when a re-rate last failed or was rejected}
     return {
         "evidence": {
             str(pid): entry
@@ -202,6 +211,11 @@ def _normalised(raw: dict[str, Any] | None) -> dict[str, Any]:
             str(pid): entry
             for pid, entry in (ratings.items() if isinstance(ratings, dict) else [])
             if _valid(entry)
+        },
+        "tried": {
+            str(pid): at
+            for pid, at in (tried.items() if isinstance(tried, dict) else [])
+            if isinstance(at, str)
         },
     }
 
@@ -223,6 +237,20 @@ class RatingStore:
     def load(self) -> dict[str, Any]:
         return _normalised(read_json(self.path))
 
+    def _change(self, change: Callable[[dict[str, Any]], None]) -> None:
+        """Apply ``change`` to the file's contents under the run lock, retrying while busy."""
+        for attempt in range(self.attempts):
+            try:
+                with self.lock():
+                    disk = self.load()
+                    change(disk)
+                    write_json(self.path, disk)
+                return
+            except Busy:
+                if attempt == self.attempts - 1:
+                    raise
+                self.sleep(1.0)
+
     def save(
         self,
         results: dict[str, Rating],
@@ -233,38 +261,39 @@ class RatingStore:
     ) -> None:
         """Merge ``results`` (person id -> rating) into the file. ``calibration`` replaces the
         saved one when given; otherwise it is kept only while ``profile_key`` is unchanged."""
-        for attempt in range(self.attempts):
-            try:
-                with self.lock():
-                    disk = self.load()
-                    if calibration is not _KEEP:
-                        disk["calibration"] = calibration
-                    elif disk["profile_key"] != profile_key:
-                        disk["calibration"] = None
-                    disk["ratings"].update(results)
-                    disk["model"], disk["profile_key"] = model, profile_key
-                    write_json(self.path, disk)
-                return
-            except Busy:
-                if attempt == self.attempts - 1:
-                    raise
-                self.sleep(1.0)
+
+        def change(disk: dict[str, Any]) -> None:
+            if calibration is not _KEEP:
+                disk["calibration"] = calibration
+            elif disk["profile_key"] != profile_key:
+                disk["calibration"] = None
+            disk["ratings"].update(results)
+            disk["model"], disk["profile_key"] = model, profile_key
+
+        self._change(change)
 
     def save_evidence(self, results: dict[str, Rating], *, model: str, rubric_key: str) -> None:
         """Merge evidence ratings (``{fit, why, signals, key, model, rated}``) into the file,
-        under the run lock, leaving the older 0-3 ratings alone."""
-        for attempt in range(self.attempts):
-            try:
-                with self.lock():
-                    disk = self.load()
-                    disk["evidence"].update(results)
-                    disk["evidence_key"] = rubric_key
-                    write_json(self.path, disk)
-                return
-            except Busy:
-                if attempt == self.attempts - 1:
-                    raise
-                self.sleep(1.0)
+        under the run lock, leaving the older 0-3 ratings alone. A saved rating clears its
+        person's ``tried`` date."""
+
+        def change(disk: dict[str, Any]) -> None:
+            disk["evidence"].update(results)
+            disk["evidence_key"] = rubric_key
+            for pid in results:
+                disk["tried"].pop(pid, None)
+
+        self._change(change)
+
+    def note_tried(self, ids: Iterable[str], *, at: str) -> None:
+        """Remember that rating ``ids`` was tried ``at`` (ISO time) and gave nothing to save
+        (the answer was rejected or the chunk failed), so a refresh does not ask again at once."""
+        wanted = list(ids)
+
+        def change(disk: dict[str, Any]) -> None:
+            disk["tried"].update(dict.fromkeys(wanted, at))
+
+        self._change(change)
 
 
 def _shown_insufficient(e: dict[str, Any]) -> bool:
@@ -279,15 +308,18 @@ def export_evidence(path: Path) -> dict[str, dict[str, Any]]:
     """What the site data carries: ``{person id: {fit, insufficient, why, signals, ai_role,
     ai_evidence, fields, thread, closeness}}``; ``fit`` is null and ``insufficient`` true when
     there was not enough public information; ``thread`` and ``closeness`` are null for a rating
-    made before they existed; a "studies_ai" role whose evidence does not make AI the object of
-    study is exported as "uncertain"."""
+    made before they existed; a role the text did not back (``role_unbacked``) and a
+    "studies_ai" role whose evidence does not make AI the object of study are exported as
+    "uncertain"."""
     return {
         pid: {
             "fit": None if _shown_insufficient(e) else e["fit"],
             "insufficient": _shown_insufficient(e),
             "why": e["why"],
             "signals": e["signals"],
-            "ai_role": "uncertain" if doubtful_study(e) else e["ai_role"],
+            "ai_role": UNCERTAIN
+            if e.get("role_unbacked") is True or doubtful_study(e)
+            else e["ai_role"],
             "ai_evidence": e["ai_evidence"],
             "fields": e["fields"],
             "thread": e.get("thread"),

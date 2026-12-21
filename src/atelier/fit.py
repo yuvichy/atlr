@@ -264,19 +264,19 @@ def match_thread(text: str, interests: Iterable[tuple[str, Iterable[str]]]) -> s
 
 # -- the tier from an evidence rating ------------------------------------------------------------
 
-AI_STUDY_ROLES = ("builds_ai", "studies_ai")
-
 
 def evidence_tier(evidence: Mapping[str, Any] | None) -> tuple[str, str] | None:
     """``(tier, reason)`` from an evidence rating (``atelier me evidence``), None without a fit.
-    Fit 4-5 is core, 3 maybe, 1-2 off-topic; a person who builds or studies AI moves up one
-    tier (machine learning itself is one of the student's threads, so an ML researcher rated
-    3 is core and one rated 2 is maybe). The keyword tier is only the fallback: it calls a
-    robotic surgeon core on the word "robotic" and an ML professor maybe."""
+    Fit 4-5 is core, 3 maybe, 1-2 off-topic; a person who builds AI (``ai_role`` "builds_ai",
+    as exported: a role the text did not back is "uncertain") moves up one tier, since machine
+    learning itself is one of the student's threads, so an ML researcher rated 3 is core and
+    one rated 2 is maybe. "studies_ai" gets no step: it covers law, policy and ethics, and a
+    surgeon's "robotic-assisted" study could pass for it. The keyword tier is only the
+    fallback: it calls a robotic surgeon core on the word "robotic" and an ML professor maybe."""
     fit = (evidence or {}).get("fit")
     if isinstance(fit, bool) or not isinstance(fit, int):
         return None
-    step = 1 if (evidence or {}).get("ai_role") in AI_STUDY_ROLES else 0
+    step = 1 if (evidence or {}).get("ai_role") == "builds_ai" else 0
     level = min(fit + step, 5)
     tier = "core" if level >= 4 else "maybe" if level == 3 else "off-topic"
     return tier, f"AI rating: fit {fit} of 5"

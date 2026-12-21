@@ -251,6 +251,17 @@ def config_json(config: FitConfig) -> dict[str, Any]:
     }
 
 
+def match_thread(text: str, interests: Iterable[tuple[str, Iterable[str]]]) -> str | None:
+    """The label of the first interest (in the order given) one of whose terms ``text``
+    mentions, as whole words; None when none does. Used to place an older evidence rating that
+    names no thread."""
+    padded = f" {normalize(text)} "
+    for label, terms in interests:
+        if _hit_terms(terms, padded):
+            return label
+    return None
+
+
 # -- the tier from an evidence rating ------------------------------------------------------------
 
 AI_STUDY_ROLES = ("builds_ai", "studies_ai")

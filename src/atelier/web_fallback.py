@@ -32,8 +32,16 @@ from urllib.parse import urlsplit
 
 from atelier.assess import first_year_from
 from atelier.collectors.discovery import RunnerError
-from atelier.confirm import AiReading, Fallback, _object, first_year_of, validate_ai
-from atelier.deadline_time import read_deadline_time
+from atelier.confirm import (
+    MAX_URL,
+    AiReading,
+    Fallback,
+    _object,
+    first_year_of,
+    time_fields,
+    validate_ai,
+)
+from atelier.deadline_time import DeadlineTime, read_deadline_time
 from atelier.models import Opportunity, PageReading
 from atelier.netguard import public_url
 
@@ -137,11 +145,12 @@ def reading_from_answer(
     if ai.standing is not None and ai.standing.quote and first == "unclear":
         first, first_quote = first_year_from(ai.standing), ai.standing.quote
     deadline, quote = ai.deadline if ai.deadline is not None else (None, None)
-    timed = None
+    timed: DeadlineTime | None = None
     if deadline is not None and quote:
         also = (ai.time_quote,) if ai.time_quote else ()
         with contextlib.suppress(ValueError):  # an odd time never costs the reading its date
             timed = read_deadline_time(deadline, quote, (), also=also)
+    at, at_text, at_note = time_fields(timed)
     return PageReading(
         today,
         url,
@@ -152,13 +161,13 @@ def reading_from_answer(
         first,
         first_quote,
         tuple(ai.facts),
-        deadline_at=timed.at if timed else None,
-        deadline_text=timed.text if timed else None,
-        deadline_note=timed.note if timed else None,
+        deadline_at=at,
+        deadline_text=at_text,
+        deadline_note=at_note,
         standing=ai.standing,
         perks=tuple(ai.perks),
         provenance=provenance,
-        source_url=official,
+        source_url=official if len(official) <= MAX_URL else None,  # a cut URL is wrong
     )
 
 

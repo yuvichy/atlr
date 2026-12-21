@@ -53,7 +53,7 @@ from atelier.collectors.discovery import (
 )
 from atelier.collectors.fetch import HttpFailure, RobotsDisallowed, page_text
 from atelier.collectors.programs import _content_text, _names, trusted
-from atelier.deadline_time import instant_from_iso, read_deadline_time
+from atelier.deadline_time import DeadlineTime, instant_from_iso, read_deadline_time
 from atelier.eligibility import _YEAR_TAG, _year_label, eligibility_tags
 from atelier.models import (
     PERK_KINDS,
@@ -84,6 +84,7 @@ DEFAULT_WEB_BUDGET = 25  # web-enabled fallback calls per run (slow; quotes cann
 KEEP_PAGE_DAYS = 30  # a page reading this young survives a failed fetch of the page
 RESEARCH_MAX_AGE = 45  # days an imported deep-research reading is trusted before asking again
 MAX_NOTE = 700
+MAX_URL = 2000
 MAX_SHORT = 80
 DEFAULT_MINUTES = 45.0  # the whole run stops after this long
 CALL_TIMEOUT = 60.0  # seconds for one AI call
@@ -673,6 +674,15 @@ def ask_ai(runner: Runner, title: str, page: str, today: date) -> AiReading | No
 # ---- reading a page -----------------------------------------------------------------------
 
 
+def time_fields(timed: DeadlineTime | None) -> tuple[str | None, str | None, str | None]:
+    """(deadline_at, deadline_text, deadline_note) of a reading, the text and note cut to
+    ``MAX_QUOTE`` and ``MAX_NOTE`` (a saved reading over the limits would not load again)."""
+    if timed is None:
+        return None, None, None
+    text = timed.text[:MAX_QUOTE].rstrip() if timed.text else None
+    return timed.at, text, timed.note[:MAX_NOTE]
+
+
 def read_text(
     title: str,
     text: str,
@@ -732,11 +742,12 @@ def read_text(
     standing = code_standing(sentences, first, first_quote) or (ai.standing if ai else None)
     if standing is not None and standing.quote:
         first, first_quote = first_year_from(standing), standing.quote
-    timed = None
+    timed: DeadlineTime | None = None
     if deadline is not None and quote:
         also = (ai.time_quote,) if ai is not None and ai.time_quote else ()
         with contextlib.suppress(ValueError):  # an odd time never costs the reading its date
             timed = read_deadline_time(deadline, quote, sentences, also=also)
+    at, at_text, at_note = time_fields(timed)
     return PageReading(
         today,
         url,
@@ -747,9 +758,9 @@ def read_text(
         first,
         first_quote,
         tuple(facts),
-        deadline_at=timed.at if timed else None,
-        deadline_text=timed.text if timed else None,
-        deadline_note=timed.note if timed else None,
+        deadline_at=at,
+        deadline_text=at_text,
+        deadline_note=at_note,
         standing=standing,
         perks=merge_perks(perks, ai.perks if ai else ()),
     )
@@ -1219,7 +1230,7 @@ def reading_from_json(raw: object, today: date | None = None) -> PageReading:
     provenance = raw.get("provenance", "page")
     if provenance not in PROVENANCES:
         raise ValueError("provenance")
-    source = _text_or_none(raw, "source_url", 2000)
+    source = _text_or_none(raw, "source_url", MAX_URL)
     if source is not None and not public_url(source, https_only=True):
         raise ValueError("source_url")
     perks = raw.get("perks", [])

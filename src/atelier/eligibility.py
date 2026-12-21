@@ -19,7 +19,9 @@ considered") read "preferred: 2nd–3rd years" or "preferred: biology majors"; a
 preference ("not encouraged", "will not be prioritized") or a "priority deadline" adds nothing.
 "Beyond their first year" and "the second or a later year" read as the years after ("2nd–4th
 years"); a single class word names a year only after "must be" ("must be a sophomore or junior":
-"2nd–3rd years"), never as a rank ("junior faculty", "a senior researcher").
+"2nd–3rd years"), never as a rank ("junior faculty", "a senior researcher"); a list of two or
+more class words names every year in it ("a Freshman OR Sophomore OR Junior OR Seniors":
+"1st–4th years") unless it is a rank ("junior and senior researchers").
 """
 
 import re
@@ -69,6 +71,15 @@ _MUST_BE = re.compile(
     re.IGNORECASE,
 )
 _WORD_VALUE = {"freshman": 1, "sophomore": 2, "junior": 3, "senior": 4}
+# two or more class words in a list name class years, singular or not ("a Freshman OR Sophomore
+# OR Junior OR Seniors", "sophomore/junior"); "junior and senior researchers" is a rank
+_ANY_CLASS = r"(?:freshm[ae]n|sophomores?|juniors?|seniors?)"
+_CLASS_LIST = re.compile(
+    rf"\b(?P<list>{_ANY_CLASS}(?:\s*(?:,|/|&|\bor\b|\band\b)\s*(?:(?:and|or)\s+)?(?:an?\s+)?"
+    rf"{_ANY_CLASS})+)\b(?!\s+(?:design|faculty|staff|researchers?|members?|engineers?|team"
+    r"|scientists?|professionals?|leaders?|managers?|investigators?|fellows?))",
+    re.IGNORECASE,
+)
 _EXCLUDES = re.compile(
     r"\b(?:not\s+open\s+to|not\s+eligible|ineligible|excluded|(?:may|can)\s*not\s+apply"
     r"|never\s+(?:be\s+)?(?:eligible|accepted|admitted|considered)"
@@ -165,6 +176,9 @@ def _years(sentence: str, excludes: bool) -> set[int]:
     for m in _MUST_BE.finditer(sentence):
         words = re.findall(_CLASS_WORD, m["list"], re.IGNORECASE)
         found |= {_WORD_VALUE[w.lower()] for w in words}
+    for m in _CLASS_LIST.finditer(sentence):
+        words = re.findall(_ANY_CLASS, m["list"], re.IGNORECASE)
+        found |= {_CLASS_VALUE[w.lower()[:5]] for w in words}
     sentence = _LATER.sub(" ", sentence)  # "their first year" is not a first-year limit
     for m in _YEARS.finditer(sentence):
         if m["yr"].lower() == "years" or m["after"]:

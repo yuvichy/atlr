@@ -14,7 +14,8 @@ of what was assumed. Rules:
   follows daylight saving time. A label that disagrees with the date (EDT in January, EST in
   July) is read as the EARLIER of the two instants, with a note: early is safe, late misses the
   deadline. "Hartford, CT" (a capitalised word, a comma, then CT or MT) is a place, not a zone.
-* BST is London local time and CET/CEST Paris local time.
+* BST is London local time and CET/CEST Paris local time; like the US labels, BST or CEST on
+  a winter date and CET on a summer one are read as the earlier of the two instants.
 * "noon" and "12 PM" are 12:00; "12 AM" is 00:00, the very start of the date; "midnight" is
   read as the start of the date too (the earlier reading), with a note that the end may be
   meant; "end of day" is 23:59, but only with a stated zone.
@@ -34,8 +35,9 @@ of what was assumed. Rules:
 ``text_deadline_time`` reads an item's own curated words (its evidence quote, its "Deadline
 evidence" note) the same way, one sentence at a time: a sentence counts only when it names the
 deadline's own date (in the deadline's year, when it states one), every time it states is nearer
-that date than any other, and it does not cite a listing or job board (a hub's time may be
-another program's, or the hub's guess).
+that date than any other, it does not cite a listing or job board (a hub's time may be
+another program's, or the hub's guess), and it is not about an opening or an info session
+unless it names the deadline too. Each text is read up to ``TEXT_CAP`` characters.
 """
 
 import re
@@ -79,6 +81,7 @@ _US_ZONES = {
     "P": "America/Los_Angeles",
 }
 _US_NAMES = {"E": "Eastern", "C": "Central", "M": "Mountain", "P": "Pacific"}
+_ZONE_NAMES = {**_US_NAMES, "london": "London", "paris": "Paris"}
 _DEADLINE_CUE = re.compile(
     r"\b(?:deadlines?|due|submit\w*|submissions?|no\s+later\s+than|received)\b"
     r"|\bapplications?\b[^.;]{0,40}\bclos(?:e[sd]?|ing)\b"
@@ -197,8 +200,8 @@ def _zone(m: re.Match[str]) -> _Zone | None:
         label = m["us"] and m[0] or m[0]
         return _Zone(letter, ZoneInfo(_US_ZONES[letter]), label, dst)
     if m["bst"]:
-        return _Zone("london", ZoneInfo("Europe/London"), "BST")
-    return _Zone("paris", ZoneInfo("Europe/Paris"), m["cet"])
+        return _Zone("london", ZoneInfo("Europe/London"), "BST", True)
+    return _Zone("paris", ZoneInfo("Europe/Paris"), m["cet"], m["cet"].upper() == "CEST")
 
 
 def _zones(sentence: str) -> list[tuple[re.Match[str], _Zone]]:
@@ -265,7 +268,7 @@ def _build(day: date, clock: _Clock, zone: _Zone, text: str, extra: str | None) 
     if zone.dst is not None and isinstance(zone.tz, ZoneInfo):
         actual = bool(aware.dst())
         if actual != zone.dst:
-            name = _US_NAMES.get(zone.key, "")
+            name = _ZONE_NAMES[zone.key]
             local = aware.utcoffset() or timedelta(0)
             # the label's own offset: an hour ahead of local for daylight, behind for standard
             labelled = local + timedelta(hours=1 if zone.dst else -1)
@@ -415,7 +418,7 @@ _TEXT_SPLIT = re.compile(r"(?<=[.!?])['\"\u2019\u201d]?\s+(?=['\"\u2018\u201c(]?
 _HUB_WORDS = re.compile(
     r"\blisting\b|\bjob\s+board\b|\bopportunit(?:y|ies)\s+board\b|\baisafety\.com\b"
     r"|\bsearch\s+(?:snippets?|summary|results?)\b|\bthird[-\s]party\b|\blists\b"
-    r"|\blisted\s+(?:on|by|at)\b",
+    r"|\blisted\s+(?:on|by|at)\b|\bhandshake\b|\bextern\b|\bper\s+(?:the\s+)?(?:\w+\s+)?board\b",
     re.IGNORECASE,
 )
 # a sentence about an earlier cycle: "2026 cycle: ...", "last year the deadline was ..."
@@ -423,6 +426,9 @@ _PAST_CYCLE = re.compile(
     r"\b(?P<y>20\d\d)\s+(?:cycle|round)\b|\b(?:last|previous|prior|past)\s+(?:year|cycle)",
     re.IGNORECASE,
 )
+_CLOSING = re.compile(r"\b(?:due|deadline|close)", re.IGNORECASE)
+# each text is read up to this many characters (the reading is not instant)
+TEXT_CAP = 4000
 _YEAR_AFTER = re.compile(r"(?:st|nd|rd|th)?,?\s*(?:(?P<y>\d{4})\b|'(?P<yy>\d\d)\b)")
 
 
@@ -465,10 +471,13 @@ def text_deadline_time(day: date, texts: Iterable[str | None]) -> DeadlineTime |
     when no sentence states a time (or a bare AoE beside the date)."""
     readings: dict[str | None, DeadlineTime] = {}
     for text in texts:
-        for sentence in _TEXT_SPLIT.split(_EVIDENCE_LEAD.sub("", " ".join((text or "").split()))):
+        flat = " ".join((text or "")[:TEXT_CAP].split())
+        for sentence in _TEXT_SPLIT.split(_EVIDENCE_LEAD.sub("", flat)):
             sentence = sentence.strip(" '\"\u2018\u2019\u201c\u201d")
             if not sentence or _HUB_WORDS.search(sentence) or not _of_day(day, sentence):
                 continue
+            if _OPENING.search(sentence) and not _CLOSING.search(sentence):
+                continue  # "Applications open January 6 at 9am ET", an info session's time
             if time_in_sentence(sentence) is None and not _aoe_by_date(day, sentence):
                 continue
             found = read_deadline_time(day, sentence)

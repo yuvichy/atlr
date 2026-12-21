@@ -30,6 +30,12 @@ of what was assumed. Rules:
   deadline's own date or no date at all.
 * A time with no zone, two different times or two different zones keep the date only, with a
   note saying why. Nothing is guessed.
+
+``text_deadline_time`` reads an item's own curated words (its evidence quote, its "Deadline
+evidence" note) the same way, one sentence at a time: a sentence counts only when it names the
+deadline's own date (in the deadline's year, when it states one), every time it states is nearer
+that date than any other, and it does not cite a listing or job board (a hub's time may be
+another program's, or the hub's guess).
 """
 
 import re
@@ -207,12 +213,18 @@ def _zones(sentence: str) -> list[tuple[re.Match[str], _Zone]]:
     return out
 
 
+def _blank_zones(sentence: str) -> str:
+    """``sentence`` with its zones blanked out: a UTC offset ("UTC-03:30") is no time of day."""
+    blanked = sentence
+    for m in _ZONE.finditer(sentence):
+        blanked = blanked[: m.start()] + " " * (m.end() - m.start()) + blanked[m.end() :]
+    return blanked
+
+
 def time_in_sentence(sentence: str) -> tuple[list[_Clock], list[_Zone]] | None:
     """The distinct clock times ``sentence`` states and the distinct zones within ``NEAR``
     characters of one of them (None when it states no time)."""
-    blanked = sentence
-    for m in _ZONE.finditer(sentence):  # a UTC offset ("UTC-03:30") is no time of day
-        blanked = blanked[: m.start()] + " " * (m.end() - m.start()) + blanked[m.end() :]
+    blanked = _blank_zones(sentence)
     clocks: dict[tuple[int, int, int], _Clock] = {}
     spans: list[tuple[int, int]] = []
     for m in _TIME.finditer(blanked):
@@ -392,6 +404,78 @@ def read_deadline_time(
         return DeadlineTime(None, None, SEVERAL_TIMES[1])
     rule = None if any(_zones(s) for s in told) else _aoe_rule(page)
     return _end_of_day_aoe(day, rule) if rule else DeadlineTime(None, None, DATE_ONLY)
+
+
+# ---- an item's own curated words ------------------------------------------------------------
+
+_EVIDENCE_LEAD = re.compile(r"^\s*deadline\s+evidence\s*(?:\([^)]*\))?\s*:\s*", re.IGNORECASE)
+# sentence ends ("... 5:00pm ET.' Next") and ";" clauses; "Jan. 6" is no sentence end
+_TEXT_SPLIT = re.compile(r"(?<=[.!?])['\"\u2019\u201d]?\s+(?=['\"\u2018\u201c(]?[A-Z])|\s*;\s*")
+# a sentence that cites a listing, a job board or a search: a hub's words, never timed
+_HUB_WORDS = re.compile(
+    r"\blisting\b|\bjob\s+board\b|\bopportunit(?:y|ies)\s+board\b|\baisafety\.com\b"
+    r"|\bsearch\s+(?:snippets?|summary|results?)\b|\bthird[-\s]party\b|\blists\b"
+    r"|\blisted\s+(?:on|by|at)\b",
+    re.IGNORECASE,
+)
+# a sentence about an earlier cycle: "2026 cycle: ...", "last year the deadline was ..."
+_PAST_CYCLE = re.compile(
+    r"\b(?P<y>20\d\d)\s+(?:cycle|round)\b|\b(?:last|previous|prior|past)\s+(?:year|cycle)",
+    re.IGNORECASE,
+)
+_YEAR_AFTER = re.compile(r"(?:st|nd|rd|th)?,?\s*(?:(?P<y>\d{4})\b|'(?P<yy>\d\d)\b)")
+
+
+def _is_day(day: date, sentence: str, m: re.Match[str]) -> bool:
+    """Whether the ``_DATES`` match ``m`` in ``sentence`` is ``day`` (in its year, when the
+    date states one)."""
+    if _day_of(m) != (day.month, day.day):
+        return False
+    if m["im"]:
+        return m.group(0)[:4] == str(day.year)
+    if m["nm"] and m.group(0).count("/") == 2:
+        tail = m.group(0).rsplit("/", 1)[1]
+        return int(tail) % 100 == day.year % 100
+    year = _YEAR_AFTER.match(sentence, m.end())
+    if year is None:
+        return True
+    return int(year["y"]) == day.year if year["y"] else int(year["yy"]) == day.year % 100
+
+
+def _of_day(day: date, sentence: str) -> bool:
+    """Whether ``sentence`` names ``day`` and every clock time in it is nearer a mention of
+    ``day`` than a mention of any other date."""
+    past = _PAST_CYCLE.search(sentence)
+    if past and (past["y"] is None or int(past["y"]) < day.year):
+        return False
+    dates = [(m, _is_day(day, sentence, m)) for m in _DATES.finditer(sentence)]
+    if not any(ok for _m, ok in dates):
+        return False
+    for t in _TIME.finditer(_blank_zones(sentence)):
+        gaps = [(max(t.start() - m.end(), m.start() - t.end(), 0), ok) for m, ok in dates]
+        if not min(gaps, key=lambda g: g[0])[1]:
+            return False
+    return True
+
+
+def text_deadline_time(day: date, texts: Iterable[str | None]) -> DeadlineTime | None:
+    """The instant an item's own curated ``texts`` (evidence quote, deadline notes) state for
+    its deadline on ``day`` (see the module docstring), each sentence read as a deadline quote;
+    a date-only reading with its note when a time has no zone or two sentences disagree; None
+    when no sentence states a time (or a bare AoE beside the date)."""
+    readings: dict[str | None, DeadlineTime] = {}
+    for text in texts:
+        for sentence in _TEXT_SPLIT.split(_EVIDENCE_LEAD.sub("", " ".join((text or "").split()))):
+            sentence = sentence.strip(" '\"\u2018\u2019\u201c\u201d")
+            if not sentence or _HUB_WORDS.search(sentence) or not _of_day(day, sentence):
+                continue
+            if time_in_sentence(sentence) is None and not _aoe_by_date(day, sentence):
+                continue
+            found = read_deadline_time(day, sentence)
+            readings.setdefault(found.at, found)
+    if len(readings) > 1:
+        return DeadlineTime(None, None, "several deadline times in the item's notes; date only")
+    return next(iter(readings.values()), None)
 
 
 def instant_from_iso(value: object, day: date | None) -> datetime | None:

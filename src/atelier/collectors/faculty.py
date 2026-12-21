@@ -709,8 +709,8 @@ def _initial_signature(key: str) -> tuple[str, str] | None:
 
 def name_resolver(keys: Iterable[str]) -> Callable[[str], str]:
     """A function from a name to its matching key: ``normalized_name``, except that a name
-    whose first token is an initial ("E. E. Redacted" -> "e Redacted") becomes the one full-name key
-    among ``keys`` with the same first letter and surname ("Name Redacted"). With no such key,
+    whose first token is an initial ("E. E. Zorn" -> "e zorn") becomes the one full-name key
+    among ``keys`` with the same first letter and surname ("elias zorn"). With no such key,
     or two or more ("Ada Example" and "Anna Example" for "A. Example"), the initials are kept
     as they are: a name is never guessed and a bare surname never matches."""
     full: dict[tuple[str, str], set[str]] = {}
@@ -850,7 +850,8 @@ def dedupe_authors(
 ) -> list[Opportunity]:
     """Fold OpenAlex name variants of one person into one record.
 
-    OpenAlex often splits a person into several author ids ("Name Redacted", "Name Redacted", "E.E. Redacted"). Records with the same ``normalized_name`` are one person; an
+    OpenAlex often splits a person into several author ids ("Elias E. Zorn", "Elias
+    Zorn", "E.E. Zorn"). Records with the same ``normalized_name`` are one person; an
     initials record joins the one full name it resolves to (``name_resolver`` over the
     authors' own names plus ``known_keys``, e.g. directory names) only with evidence
     (``_related``: a shared work title or coauthor; ``coauthors``: coauthor URLs per author
@@ -896,7 +897,7 @@ def link_publications(
     Name variants are folded first (``dedupe_authors``). An author whose ``normalized_name``
     is exactly one directory person's is merged into that person (recent works, fields,
     sources and the OpenAlex URLs are added; the directory id, name and contact stay). An
-    initials author ("E. E. Redacted") whose initials fit exactly one directory person's full
+    initials author ("E. E. Zorn") whose initials fit exactly one directory person's full
     name is merged only when it shares a work title or coauthor with what that person already
     has (``_related``), so a student "M. Li" never joins professor "Melisende Li". The author's own
     id and the ids of variants folded into it become ``merged_ids`` (``carry_over``'s URL match

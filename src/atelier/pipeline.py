@@ -2023,7 +2023,11 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     items, _ = _guard(
         "Saved-record repair",
         lambda: repair_tracking_orphans(
-            items, paths.tracking, paths.tracking.with_name("backups"), run.warnings
+            items,
+            paths.tracking,
+            paths.tracking.with_name("backups"),
+            run.warnings,
+            listing,
         ),
         items,
         run.failed,

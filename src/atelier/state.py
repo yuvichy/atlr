@@ -7,6 +7,7 @@ import json
 import os
 import tempfile
 from collections import Counter
+from collections.abc import Iterable
 from dataclasses import fields, is_dataclass, replace
 from datetime import date
 from enum import Enum
@@ -555,14 +556,18 @@ def save_dismissed(path: Path, ids: set[str]) -> None:
 # ---- carry-over -------------------------------------------------------------------------
 
 
-def _url_keys(item: Opportunity) -> set[str]:
+def identity_keys(is_lab: bool, source_urls: Iterable[str], contact_url: str | None) -> set[str]:
     """Canonical key URLs: contact_url plus source_urls for labs, source_urls otherwise.
     Labs only meet labs (same spaces as ``normalize.merge_duplicates``)."""
-    space = "lab" if item.type is OppType.LAB else "item"
-    urls = [*item.source_urls]
-    if item.type is OppType.LAB and item.contact_url:
-        urls.append(item.contact_url)
+    space = "lab" if is_lab else "item"
+    urls = [*source_urls]
+    if is_lab and contact_url:
+        urls.append(contact_url)
     return {f"{space}:{canonical_url(u)}" for u in urls}
+
+
+def _url_keys(item: Opportunity) -> set[str]:
+    return identity_keys(item.type is OppType.LAB, item.source_urls, item.contact_url)
 
 
 def _vanished(
@@ -702,7 +707,8 @@ def carry_over(
     is a current item's former id (a merged duplicate) is not carried on its own; one whose id
     is a current item's merged id is neither matched nor carried, and its dismissal never
     reaches that item (unless that item matched no previous item by id or former id and the URL
-    match below is unambiguous: then it is the item's earlier record, as a re-keyed person) (``merged_ids`` are kept from the matched previous item). Current items are never stale.
+    match below is unambiguous: then only its first_seen is handed over, as for a re-keyed
+    person: never its dismissal or its id as a former id) (``merged_ids`` are kept from the matched previous item). Current items are never stale.
     Unmatched previous items are handled by ``_vanished``; a stale one that is an earlier AI
     wording of a current item (``_retitled_copy``) becomes that item's former id instead. Order: current items as given,
     then vanished items in previous order.
@@ -766,11 +772,17 @@ def carry_over(
     result: list[Opportunity] = []
     for ci, c in enumerate(current):
         m = previous[claimed[ci]] if ci in claimed else None
+        # matched through a merged id: only first_seen is handed over, never a dismissal
+        via_merged = m is not None and m.id in c.merged_ids
         is_dismissed = (
             c.id in dismissed
             or any(f in dismissed for f in c.former_ids)
             or c.status is Status.DISMISSED
-            or (m is not None and (m.id in dismissed or m.status is Status.DISMISSED))
+            or (
+                m is not None
+                and not via_merged
+                and (m.id in dismissed or m.status is Status.DISMISSED)
+            )
         )
         result.append(
             replace(
@@ -779,7 +791,7 @@ def carry_over(
                 stale=False,
                 first_seen=c.first_seen if m is None else min(c.first_seen, m.first_seen),
                 status=Status.DISMISSED if is_dismissed else c.status,
-                former_ids=c.former_ids if m is None else _former_ids(m, c),
+                former_ids=c.former_ids if m is None or via_merged else _former_ids(m, c),
                 merged_ids=c.merged_ids if m is None else _merged_ids(m, c),
             )
         )

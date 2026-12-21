@@ -14,6 +14,7 @@ import os
 import shutil
 import tempfile
 import unicodedata
+from collections.abc import Callable
 from dataclasses import asdict, fields, is_dataclass
 from datetime import date, datetime
 from enum import Enum
@@ -144,6 +145,38 @@ def _sort_key(item: Opportunity) -> tuple[int, float, bool, date, str, str]:
     )
 
 
+def _text(value: object) -> int:
+    return len(value) if isinstance(value, str) else 0
+
+
+def _evidence_weight(entry: dict[str, Any]) -> tuple[int, int]:
+    """How concrete a rating's evidence is: signals backed by a quote, then words of why."""
+    signals = entry.get("signals")
+    backed = (
+        sum(1 for s in signals.values() if isinstance(s, dict) and _text(s.get("evidence")))
+        if isinstance(signals, dict)
+        else 0
+    )
+    return backed, _text(entry.get("why")) + _text(entry.get("ai_evidence"))
+
+
+def _rating_weight(entry: dict[str, Any]) -> tuple[int, int]:
+    return 0, _text(entry.get("why"))
+
+
+def best_copy(
+    item: dict[str, Any],
+    table: dict[str, dict[str, Any]],
+    weight: Callable[[dict[str, Any]], tuple[int, int]],
+) -> dict[str, Any] | None:
+    """The entry in ``table`` for the item: of the entries under its own id, its merged ids
+    (duplicate records folded into it, ``people_dedupe``) and former ids, the best-evidenced
+    by ``weight`` (its own id wins ties), so a merge never shows a thinner copy's rating."""
+    ids = [item["id"], *(item.get("merged_ids") or ()), *(item.get("former_ids") or ())]
+    found = [table[i] for i in ids if isinstance(i, str) and i in table]
+    return max(found, key=weight) if found else None
+
+
 def build_payload(
     items: list[Opportunity],
     *,
@@ -173,8 +206,8 @@ def build_payload(
         "warnings": list(warnings),
     }
     for item in payload["items"]:
-        item["rating"] = (ratings or {}).get(item["id"])
-        item["evidence"] = (evidence or {}).get(item["id"])
+        item["rating"] = best_copy(item, ratings or {}, _rating_weight)
+        item["evidence"] = best_copy(item, evidence or {}, _evidence_weight)
     add_tiebreak(payload["items"])
     add_status_tiebreak(payload["items"])
     add_lab_fit(payload["items"])

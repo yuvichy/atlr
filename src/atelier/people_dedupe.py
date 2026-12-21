@@ -727,7 +727,8 @@ def dedupe_people(
             group = [bucket[m] for m in members]
             pick = _survivor([r for _, r in group], previous_ids)
             folded = _fold([r.item for _, r in group], pick)
-            replaced[group[0][0]] = _clean(folded, group[pick][1].name)
+            head = group[pick][1]
+            replaced[group[0][0]] = folded if head.lab else _clean(folded, head.name)
             gone |= {n for n, _ in group[1:]}
             merges.append(
                 Merge(

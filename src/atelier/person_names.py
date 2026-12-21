@@ -187,7 +187,7 @@ def fold(text: str) -> str:
 
 
 def _tokens(text: str) -> list[str]:
-    joined = re.sub(r"(?<=\w)[-\u2010\u2011](?=\w)", "", fold(text))
+    joined = re.sub(r"(?<=\w)[-\u2010\u2011'\u2019](?=\w)", "", fold(text))
     return re.sub(r"[\W_]+", " ", joined).split()
 
 

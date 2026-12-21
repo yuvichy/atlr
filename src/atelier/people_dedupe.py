@@ -11,7 +11,9 @@ Matching (never on a name alone):
 * names are parsed by ``atelier.person_names``: credentials, parenthetical notes and " - topic"
   tails dropped, accents folded, a small nickname map ("Nati" -> "Nathan"), middle initials
   compatible when one list fits in the other. Records are compared only when surname and given
-  name agree; "J. Smith" never matches "John Smith". Lab rows ("Yevrandt Laboratory (Name Redacted)", "Name Redacted Lab") are compared under their PI's name.
+  name agree; "J. Smith" never matches "John Smith". A short form of the given name ("Fred"
+  and "Frederic") or a leading initial ("Y. Quinn Doe" and "Yara Quinn Doe") agrees only
+  weakly, like an ambiguous nickname: it needs a concrete identifier. Lab rows ("Yevrandt Laboratory (Name Redacted)", "Name Redacted Lab") are compared under their PI's name.
 * a *concrete identifier* joins two records of one name: the same email (or the same local part
   on two uchicago.edu addresses, as departments alias one address), the same OpenAlex author,
   the same per-person profile, lab or contact page (a directory's listing page never counts: a
@@ -396,6 +398,8 @@ def _context(a: _Rec, b: _Rec) -> tuple[str | None, str | None]:
         return None, "ambiguous nickname, no shared identifier"
     if agree == "middle":
         return None, "different middle initials"
+    if agree == "initial":
+        return None, "leading initial, no shared identifier"
     if a.name.common:
         return None, "common name, no shared identifier"
     if _dept_clash([a], [b]):
@@ -642,10 +646,9 @@ def _parse(item: Opportunity) -> _Rec:
 
 
 def _bucket_key(rec: _Rec) -> str:
-    """Records that may be one person share a bucket: same surname, same given initial."""
-    if not rec.name.surname:
-        return ""
-    return f"{rec.name.surname} {rec.name.given[:1]}"
+    """Records that may be one person share a bucket: the same surname (given names are
+    compared by ``names_agree``: "Y. Quinn Doe" may be "Yara Quinn Doe")."""
+    return rec.name.surname
 
 
 def _clean(item: Opportunity, name: PersonName) -> Opportunity:

@@ -9,7 +9,9 @@ surname, all accent-folded).
 
 A few nicknames map to more than one given name ("Sam": Samuel or Samantha; "Alex": Alexander
 or Alexandra): they are *ambiguous*, and two names that only agree through one need a concrete
-shared identifier before they are merged (``names_agree``).
+shared identifier before they are merged (``names_agree``). So do a short form that starts the
+other given name ("Kris" and "Kristian") and a leading initial before the name a person goes by
+("Y. Quinn Doe" and "Yara Quinn Doe").
 
 Lab rows ("Yevrandt Laboratory (Name Redacted)", "Name Redacted Lab", "Redacted Lab",
 "Name Redacted - Deep Harbor Imaging Laboratory") are read by ``parse_lab``: the PI's name
@@ -147,6 +149,9 @@ _NOT_NAME = frozenset(
 )  # fmt: skip
 
 
+# The shortest given name read as a short form of a longer one ("Kris" of "Kristian").
+MIN_PREFIX = 3
+
 # Lower-case name particles ("Juan de la Cruz", "Vincent van Gogh").
 _PARTICLES = frozenset({"de", "van", "von", "der", "den", "del", "della", "la", "da", "di", "du"})
 
@@ -158,7 +163,8 @@ class PersonName:
     the dash tail ("Harbor Imaging & AI"), ``notes`` the parenthetical parts. ``given`` is the
     accent-folded given name with an unambiguous nickname mapped ("nati" -> "nathan"),
     ``middles`` the middle names' initials, ``surname`` the folded surname (hyphenated
-    surnames joined: "sanzalonso")."""
+    surnames joined: "sanzalonso"); ``initial`` a leading initial dropped before the given name
+    ("y" in "Y. Quinn Doe")."""
 
     display: str
     given: str
@@ -166,6 +172,7 @@ class PersonName:
     surname: str
     tail: str | None = None
     notes: tuple[str, ...] = ()
+    initial: str = ""
 
     @property
     def key(self) -> str:
@@ -218,8 +225,9 @@ def parse_name(raw: str) -> PersonName:
         tokens.pop(0)
     while len(tokens) > 1 and tokens[-1] in _CREDENTIALS - {"do", "ma"}:
         tokens.pop()
+    initial = ""
     if len(tokens) >= 3 and len(tokens[0]) == 1 and len(tokens[1]) > 1:
-        tokens = tokens[1:]  # "A. Name Redacted": the given name is the second
+        initial, *tokens = tokens  # "A. Name Redacted": the given name is the second
     if not tokens:
         return PersonName(display, "", (), "", tail, notes)
     if len(tokens) == 1:
@@ -229,24 +237,49 @@ def parse_name(raw: str) -> PersonName:
     if len(mapped) == 1:
         given = mapped[0]
     middles = tuple(t[0] for t in tokens[1:-1])
-    return PersonName(display, given, middles, tokens[-1], tail, notes)
+    return PersonName(display, given, middles, tokens[-1], tail, notes, initial)
+
+
+def _fits(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
+    """Middle initials that do not contradict: the shorter list in order within the longer
+    ("Name Redacted" fits "Name Redacted")."""
+    short, long = sorted((a, b), key=len)
+    rest = iter(long)
+    return all(m in rest for m in short)
+
+
+def _prefix(a: str, b: str) -> bool:
+    """One given name a short form starting the other ("Kris" and "Kristian")."""
+    short, long = sorted((a, b), key=len)
+    return len(short) >= MIN_PREFIX and long.startswith(short)
+
+
+def _initial_form(a: PersonName, b: PersonName) -> bool:
+    """``a`` writes ``b``'s given name as a leading initial and goes by ``b``'s first middle
+    name ("Y. Quinn Doe" and "Yara Quinn Doe"), other middle initials not contradicting."""
+    return (
+        bool(a.initial and b.middles)
+        and b.given.startswith(a.initial)
+        and b.middles[0] == a.given[:1]
+        and _fits(a.middles, b.middles[1:])
+    )
 
 
 def names_agree(a: PersonName, b: PersonName) -> str | None:
     """How two parsed names agree: "same" (same surname and given name, middle initials not
     contradicting), "nickname" (they agree only through an ambiguous nickname, e.g. "Sam" and
-    "Samuel"), "middle" (same given name and surname, different middle initials), or None (a
-    different person's name; an initial alone, "J. Smith", never matches "John Smith")."""
+    "Samuel", or a short form starting the other given name, "Kris" and "Kristian"), "initial"
+    (one writes the other's given name as a leading initial: "Y. Quinn Doe" and "Yara
+    Quinn Doe"), "middle" (same given name and surname, different middle initials), or None
+    (a different person's name; an initial alone, "J. Smith", never matches "John Smith")."""
     if not a.surname or a.surname != b.surname or not a.given or not b.given:
         return None
     if a.given != b.given:
         nick = b.given in NICKNAMES.get(a.given, ()) or a.given in NICKNAMES.get(b.given, ())
-        return "nickname" if nick else None
-    short, long = sorted((a.middles, b.middles), key=len)
-    rest = iter(long)
-    if not all(m in rest for m in short):  # "Name Redacted" fits "Name Redacted"
-        return "middle"
-    return "same"
+        if nick or _prefix(a.given, b.given):
+            return "nickname"
+        return "initial" if _initial_form(a, b) or _initial_form(b, a) else None
+    return "same" if _fits(a.middles, b.middles) else "middle"
 
 
 def looks_like_name(text: str) -> bool:

@@ -1,0 +1,413 @@
+"""Retake the README screenshots from the synthetic demo site (a tool, not a test).
+
+    uv run python scripts/readme_shots.py docs/images
+
+Everything shown is invented: the ``tests/site_demo`` people (example.edu), a few stars and email
+stages seeded into a throwaway browser profile, kits and interest areas written to a temp folder.
+Nothing is read from ``local/``. Headless Chromium with its sandbox on; the clock is pinned to
+noon in Chicago on 17 Dec 2026 so deadlines and the "local time" column are stable.
+"""
+
+import json
+import sys
+import tempfile
+import threading
+from datetime import date
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT / "tests"))
+sys.path.insert(0, str(ROOT / "src"))
+
+from playwright.sync_api import sync_playwright
+from site_demo import program
+from site_fixtures import CLOCK, PROGRAM_EXTRAS, all_items, extras_for, inject
+from v6_helpers import V2_KEY, answer_locally, colour_programs, ids_of, patch_items, write
+
+from atelier.me.areas import FILE_NAME
+from atelier.models import Coverage, DeadlineKind, OppType
+from atelier.server import TrackingStore, make_server
+
+KIT = """# {title}
+
+## At a glance
+
+- **Deadline:** {note}
+{due}- **Link:** https://example.edu/{slug}.
+
+## Exactly what they ask
+
+- Name, email, class year
+- A one-page statement of interest
+
+## Submit steps
+
+1. Open https://example.edu/{slug}/apply.
+"""
+KITS = {
+    "2026-12-17-winter-travel-grant": ("Lakeshore Winter Travel Grant", "2026-12-17T23:59-06:00"),
+    "2026-12-18-quantum-summer": ("Quantum summer program", "2026-12-18T17:00-06:00"),
+    "2026-12-21-second-year-fellowship": ("Harlow Second-Year Research Fellowship", None),
+    "2027-01-10-neuro-fellowship": ("Neuroscience summer fellowship", None),
+}
+AREAS = [
+    {"name": "Robotics", "weight": 1.0, "description": "robot learning and manipulation"},
+    {"name": "Machine learning", "weight": 0.67, "description": "robustness and generalization"},
+    {"name": "Quantum sensing", "weight": 0.33, "description": "diamond defects, metrology"},
+]
+
+
+def demo_state(site_items: list) -> dict:
+    i = ids_of(site_items)
+    days = lambda n: (CLOCK.replace(day=CLOCK.day - n)).isoformat().replace("+00:00", "Z")
+    items: dict = {}
+    for n, name in enumerate(("Madoc Okafor", "Rafael Ortega", "Gotmat Sorensen", "Sofia Marchetti")):
+        items[i[name]] = {"star": True, "star_at": days(8 - n)}
+    items[i["Gotmat Sorensen"]].update(
+        level="replied", dates={"interested": days(14), "emailed": days(10), "replied": days(2)}
+    )
+    items[i["Rafael Ortega"]].update(
+        level="emailed", dates={"interested": days(12), "emailed": days(9)}
+    )
+    items[i["Madoc Okafor"]]["level"] = "interested"
+    return {"version": 2, "items": items, "manual": []}
+
+
+# Invented names for the fixture programs (only in this script's data; tests keep the originals).
+RENAMES = {
+    "Redacted Program": "Commons Inquiry Grants",
+    "Argonne summer internship": "Riverbend National Lab Summer Internship",
+    "Winter research travel grant": "Lakeshore Winter Travel Grant",
+    "Second-year research fellowship": "Harlow Second-Year Research Fellowship",
+    "Applied already award": "Marsh Undergraduate Research Award",
+    "Maybe-soon scholarship": "Fenwick Summer Scholarship",
+    "First-year friendly research program": "Prairie First-Year Research Program",
+}
+
+
+def extra_programs() -> list:
+    """More funded and travel items, so the Funded tab has several rows."""
+    return [
+        program(
+            "Midwest Conference Travel Fund",
+            OppType.FUNDING,
+            deadline=date(2027, 1, 28),
+            deadline_kind=DeadlineKind.REAL,
+            fields=("travel",),
+            paid=True,
+            score=0.6,
+        ),
+        program(
+            "Prairie Poster Symposium Travel Award",
+            OppType.FUNDING,
+            deadline=date(2027, 2, 12),
+            deadline_kind=DeadlineKind.REAL,
+            fields=("travel",),
+            paid=True,
+            score=0.5,
+        ),
+        program(
+            "Summer Housing and Research Stipend",
+            OppType.POSITION,
+            deadline=date(2027, 3, 5),
+            deadline_kind=DeadlineKind.REAL,
+            paid=True,
+            score=0.6,
+        ),
+        program(
+            "Computing Credits for Student Projects",
+            OppType.FUNDING,
+            deadline=date(2027, 2, 25),
+            deadline_kind=DeadlineKind.REAL,
+            score=0.4,
+        ),
+    ]
+
+
+def perk(kind: str, value: str | None = None, amount: str | None = None) -> dict:
+    return {
+        "kind": kind,
+        "value": value,
+        "amount": amount,
+        "provider": None,
+        "quote": "As stated on the program page.",
+        "by": "code",
+    }
+
+
+# title -> (open_score, label, reason, confidence, funded, perks, deadline_at, deadline_text)
+OPEN = "explicitly open to first-years or all class years"
+LIKELY = "the catalogue entry says first-years can apply"
+UNCLEAR = "the page does not say whether first-years can apply"
+READINGS: dict[str, tuple] = {
+    "Prairie First-Year Research Program": (
+        5,
+        "open to first-years",
+        OPEN,
+        "high",
+        False,
+        [],
+        None,
+        None,
+    ),
+    "Commons Inquiry Grants": (
+        5,
+        "open to first-years",
+        OPEN,
+        "high",
+        True,
+        [perk("stipend", amount="$6,000")],
+        "2027-02-01T23:59:00-12:00",
+        "Applications close February 1, 2027, 11:59 p.m. AoE",
+    ),
+    "Midwest Conference Travel Fund": (
+        5,
+        "open to first-years",
+        OPEN,
+        "high",
+        True,
+        [perk("travel", "full")],
+        "2027-01-28T23:59:00-06:00",
+        "Deadline: January 28, 2027, 11:59 p.m. Central Time",
+    ),
+    "Summer Undergraduate Research in Quantum": (
+        5,
+        "open to first-years",
+        OPEN,
+        "high",
+        False,
+        [],
+        None,
+        None,
+    ),
+    "Summer Housing and Research Stipend": (
+        5,
+        "open to first-years",
+        OPEN,
+        "high",
+        True,
+        [perk("housing"), perk("stipend", amount="$5,500")],
+        None,
+        None,
+    ),
+    "Neuroscience summer fellowship": (
+        4,
+        "likely open",
+        LIKELY,
+        "high",
+        True,
+        [perk("stipend", amount="$7,000")],
+        None,
+        None,
+    ),
+    "CS undergraduate research award": (
+        4,
+        "likely open",
+        LIKELY,
+        "high",
+        True,
+        [perk("grant")],
+        None,
+        None,
+    ),
+    "Prairie Poster Symposium Travel Award": (
+        4,
+        "likely open",
+        LIKELY,
+        "high",
+        True,
+        [perk("travel", "partial")],
+        None,
+        None,
+    ),
+    "Computing Credits for Student Projects": (
+        4,
+        "likely open",
+        LIKELY,
+        "high",
+        True,
+        [perk("credits", amount="$500")],
+        None,
+        None,
+    ),
+    "Fenwick Summer Scholarship": (
+        3,
+        "unclear",
+        UNCLEAR,
+        "low",
+        False,
+        [],
+        "2026-12-21T17:00:00-06:00",
+        "Closes December 21, 2026 at 5 p.m. Central Time",
+    ),
+    "Data science clinic research assistant": (3, "unclear", UNCLEAR, "low", False, [], None, None),
+    "Riverbend National Lab Summer Internship": (
+        3,
+        "unclear",
+        UNCLEAR,
+        "low",
+        False,
+        [],
+        None,
+        None,
+    ),
+    "Marsh Undergraduate Research Award": (
+        2,
+        "stretch",
+        "prefers students who already have a lab placement",
+        "high",
+        False,
+        [],
+        None,
+        None,
+    ),
+    "Lakeshore Winter Travel Grant": (
+        2,
+        "stretch",
+        "prefers upper-year students",
+        "high",
+        True,
+        [perk("travel", "full")],
+        "2026-12-21T23:59:00-12:00",
+        "Due December 21, 2026, 11:59 p.m. AoE",
+    ),
+    "Harlow Second-Year Research Fellowship": (
+        1,
+        "not open",
+        "only second- to fourth-year students can apply",
+        "high",
+        False,
+        [],
+        None,
+        None,
+    ),
+}
+
+
+def rename_and_read(rows: list[dict]) -> None:
+    """Give the fixture programs invented names and page readings (``assessment``) in the shape
+    the pipeline writes."""
+    for row in rows:
+        row["title"] = RENAMES.get(row["title"], row["title"])
+        r = READINGS.get(row["title"])
+        if not r or row.get("type") == "lab":
+            continue
+        score, label, reason, conf, funded, perks, at, text = r
+        row["assessment"] = {
+            "citizenship": None,
+            "citizenship_quote": None,
+            "confidence": conf,
+            "deadline_at": at,
+            "deadline_note": "time of day stated on the page" if at else None,
+            "deadline_text": text,
+            "funded": funded,
+            "open_by": "catalogue",
+            "open_label": label,
+            "open_quote": None,
+            "open_reason": reason,
+            "open_score": score,
+            "perks": perks,
+            "provenance": "page",
+            "source_url": None,
+            "unreadable": None,
+        }
+
+
+def one_liners(rows: list[dict]) -> None:
+    """The people table's "what they work on" column reads the AI one-liner; write a short
+    invented one from each profile's tags."""
+    for row in rows:
+        prof = row.get("profile")
+        if isinstance(prof, dict) and prof.get("tags"):
+            tags = [str(t).lower() for t in prof["tags"][:3]]
+            prof["one_liner"] = "Work on " + ", ".join(tags)
+            prof["one_liner_key"] = "demo"
+
+
+def main(out_dir: Path) -> None:
+    out_dir.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        site = root / "site"
+        items = all_items() + colour_programs() + extra_programs()
+        write(
+            site,
+            items,
+            coverage=[Coverage("Physics", "https://physics.example.edu/people", "ok", 70, "")],
+            fit={"interests": [], "exclusions": []},
+        )
+        inject(site, extras_for(), PROGRAM_EXTRAS)
+        patch_items(site, one_liners)
+        patch_items(site, rename_and_read)
+        local = root / "local"
+        kits = local / "applications"
+        kits.mkdir(parents=True)
+        for slug, (title, due) in KITS.items():
+            line = f"- **Due:** {due} (the kit's own words)\n" if due else ""
+            text = KIT.format(title=title, slug=slug, note=slug[:10], due=line)
+            (kits / f"{slug}.md").write_text(text, encoding="utf-8")
+        weights = local / FILE_NAME
+        weights.write_text(json.dumps({"areas": AREAS}), encoding="utf-8")
+        srv = make_server(
+            site,
+            TrackingStore(local / "tracking.json", backups=local / "backups"),
+            port=0,
+            kits_dir=kits,
+            weights_path=weights,
+        )
+        threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True).start()
+        url = f"http://127.0.0.1:{srv.server_address[1]}/"
+        state = json.dumps(json.dumps(demo_state(items)))
+        with sync_playwright() as pw:
+            browser = pw.chromium.launch(headless=True, chromium_sandbox=True)
+
+            def shot(
+                name: str, tab: str, scheme: str = "light", keys: tuple[str, ...] = ()
+            ) -> None:
+                ctx = browser.new_context(
+                    viewport={"width": 1440, "height": 900},
+                    color_scheme=scheme,
+                    reduced_motion="reduce",
+                    timezone_id="America/Chicago",
+                )
+                ctx.route(
+                    "**/*",
+                    lambda r: (
+                        r.continue_()
+                        if r.request.url.startswith(("file:", "http://127.0.0.1"))
+                        else answer_locally(r)
+                    ),
+                )
+                ctx.add_init_script(
+                    f"if (!localStorage.getItem('{V2_KEY}')) localStorage.setItem('{V2_KEY}', {state});"
+                    "localStorage.setItem('atelier.notice.x-stars.v1', 'seen');"
+                    "localStorage.setItem('atelier.notice.keys.v2', 'seen');"
+                )
+                page = ctx.new_page()
+                page.on("pageerror", lambda e: print("PAGE ERROR", e))
+                page.clock.set_fixed_time(CLOCK)
+                page.goto(url)
+                page.wait_for_selector(".panel:not([hidden])")
+                page.evaluate(f"location.hash = '#{tab}'")
+                page.wait_for_timeout(900)
+                for k in keys:
+                    page.keyboard.press(k)
+                    page.wait_for_timeout(150)
+                page.wait_for_timeout(300)
+                page.screenshot(path=str(out_dir / name))
+                ctx.close()
+
+            shot("people.png", "people", keys=("ArrowDown", "ArrowDown"))
+            shot("people-detail.png", "people", keys=("ArrowDown", "ArrowDown", "Enter"))
+            shot("email-list.png", "email")
+            shot("opportunities.png", "deadlines", keys=("ArrowDown", "ArrowDown"))
+            shot("funded.png", "deadlines", keys=("}",))
+            shot("todo.png", "todo", keys=("ArrowDown",))
+            shot("settings.png", "settings", keys=("ArrowDown",))
+            shot("dark.png", "people", scheme="dark", keys=("ArrowDown", "ArrowDown"))
+            browser.close()
+        srv.shutdown()
+
+
+if __name__ == "__main__":
+    main(Path(sys.argv[1]))

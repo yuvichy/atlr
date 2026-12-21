@@ -1,8 +1,14 @@
 """Whole-list tidying before the site (audit of site/data.json, 2026-12-21).
 
-``tidy`` runs once carried and added items have joined this run's: gatherings that a feed typed
-as positions become events (``retype_gatherings``), then repeats are folded
-(``normalize_repeats.fold_repeats``).
+``tidy`` runs once carried and added items have joined this run's: junk is dropped
+(``is_junk``), gatherings that a feed typed as positions become events
+(``retype_gatherings``), then repeats are folded (``normalize_repeats.fold_repeats``).
+
+Junk (``is_junk``; labs are never junk, ``people_dedupe`` owns them) is narrow on purpose, like
+``discovery._LIST_TITLE``: a page that lists other opportunities (a title starting "List of",
+naming a job, jobs, opportunities or career board, or a talent directory to submit a profile
+to), and a hackathon whose title is a test ("hacks test") or a single lowercase word without
+"hack" or "jam" in it ("plus", "evensonarisnord": Devpost drafts left public).
 
 A gathering (``is_gathering``) is a page on an event platform (``EVENT_HOSTS``: Luma, Partiful,
 Eventbrite, Meetup) or a title that names one: a webinar, an info session, a title starting
@@ -29,6 +35,29 @@ _GATHERING_TITLE = re.compile(
     r"\bwebinars?\b|\binfo(?:rmation)?\s+sessions?\b|^meetups?\b|(?<!\bopen\s)\bcalls?\s*$",
     re.IGNORECASE,
 )
+
+_LIST_PAGE = re.compile(
+    r"^(?:an?\s+)?list\s+of\b|\b(?:jobs?|opportunit(?:y|ies)|careers?)\s+boards?\b"
+    r"|\btalent\s+directory\b",
+    re.IGNORECASE,
+)
+_TEST_TITLE = re.compile(r"\btest(?:ing)?\b", re.IGNORECASE)
+_PLACEHOLDER = re.compile(r"[a-z]+")
+_NAMED = re.compile(r"hack|jam")
+
+
+def is_junk(item: Opportunity) -> bool:
+    """Whether the item is a listing page or a test or placeholder hackathon (see the module
+    docstring)."""
+    if item.type is OppType.LAB:
+        return False
+    title = item.title.strip()
+    if _LIST_PAGE.search(title):
+        return True
+    if item.opp_type != "hackathon":
+        return False
+    placeholder = _PLACEHOLDER.fullmatch(title) and not _NAMED.search(title)
+    return bool(_TEST_TITLE.search(title) or placeholder)
 
 
 def _host(url: str) -> str:
@@ -65,4 +94,5 @@ def tidy(
     items: list[Opportunity], *, today: date, listing_urls: Iterable[str] = ()
 ) -> list[Opportunity]:
     """``items`` tidied for the site (see the module docstring)."""
-    return fold_repeats(retype_gatherings(items), today=today, listing_urls=listing_urls)
+    kept = [item for item in items if not is_junk(item)]
+    return fold_repeats(retype_gatherings(kept), today=today, listing_urls=listing_urls)

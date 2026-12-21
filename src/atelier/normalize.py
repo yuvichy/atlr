@@ -291,6 +291,22 @@ def title_key(title: str) -> str | None:
 
 
 _GLOBAL_TITLE_WORDS = 4
+_NSF_AWARD = re.compile(r"[?&]AWD_ID=(\d+)", re.IGNORECASE)
+
+
+def _institution(item: Opportunity) -> frozenset[str]:
+    return frozenset(title_words(item.organisation or ""))
+
+
+def _award_ids(item: Opportunity) -> frozenset[str]:
+    return frozenset(m for u in item.source_urls for m in _NSF_AWARD.findall(u))
+
+
+def _different_institutions(a: set[frozenset[str]], b: set[frozenset[str]]) -> bool:
+    """Whether two groups are known to be at different institutions: each names one and no name
+    of one is contained in a name of the other ("University of California-Los Angeles" and
+    "Harbor State University-South" are two sites with one program title)."""
+    return bool(a and b) and not any(x <= y or y <= x for x in a for y in b)
 
 
 def _title_keys(item: Opportunity) -> set[str]:
@@ -374,15 +390,29 @@ def merge_duplicates(
             TITLE_DEADLINE_DAYS
         )
 
+    # Per root: the institutions and NSF award ids of the group. Two programs with one title
+    # (every NSF REU site is "REU Site: ...") are one only if they may be at one institution
+    # and under one award; a shared URL is still proof enough.
+    orgs = [{o} if (o := _institution(item)) else set() for item in merged]
+    awards = [set(_award_ids(item)) for item in merged]
+
     def unite(i: int, j: int, *, by_title: bool = False) -> None:
         ri, rj = find(i), find(j)  # equal roots fall through harmlessly
         if dates[ri] and dates[rj] and dates[ri] != dates[rj]:
             return
+        if by_title and ri != rj:
+            if _different_institutions(orgs[ri], orgs[rj]):
+                return
+            renewal = bool(orgs[ri] & orgs[rj])  # same institution, new award number
+            if awards[ri] and awards[rj] and not awards[ri] & awards[rj] and not renewal:
+                return
         if by_title and ri != rj and far_apart(deadlines[ri], deadlines[rj]):
             return
         root, child = min(ri, rj), max(ri, rj)
         parent[child] = root
         deadlines[root] |= deadlines[child]
+        orgs[root] |= orgs[child]
+        awards[root] |= awards[child]
         dates[root] |= dates[child]
 
     owners: dict[str, list[int]] = {}

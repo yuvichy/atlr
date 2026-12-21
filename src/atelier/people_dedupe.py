@@ -8,30 +8,44 @@ list and folds records of one person together.
 
 Matching (never on a name alone):
 
-* the *key* is ``person_key``: ``normalized_name`` (accents, titles, degrees, parentheses and
-  middle initials ignored) with a leading initial dropped when a full given name follows
-  ("A. Name Redacted (Quarry)" -> "Name Redacted"). Only records with the same non-empty key are
-  compared; "J. Smith" never matches "John Smith".
-* two same-key records are the same person only with a *strong signal*: the same email (or the
-  same local part on two uchicago.edu addresses, as departments alias one address), the same
-  per-person profile, lab or contact page (a directory's listing page never counts: a name-only
-  entry gets it as its source URL), a shared OpenAlex author URL, or a shared work title.
-  Shared topics alone never merge two records; they are only noted in the report
-  (``MIN_SHARED_FIELDS`` topics that are not broad: "machine learning", "statistics", ...).
-* a *conflict* vetoes the merge: emails that do not match, or both records listed on one
-  directory (the same source) unless they carry the same profile link (a directory listing the
-  name twice means two people). A group whose members would be joined through a third record
-  but conflict with each other is not merged at all.
+* names are parsed by ``atelier.person_names``: credentials, parenthetical notes and " - topic"
+  tails dropped, accents folded, a small nickname map ("Nati" -> "Nathan"), middle initials
+  compatible when one list fits in the other. Records are compared only when surname and given
+  name agree; "J. Smith" never matches "John Smith". Lab rows ("Yevrandt Laboratory (Name Redacted)", "Name Redacted Lab") are compared under their PI's name.
+* a *concrete identifier* joins two records of one name: the same email (or the same local part
+  on two uchicago.edu addresses, as departments alias one address), the same OpenAlex author,
+  the same per-person profile, lab or contact page (a directory's listing page never counts: a
+  name-only entry gets it as its source URL), or a shared work title.
+* *context* joins two UChicago records (at least one read off a roster) of an uncommon name
+  (``PersonName.common``: "Wenxi Tsai", "Name Redacted" never join on context): one profile path on
+  two UChicago hosts, rosters in one department family (``FAMILIES``: CS, Statistics and TTIC;
+  Physics, JFI and PME), or an interdisciplinary roster (Neubauer Collegium, DSI) or a
+  department-less record (NIH RePORTER, OpenAlex with a UChicago affiliation) listing someone
+  on a department roster. Rosters in different families never join on context, nor do home
+  departments in different families without a shared topic, an ambiguous nickname ("Sam" and
+  "Samuel") or different middle initials. Shared topics alone never merge two records; they
+  are only noted in the report.
+* a *conflict* vetoes the merge: emails that do not match (group mailboxes are nobody's own),
+  or both records listed on one directory (the same source) unless they carry the same profile
+  link (a directory listing the name twice means two people). A group whose members would be
+  joined through a third record but conflict with each other is not merged at all; context
+  joins two groups only when no member of one conflicts with a member of the other.
+* a lab row named only for a surname ("Redacted Lab") folds into the one person of that surname
+  in its department family or with its lab page; with several or none it stays a lab row.
 
 Pairs with the same key that are not merged are returned as ``ambiguous`` in the report
 (``data/people_ambiguous.json``) so they can be checked by hand.
 
-The merged record is the *survivor*: the record whose id was in the previous run (so the person
-never re-keys), else a directory record, else the first. Departments, topics, works, source
-URLs and sources are unioned; blanks (email, contact page, contacts, faculty status, research
-signal, enrichment) are filled from the others; the others' ids, former ids and merged ids
-become the survivor's ``merged_ids``, so stars, notes and statuses saved under them follow
-(a not-for-me on a merged id never hides the person: see ``Opportunity.merged_ids``).
+The merged record is the *survivor*: a person's own row over a lab row, then the record whose
+id was in the previous run (so the person never re-keys), else a directory record, else the
+first. Departments, topics, works, source URLs and sources are unioned; the profile and lab
+crawl come from the best-evidenced record (most text, a verified lab) and the longest match
+reason is kept; blanks (email, contact page, contacts, faculty status, research signal,
+enrichment) are filled from the others; the others' ids, former ids and merged ids become the
+survivor's ``merged_ids``, so stars, notes and statuses saved under them follow (a not-for-me on
+a merged id never hides the person: see ``Opportunity.merged_ids``). People's rows show the
+cleaned display name; a dash tail becomes a topic. ``Merge.rules`` names the rules that joined
+each group.
 """
 
 import re

@@ -93,7 +93,10 @@ COMMON_SURNAMES = frozenset(
         "lee", "kim", "park", "choi", "jung", "jeong", "kang", "cho", "yoon", "jang", "lim",
         "shin", "oh", "seo", "kwon", "hwang", "ahn", "nguyen", "tran", "le", "pham",
         "hoang", "vu", "phan", "patel", "shah", "singh", "kumar", "gupta", "sharma", "khan",
-        "ali", "ahmed", "rao", "reddy", "das", "chowdhury",
+        "ali", "ahmed", "rao", "reddy", "das", "chowdhury", "chang", "hsu", "tsai", "lai",
+        "kuo", "chou", "chiang", "cheung", "leung", "lau", "ho", "ng", "tan", "chow", "yeung",
+        "tse", "iyer", "nair", "joshi", "mehta", "jain", "agarwal", "ito", "sato", "suzuki",
+        "tanaka", "watanabe", "yamamoto", "nakamura", "kobayashi",
     }
 )  # fmt: skip
 COMMON_WESTERN_SURNAMES = frozenset(

@@ -209,11 +209,14 @@ html.in-mac-app .side-head { padding-top: 34px; }
   display: flex; align-items: center; gap: 1ch; width: 100%; height: 26px; padding: 0 10px 0 14px;
   border: 0; background: none; cursor: pointer; font-size: 12px; text-align: left; white-space: nowrap;
 }
+/* v19: a long title takes a second line before its ellipsis (26px one line, 42px two); app.js
+   adds rows while they fit, so the column still shows only whole rows */
+.due-row { height: auto; min-height: 26px; align-items: flex-start; padding-top: 5px; padding-bottom: 5px; line-height: 16px; white-space: normal; }
 .due-row { color: var(--ink-2); }
 .due-more { color: var(--ink-3); }
 .due-when { flex: 0 0 5ch; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .due-when.urgent { color: var(--red); }
-.due-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.due-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .due-row:focus-visible, .due-more:focus-visible { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); color: var(--ink); }
 /* v18 QA: the "Closing this week" label under Due soon keeps the 26px row (app.js counts whole
    rows) but sets its words on the row's foot, so it reads as a new group, not one more row */
@@ -245,6 +248,10 @@ html.in-mac-app .side-head { padding-top: 34px; }
 .disk-note { color: var(--red); }
 .toolbar { display: flex; align-items: center; gap: 0 24px; height: 40px; white-space: nowrap; min-width: 0; }
 .bar-right { margin-left: auto; display: inline-flex; align-items: center; gap: 2ch; flex: 0 0 auto; }
+/* v19 QA: To do and Applications have no toolbar row: its one control ("⋯") ends the tab row and
+   the row folds to nothing (the sr-only title stays in it for screen readers) */
+.toolbar.slim { height: 0; overflow: hidden; }
+.subtabs > .bar-right { align-self: center; }
 .more { padding: 2px 6px; font-size: 15px; line-height: 1; color: var(--ink-2); }
 .search { display: inline-flex; align-items: baseline; gap: 1ch; flex: 0 0 auto; }
 .search input { width: 29ch; background: transparent; border: 0; border-bottom: 1px solid var(--faint); padding: 2px 2px; text-overflow: ellipsis; }
@@ -953,7 +960,6 @@ td.ug, th.h-ug { padding-left: 8px; padding-right: 0; white-space: nowrap; }
 .wk-line { margin: 0; display: flex; gap: 0 18px; line-height: 22px; }
 .wk-label { color: var(--ink-3); flex: none; }
 .wk-items { display: flex; flex-wrap: wrap; gap: 0 18px; min-width: 0; }
-.wk-missed .wk-item { color: var(--ink-3); }
 
 /* v19 Opportunities: "open" to a first-year, "5 open" … "1 no"; 5 is good news (green), "?" dim */
 td.open { color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }

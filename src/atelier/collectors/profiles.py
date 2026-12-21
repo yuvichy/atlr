@@ -16,10 +16,18 @@ strict eligibility rule. Its answer is data only and is checked before anything 
   page whose host is the person's faculty-page host, the ``lab_url`` host, or ``uchicago.edu``
   (any subdomain); otherwise it is dropped unfetched, so another lab's words, refusal or rule
   are never pinned on this person.
-* ``undergrad_policy`` is "welcomes" or "no" only when the model gave that label and the quote
-  verified; a verified quote with any other label is kept with "not_mentioned" (the site shows
-  any present ``undergrad_quote`` as "mentions undergrads"). No verified quote: no quote and
-  "not_mentioned".
+* ``undergrad_policy`` needs a verified quote (none: no quote and "not_mentioned"), and a
+  deterministic gate checks the model's label against the quote's words (``undergrad_policy``):
+  "no" only with the model's "no"; "past" for a quote dated before the current academic year
+  (``quote_year``, the latest year written in it) or about former members; "welcomes" only
+  with the model's "welcomes" and invitation wording ("welcome", "looking for", "reach out",
+  "apply"...); the model's "welcomes" on a roster or bio line ("Undergraduate Students")
+  becomes "has"; any other verified quote keeps "not_mentioned" (the site shows it as
+  "mentions undergrads").
+* Summary sentences that say the person left UChicago ("joined Example University", "now at",
+  "left UChicago") without a cited URL are taken out of ``summary`` into ``departure_claim``
+  (the status check and a reviewer can still read them; the page does not state them as
+  fact). Cached profiles are cleaned the same way when loaded.
 * ``title`` (the person's academic title) and each of ``awards`` (at most ``MAX_AWARDS``,
   de-duplicated) are quotes with a URL, verified and host-ruled exactly like ``own_words``;
   an unverifiable one is dropped (prestige then shows "no data" for it).
@@ -34,6 +42,10 @@ strict eligibility rule. Its answer is data only and is checked before anything 
   de-duplicated and capped at ``MAX_TAGS``. Tags are unioned into the item's ``fields`` so
   ranking uses them.
 
+Budget order: people the user's fit rating puts highest go first (``fits``: 5, 4, 3, then the
+unrated, then 2 and 1), and within each tier never-profiled people (and stubs) before
+re-checks, units taking turns (``_fair_order``).
+
 Batches are independent: one runner call per ``batch_size`` people, each person carried with
 its item id, and an answer object counts only if its id was requested in that batch and not
 already answered. Prompts carry each person's id, name, departments and public faculty-page
@@ -42,8 +54,9 @@ citizenship, pay, exclusions or any other personal detail.
 """
 
 import json
+import re
 import unicodedata
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import date
 from pathlib import Path
@@ -114,7 +127,7 @@ def load_profiles(path: Path, *, warnings: list[str], today: date | None = None)
             profile = profile_from_json(value)
             if profile is None:
                 raise TypeError("profile is null")
-            cache[key] = profile
+            cache[key] = _cleaned(profile, when)
         return cache
     except (KeyError, ValueError, TypeError):
         back_up_corrupt(path, when, warnings)
@@ -125,6 +138,103 @@ def save_profiles(path: Path, cache: ProfileCache) -> None:
     """Atomically write the cache (temp file, fsync, ``os.replace``)."""
     payload = {k: profile_to_json(cache[k]) for k in sorted(cache)}
     atomic_write_json(path, {"version": STATE_VERSION, "profiles": payload})
+
+
+# ---- undergrad gate and departure claims (people audit) -----------------------------------
+
+_YEAR = re.compile(r"\b(19[5-9]\d|20\d\d)\b")
+_INVITE = re.compile(
+    r"\b(?:welcom\w*|accepting|(?:we|i)\s+(?:\w+\s+)?(?:accept|take|recruit|hire)\b|"
+    r"hiring|recruit\w*|take on|looking for|seeking|openings?|open positions?|"
+    r"positions?\b[^.]{0,40}\b(?:available|open|offered)|spots?\b|internships?|"
+    r"opportunit\w*|reach out|contact|e-?mail|send|please|interested|encourage\w*|apply|"
+    r"join (?:the|our|us)\b|funds? available|check with)",
+    re.IGNORECASE,
+)
+# "Welcome Pat to the lab!" announces a new member: that is a roster line, not an invitation.
+_ANNOUNCE = re.compile(
+    r"\bwelcome\s+to\s+our\s+new\b[^.!?]*"
+    r"|\bwelcome\s+(?!to\b)(?!(?:motivated |interested |all |any )?(?:undergrad|students?\b|graduate|"
+    r"applicants))[^.!?]{0,60}?\bto\s+(?:join\s+)?(?:the|our)\s+(?:lab|group|team)\b[^.!?]*"
+    r"|\bwelcomes?\s+(?:two|three|four|five|\d+)\s+(?:new\s+)?(?:undergrad|student)[^.!?]*",
+    re.IGNORECASE,
+)
+_ELSEWHERE = re.compile(r"\bnon-?\s?uchicago\b", re.IGNORECASE)
+_PAST = re.compile(
+    r"\b(?:former|formerly|alumn\w*|previous(?:ly)?|past (?:undergrad\w*|members?)|"
+    r"graduated|completed (?:my|her|his|their) undergraduate|was an? (?:\w+ )?undergrad)",
+    re.IGNORECASE,
+)
+_DEPARTURE = re.compile(
+    r"\b(?:left|leaving|departed)\s+(?:UChicago|the University of Chicago|Chicago)\b"
+    r"|\b(?:now|currently)\s+(?:at|with)\s+[A-Z]"
+    r"|\b(?:moved|moving|relocated)\s+(?:(?:his|her|their|the) lab\s+)?to\s+"
+    r"(?:a\s+\w+\s+at\s+)?[A-Z]"
+    r"|\b(?:joined|join|joining)\s+(?:the\s+)?(?:[A-Z][\w.&'-]*\s+){0,4}"
+    r"(?:University|Institute|College|Laborator\w*)\b"
+    r"|\blab is now (?:at|in)\b"
+)
+_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(])")
+
+
+def academic_year_start(today: date) -> int:
+    """The calendar year the current academic year began in (it starts in September)."""
+    return today.year if today.month >= 9 else today.year - 1
+
+
+def undergrad_policy(quote: str, label: object, today: date) -> tuple[UndergradPolicy, int | None]:
+    """The gated policy for a verified undergrad ``quote`` the model labelled ``label``, and
+    the quote's latest year (see the module docstring)."""
+    years = [int(y) for y in _YEAR.findall(quote)]
+    year = max(years) if years else None
+    if label == "no":
+        return "no", year
+    # an intake only for students from elsewhere invites no UChicago undergraduate
+    invites = bool(_INVITE.search(_ANNOUNCE.sub(" ", quote))) and not _ELSEWHERE.search(quote)
+    if (year is not None and year < academic_year_start(today)) or (
+        _PAST.search(quote) and not invites
+    ):
+        return "past", year
+    if label == "welcomes":
+        return ("welcomes" if invites else "has"), year
+    return "not_mentioned", year
+
+
+def split_departure(summary: str | None) -> tuple[str | None, str | None]:
+    """(summary without uncited departure sentences, those sentences) ; a sentence with an
+    http(s) URL is cited and stays."""
+    if not summary:
+        return summary, None
+    kept: list[str] = []
+    claims: list[str] = []
+    for sentence in _SENTENCE.split(summary):
+        cited = "http://" in sentence or "https://" in sentence
+        (claims if _DEPARTURE.search(sentence) and not cited else kept).append(sentence)
+    if not claims:
+        return summary, None
+    return (" ".join(kept) or None), " ".join(claims)
+
+
+def _cleaned(profile: LabProfile, today: date) -> LabProfile:
+    """A cached profile with uncited departure sentences moved out of its summary, its
+    undergrad label gated again (``undergrad_policy``; a gated "has" or "past" came from the
+    model's "welcomes") and a legacy sentinel-dated stub dated ``today``."""
+    summary, claim = split_departure(profile.summary)
+    if claim is not None:
+        joined = " ".join(c for c in (profile.departure_claim, claim) if c)
+        profile = replace(profile, summary=summary, departure_claim=joined)
+    if profile.stub and profile.checked == LEGACY_STUB_CHECKED:
+        profile = replace(profile, checked=today)
+    if profile.undergrad_quote:
+        label = "welcomes" if profile.undergrad_policy in ("has", "past") else None
+        policy, year = undergrad_policy(
+            profile.undergrad_quote, label or profile.undergrad_policy, today
+        )
+        profile = replace(profile, undergrad_policy=policy, quote_year=year)
+    return profile
+
+
+LEGACY_STUB_CHECKED = date(2000, 1, 1)
 
 
 # ---- text helpers -------------------------------------------------------------------------
@@ -467,11 +577,13 @@ def _build(obj: dict[str, Any], item: Opportunity, today: date, pages: _Pages) -
     strict = pages.verified(obj.get("strict_rule_quote"), obj.get("strict_rule_url"), own_hosts)
     title = pages.verified(obj.get("title_quote"), obj.get("title_url"), own_hosts)
     final: UndergradPolicy = "not_mentioned"
-    if undergrad is not None and label in ("welcomes", "no"):
-        final = "no" if label == "no" else "welcomes"
+    year: int | None = None
+    if undergrad is not None:
+        final, year = undergrad_policy(undergrad[0], label, today)
+    summary, claim = split_departure(_display(obj.get("summary"), MAX_SUMMARY))
     return LabProfile(
         lab_url=lab_url,
-        summary=_display(obj.get("summary"), MAX_SUMMARY),
+        summary=summary,
         own_words=own[0] if own else None,
         own_words_url=own[1] if own else None,
         tags=_tags(obj.get("tags")),
@@ -484,6 +596,8 @@ def _build(obj: dict[str, Any], item: Opportunity, today: date, pages: _Pages) -
         email=_email(obj, item, lab_url, pages),
         title=Quote(*title) if title else None,
         awards=_awards(obj.get("awards"), pages, own_hosts),
+        quote_year=year,
+        departure_claim=claim,
     )
 
 
@@ -565,15 +679,45 @@ def _round_robin(people: Iterable[Opportunity]) -> list[Opportunity]:
 
 
 def _fair_order(due: Iterable[Opportunity], cache: ProfileCache) -> list[Opportunity]:
-    """Budget order: every never-profiled person before any re-check of a stale profile, and
-    within each group the units share the budget round-robin. Without this, a few large matched
-    departments re-checking their stale profiles would take the whole budget every run, and the
-    people whose department alone does not match (Psychology, Philosophy, PME...) would stay
-    unprofiled, at the no-match score, indefinitely."""
+    """Budget order: every never-profiled person (or stub) before any re-check of a stale
+    profile, and within each group the units share the budget round-robin. Without this, a
+    few large matched departments re-checking their stale profiles would take the whole budget
+    every run, and the people whose department alone does not match (Psychology, Philosophy,
+    PME...) would stay unprofiled, at the no-match score, indefinitely."""
     due = list(due)
-    never = [i for i in due if i.id not in cache]
-    again = [i for i in due if i.id in cache]
+    never = [i for i in due if i.id not in cache or cache[i.id].stub]
+    again = [i for i in due if i.id in cache and not cache[i.id].stub]
     return _round_robin(never) + _round_robin(again)
+
+
+# Fit tiers in budget order: the best-rated first, the unrated (None) before the poor fits.
+FIT_TIERS: tuple[int | None, ...] = (5, 4, 3, None, 2, 1)
+
+
+def fits_from_evidence(evidence: Mapping[str, Mapping[str, object]]) -> dict[str, int]:
+    """``{person id: fit}`` from the exported evidence ratings (``me.ratings.export_evidence``);
+    entries without a whole-number fit are left out."""
+    return {
+        pid: fit
+        for pid, entry in evidence.items()
+        if isinstance(fit := entry.get("fit"), int) and not isinstance(fit, bool)
+    }
+
+
+def _fit_of(item: Opportunity, fits: Mapping[str, int]) -> int | None:
+    found = [fits[i] for i in (item.id, *item.merged_ids, *item.former_ids) if i in fits]
+    return max(found) if found else None
+
+
+def _budget_order(
+    due: Iterable[Opportunity], cache: ProfileCache, fits: Mapping[str, int]
+) -> list[Opportunity]:
+    """``_fair_order`` inside each fit tier (``FIT_TIERS``), best tier first."""
+    tiers: dict[int | None, list[Opportunity]] = {t: [] for t in FIT_TIERS}
+    for item in due:
+        fit = _fit_of(item, fits)
+        tiers[fit if fit in tiers else None].append(item)
+    return [i for t in FIT_TIERS for i in _fair_order(tiers[t], cache)]
 
 
 def profile_people(
@@ -588,14 +732,16 @@ def profile_people(
     max_age_days: int = 60,
     batch_size: int = 3,
     blocked_hosts: frozenset[str] = frozenset(),
+    fits: Mapping[str, int] | None = None,
     warnings: list[str],
 ) -> tuple[list[Opportunity], ProfileCache]:
     """Attach deep profiles to LAB items; return the items (same order) and the updated cache.
 
     A cached profile younger than ``max_age_days`` is attached without a runner call (one
-    dated in the future counts as stale). Of the
-    other people, at most ``budget`` (people, not batches) are profiled in ``_fair_order``
-    (never-profiled people first, units taking turns, highest score first inside a unit),
+    dated in the future counts as stale; a stub is always due). Of the
+    other people, at most ``budget`` (people, not batches) are profiled in ``_budget_order``
+    (``fits``, the user's fit ratings by person id, best tier first; then never-profiled people
+    first, units taking turns, highest score first inside a unit),
     ``batch_size`` per runner call; the rest keep any older cached profile (or
     none) and are counted in one warning. ``profile`` supplies the interest topics for the
     prompt (only its include fields and OpenAlex topics are used). ``fetch`` reads pages for
@@ -614,11 +760,12 @@ def profile_people(
         cached = cache.get(item.id)
         if (
             cached is None
+            or cached.stub
             or cached.checked > today
             or (today - cached.checked).days >= max_age_days
         ):
             due[item.id] = item
-    ordered = _fair_order(due.values(), cache)
+    ordered = _budget_order(due.values(), cache, fits or {})
     chosen = ordered[: max(budget, 0)]
     if len(ordered) > len(chosen):
         warnings.append(BACKFILL_WARNING.format(n=len(ordered) - len(chosen)))

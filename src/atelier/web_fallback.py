@@ -51,6 +51,7 @@ WEB_PROVENANCE = "web-fetch (Claude)"
 RESEARCH_PROVENANCE = "deep research"
 STANDING = "a current first-year undergraduate at a US university"
 MAX_PROMPT_ITEMS = 40
+MAX_IMPORT_BYTES = 2 * 1024 * 1024  # a deep-research answer file larger than this is refused
 
 _SCHEMA = """Return ONLY one JSON object, with no prose before or after it:
 {"official_url": "https://..." (the page you actually read) or null,
@@ -311,7 +312,9 @@ def import_research(
     """``readings`` plus the deep-research answers in the TOML file at ``path``. Only items whose
     current reading is unreadable (the ones ``--unreadable`` lists) take an answer; a block for
     any other id, or one with nothing usable, is skipped with a warning. Raises ValueError for a
-    file that is not TOML."""
+    file that is not TOML or is larger than ``MAX_IMPORT_BYTES``."""
+    if path.stat().st_size > MAX_IMPORT_BYTES:
+        raise ValueError(f"{path.name} is too large (over {MAX_IMPORT_BYTES // 1024 // 1024} MB)")
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:

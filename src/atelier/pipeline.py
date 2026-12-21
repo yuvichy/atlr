@@ -2476,18 +2476,18 @@ def unreadable_report(paths: Paths, today: date) -> tuple[str, int]:
 def run_import_research(paths: Paths, env: Env, source: Path) -> tuple[Path, int]:
     """``atelier confirm --import-research FILE``: fold the deep-research TOML answers into the
     readings (provenance "deep research"), then regenerate the site; (index, readings added).
-    Raises ValueError for a file that is not TOML."""
+    The load, merge and save run under the run lock (a ``confirm`` run cannot interleave).
+    Raises ValueError for a file that is not TOML or is too large."""
     warnings: list[str] = []
     today = env.today
-    items = load_state(paths.state, today=today, warnings=warnings)
-    before = load_readings(paths.readings, today=today, warnings=warnings)
-    after = import_research(source, items, before, today, warnings=warnings)
-    added = sum(1 for k, v in after.items() if before.get(k) is not v)
-    for w in warnings:
-        env.log(f"warning: {w}")
-    save_readings(paths.readings, after)
     with run_lock(paths.lock, holder="confirm"):
-        items = load_state(paths.state, today=today, warnings=[])
+        items = load_state(paths.state, today=today, warnings=warnings)
+        before = load_readings(paths.readings, today=today, warnings=warnings)
+        after = import_research(source, items, before, today, warnings=warnings)
+        added = sum(1 for k, v in after.items() if before.get(k) is not v)
+        for w in warnings:
+            env.log(f"warning: {w}")
+        save_readings(paths.readings, after)
         index, _ = regenerate_site(paths, items, [], today=today, now=env.now)
     return index, added
 

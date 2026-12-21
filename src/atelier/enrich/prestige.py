@@ -9,7 +9,10 @@ data, times its weight:
 * pct(v) = (number of people with data whose value is <= v) / (number of people with data),
   except that a value of 0 (no citations, no grants, no awards) scores 0. The top value is
   1.0 (100th pct).
-* citations and h-index: OpenAlex (``extras.citations`` / ``extras.h_index``).
+* citations and h-index: OpenAlex (``extras.citations`` / ``extras.h_index``). A profile
+  flagged ``extras.large_collab`` (publishes like a detector collaboration: thousands of
+  author-list papers) contributes 0 for both and is left out of their populations, so an
+  author-list h-index of 200 never outranks first-author impact (the value is still shown).
 * active grant total: the sum of the NSF/NIH amounts in ``extras.grants`` (unknown amounts
   count 0); people have data when the grant APIs answered for them (``grants_checked``) or a
   grant was found.
@@ -68,6 +71,7 @@ PROGRAM_WEIGHTS: tuple[tuple[str, float], ...] = (
 TITLE_VALUES = {"full": 1.0, "associate": 0.6, "assistant": 0.3, "other": 0.0}
 SCOPE_VALUES = {"national": 1.0, "campus": 0.4}
 NO_DATA = "no data"
+LARGE_COLLAB = "large-collaboration author lists; not counted"
 PROGRAM_TYPES = (OppType.FUNDING, OppType.POSITION)
 
 _OTHER_TITLE = re.compile(
@@ -222,8 +226,9 @@ def _professors(items: list[Opportunity]) -> dict[int, Enrichment]:
     def has_grants(e: Enrichment) -> bool:
         return e.grants_checked or bool(e.grants)
 
-    cites = [e.citations for e in facts.values() if e.citations is not None]
-    hs = [e.h_index for e in facts.values() if e.h_index is not None]
+    solo = [e for e in facts.values() if not e.large_collab]
+    cites = [e.citations for e in solo if e.citations is not None]
+    hs = [e.h_index for e in solo if e.h_index is not None]
     totals = [grant_total(e) for e in facts.values() if has_grants(e)]
     awards = [len(prof.awards) for i in facts if (prof := items[i].profile) is not None]
     weights = dict(PROFESSOR_WEIGHTS)
@@ -232,6 +237,8 @@ def _professors(items: list[Opportunity]) -> dict[int, Enrichment]:
         parts: list[tuple[str, float, str]] = []
         if e.citations is None:
             parts.append(("citations", 0.0, NO_DATA))
+        elif e.large_collab:
+            parts.append(("citations", 0.0, f"{e.citations:,} citations ({LARGE_COLLAB})"))
         else:
             p = percentile(e.citations, cites)
             parts.append(
@@ -243,6 +250,8 @@ def _professors(items: list[Opportunity]) -> dict[int, Enrichment]:
             )
         if e.h_index is None:
             parts.append(("h-index", 0.0, NO_DATA))
+        elif e.large_collab:
+            parts.append(("h-index", 0.0, f"h-index {e.h_index} ({LARGE_COLLAB})"))
         else:
             p = percentile(e.h_index, hs)
             parts.append(

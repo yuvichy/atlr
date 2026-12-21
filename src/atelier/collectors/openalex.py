@@ -25,7 +25,7 @@ newest ``recent_works_dated``; ``apply_author_stats`` adds ``last_work_year`` an
 count from ``counts_by_year`` (whole calendar years inside the window only, so it can
 undercount) and flags ``large_collab`` when the profile averages more than
 ``LARGE_COLLAB_WORKS_PER_YEAR`` works a year over the last ``LARGE_COLLAB_YEARS`` complete
-years (detector author lists: name-redacted-style h-index 200 profiles, measured 2026-12-21 at
+years (detector author lists: a particle-physics profile with h-index 200, measured 2026-12-21 at
 about 100 works a year; prolific single-lab authors stay under 70).
 """
 

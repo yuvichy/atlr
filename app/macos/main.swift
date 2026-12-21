@@ -144,6 +144,32 @@ final class OfflineView: NSView {
     }
 }
 
+/// The site's sidebar width in CSS pixels (style.css --side-w): 184, folded to 78 in the app
+/// below 1180 (the folded column grows from 56 to hold the window's buttons).
+func sidebarWidth(forWindowWidth width: CGFloat) -> CGFloat { width < 1180 ? 78 : 184 }
+
+/// The title bar is part of the page (v17): the window's buttons sit over the sidebar's top row.
+/// The web view takes every mouse-down, so this strip over that row alone (never the top bar's
+/// controls) moves the window, and a double-click does what System Settings says (Desktop & Dock,
+/// "Double-click a window's title bar to": zoom, minimize or nothing).
+@MainActor
+final class DragStrip: NSView {
+    override var mouseDownCanMoveWindow: Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        guard let window else { return }
+        if event.clickCount == 2 {
+            switch UserDefaults.standard.string(forKey: "AppleActionOnDoubleClick") ?? "Maximize" {
+            case "Minimize": window.performMiniaturize(nil)
+            case "None": break
+            default: window.performZoom(nil)
+            }
+            return
+        }
+        window.performDrag(with: event)
+    }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     WKNavigationDelegate, WKUIDelegate, WKDownloadDelegate
@@ -152,6 +178,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var webView: WKWebView!
     private let themeBridge = ThemeBridge()
     private var offline: OfflineView!
+    private var dragStrip: DragStrip!
     private var kickedServer = false
     private var waitingForServer = false
     private var waitStarted = Date()
@@ -169,6 +196,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         config.websiteDataStore = .default()  // keeps the site's localStorage between launches
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
         config.userContentController.add(themeBridge, name: themeMessageName)
+        // The page reads this to keep the window buttons' row free (theme.js: "in-mac-app").
+        config.applicationNameForUserAgent = "atlr-mac"
         webView = WKWebView(frame: .zero, configuration: config)
         webView.navigationDelegate = self
         webView.uiDelegate = self
@@ -187,12 +216,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         offline.frame = content.bounds
         content.addSubview(webView)
         content.addSubview(offline)
+        dragStrip = DragStrip(frame: .zero)
+        dragStrip.autoresizingMask = [.minYMargin]  // stays at the top-left as the window grows
+        content.addSubview(dragStrip)
 
+        // v17: no separate title bar. The page runs to the top edge (full-size content view)
+        // under a transparent bar with no title text; the buttons float over the sidebar.
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 1440, height: 900),
-            styleMask: [.titled, .closable, .miniaturizable, .resizable],
+            styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
             backing: .buffered, defer: false)
-        window.title = "atlr"
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.title = "atlr"  // still named in the Window menu, Mission Control and the Dock
         window.contentView = content
         window.minSize = NSSize(width: 720, height: 420)
         window.isReleasedWhenClosed = false
@@ -200,6 +236,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         window.tabbingMode = .disallowed
         window.center()
         window.setFrameAutosaveName("AtelierMainWindow")  // restores and remembers size/position
+        layoutDragStrip()
         // `open -g -a atlr --args --background` (a login job) starts in the menu bar only.
         let background = CommandLine.arguments.contains("--background")
         if background {
@@ -254,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func showWindowAction(_ sender: Any?) { showWindow() }
 
-    /// View > People … Settings (⌘0–⌘9): the page is the site URL's fragment; the site switches
+    /// View > People … Settings (⌘1–⌘5, Settings ⌘,): the page is the site URL's fragment; the site switches
     /// tabs on hashchange (or reads the fragment when it loads), so no JavaScript bridge.
     @objc func showPage(_ sender: NSMenuItem) {
         guard let page = sender.representedObject as? String,
@@ -549,6 +586,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     // MARK: NSWindowDelegate
 
+    /// The strip covers the sidebar's part of the title bar: as tall as the bar the buttons sit
+    /// in (their container's height, 28 on current macOS) and as wide as the sidebar.
+    private func layoutDragStrip() {
+        guard let content = window.contentView else { return }
+        let bar = window.standardWindowButton(.closeButton)?.superview?.frame.height ?? 28
+        let height = min(max(bar, 28), 52)
+        dragStrip.frame = NSRect(x: 0, y: content.bounds.height - height,
+                                 width: sidebarWidth(forWindowWidth: content.bounds.width),
+                                 height: height)
+    }
+
+    func windowDidResize(_ notification: Notification) { layoutDragStrip() }
+
     /// Closing the window leaves atlr running in the menu bar (no Dock icon) so the deadline
     /// notifications keep coming; Quit is in the menu-bar menu and ⌘Q.
     func windowWillClose(_ notification: Notification) {
@@ -579,6 +629,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             return it
         }
 
+        // Settings… ⌘, where every Mac app keeps it (the site's own key for Settings is ",")
+        let settings = item("Settings…", #selector(showPage(_:)), ",", target: self)
+        settings.representedObject = "settings"
         let services = NSMenu()
         let servicesItem = NSMenuItem(title: "Services", action: nil, keyEquivalent: "")
         servicesItem.submenu = services
@@ -586,6 +639,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
         main.addItem(submenu("atlr", [
             item("About atlr", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), ""),
+            .separator(),
+            settings,
             .separator(),
             servicesItem,
             .separator(),
@@ -611,21 +666,23 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
             item("Delete", #selector(NSText.delete(_:)), ""),
             item("Select All", #selector(NSText.selectAll(_:)), "a"),
         ]))
-        // the sidebar's order and number keys (Done is 9 and Applications 0, so 3 to 8 keep
-        // their old numbers)
+        // v17: the sidebar's pages in its order with its keys (⌘1–⌘5); a page's tabs follow it,
+        // indented and without a key. Settings is ⌘, in the atlr menu, where macOS puts it.
         let pages = [
-            ("People", "people", "1"), ("To do", "todo", "2"), ("Done", "done", "9"),
-            ("Applications", "applications", "0"), ("Opportunities", "deadlines", "3"), ("Starred", "starred", "4"),
-            ("Email list", "email", "5"), ("Status", "status", "6"), ("You", "you", "7"),
-            ("Settings", "settings", "8"),
+            ("People", "people", "1"), ("Starred", "starred", ""), ("Email list", "email", ""),
+            ("To do", "todo", "2"), ("Applications", "applications", ""), ("Done", "done", ""),
+            ("Opportunities", "deadlines", "3"),
+            ("Status", "status", "4"), ("You", "you", "5"), ("Settings", "settings", ""),
         ]
+        let tabs: Set<String> = ["starred", "email", "applications", "done"]
         let pageItems: [NSMenuItem] = pages.map { page in
             let (title, fragment, key) = page
             let it = item(title, #selector(showPage(_:)), key, target: self)
             it.representedObject = fragment
+            if tabs.contains(fragment) { it.indentationLevel = 1 }
             return it
         }
-        main.addItem(submenu("View", pageItems + [
+        main.addItem(submenu("View", Array(pageItems[..<7]) + [.separator()] + Array(pageItems[7...]) + [
             .separator(),
             item("Reload", #selector(reload(_:)), "r", target: self),
             .separator(),

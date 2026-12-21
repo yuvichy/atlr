@@ -1,7 +1,7 @@
 """One line per professor saying what they are working on now, for the site's table (AI step).
 
 The site's People table has one flexible column, "what they work on". The profile summary is
-2-3 sentences and usually starts with the person or the lab ("The Redacted Lab studies…"), so a
+2-3 sentences and usually starts with the person or the lab ("The Vantreck Lab studies…"), so a
 truncated summary wastes the column on a name the row already shows. This step asks the model
 to write one short line about what the person is doing now, from their recent works, lab-page
 words and summary, e.g. "Diamond defects as nanoscale quantum sensors". The answer is data
@@ -11,7 +11,7 @@ only and is checked before anything is kept (``judge_one_liner``):
 * at most ``MAX_ONE_LINER`` characters and at least two words;
 * it must not name the person and must not open with a role or a pronoun ("Professor…",
   "Dr.…", "He…"): the row already says who it is. A part of the name (a whole word, any case)
-  is refused when it opens the line, is capitalised, is possessive ("Redacted's") or stands
+  is refused when it opens the line, is capitalised, is possessive ("vantreck's") or stands
   next to another part of the name or a word like "lab" or "group"; written in lowercase
   inside the line it is an ordinary word ("magnetic field imaging" for Professor Field);
 * it must not open with an obvious verb ("Works on", "Studies", "Researches", "Focuses on",

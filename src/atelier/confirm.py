@@ -840,10 +840,14 @@ def fresh(reading: PageReading, today: date, max_age: int) -> bool:
 def assessed(item: Opportunity, reading: PageReading | None) -> Opportunity:
     """``item`` with its ``Assessment`` (``atelier.assess``) and a ``first_year`` that agrees
     with the score: 4-5 "yes", 1 "no", else "unclear" (an item that had none and scores 3 keeps
-    none)."""
+    none). A low score from a reading atlr could not check on the page (web-enabled or deep
+    research) never makes it "no", so such a reading cannot hide an item."""
     found: Assessment = assess(item, reading)
     score = found.open_score
     first = "yes" if score >= 4 else "no" if score == 1 else "unclear"
+    unchecked = reading is not None and reading.provenance != "page"
+    if first == "no" and unchecked and found.open_by != "catalogue":
+        first = "unclear"
     if item.first_year is None and first == "unclear":
         return replace(item, assessment=found)
     return replace(item, assessment=found, first_year=first)

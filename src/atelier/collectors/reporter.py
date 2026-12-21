@@ -14,7 +14,10 @@ previous US fiscal year, which begins on 1 October), ``limit`` 100 (the maximum 
 organisation and years plus the generic User-Agent.
 
 Rules: one LAB record per RePORTER PI profile (the name is the dedupe key; people are folded
-with ``normalized_name``). Trainees are left out: fellowship projects (activity code F) and a
+with ``normalized_name``). Only projects whose organisation is the University of Chicago count (name, UEI or DUNS), and
+a PI is kept only as the contact PI of such a project or with a RePORTER title: untitled
+non-contact PIs of multi-PI projects are usually collaborators at other institutions.
+Trainees are left out: fellowship projects (activity code F) and a
 PI whose RePORTER title says student, candidate, postdoc or fellow. ``departments`` is
 RePORTER's department field in title case, ``fields`` the most frequent project terms,
 ``recent_works`` the project titles, ``source_urls`` the RePORTER project pages.
@@ -46,6 +49,8 @@ ORG_NAMES: tuple[str, ...] = (
     "UNIVERSITY OF CHICAGO MEDICAL CENTER",
     "THE UNIVERSITY OF CHICAGO",
 )
+UCHICAGO_UEI = "ZUE9HKT2CLC9"  # as RePORTER lists them (org_ueis / org_duns), measured 2026-12-21
+UCHICAGO_DUNS = "005421136"
 FISCAL_YEARS = 2
 PAGE = 100  # small pages: RePORTER asks big jobs to be gentle (one request a second)
 MAX_PAGES = 40  # 4,000 projects; the API refuses offsets past 14,999
@@ -140,6 +145,7 @@ def _page(client: httpx.Client, years: list[int], offset: int, budget: list[int]
 class _Person:
     name: str
     profile_id: int
+    lead: bool = False  # contact PI, or RePORTER gives a title, on a UChicago project
     departments: Counter[str] = field(default_factory=Counter)
     terms: Counter[str] = field(default_factory=Counter)
     projects: dict[str, tuple[int, str, str]] = field(
@@ -172,6 +178,21 @@ def _trainee(project_num: str, title: object) -> bool:
     )
 
 
+def _uchicago(org: dict[str, Any]) -> bool:
+    """The project's organisation is the University of Chicago: its name is one of
+    ``ORG_NAMES``, or its UEI or DUNS is the university's."""
+    name = org.get("org_name")
+    if isinstance(name, str) and " ".join(name.upper().split()) in ORG_NAMES:
+        return True
+    return bool(
+        {*_ids(org.get("org_ueis")), *_ids(org.get("org_duns"))} & {UCHICAGO_UEI, UCHICAGO_DUNS}
+    )
+
+
+def _ids(value: object) -> list[str]:
+    return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
+
+
 def _add(people: dict[int, _Person], raw: object) -> bool:
     """Add one project record; False when it is unusable (counted by the caller)."""
     if not isinstance(raw, dict):
@@ -193,6 +214,8 @@ def _add(people: dict[int, _Person], raw: object) -> bool:
         and isinstance(org, dict)
     ):
         return False
+    if not _uchicago(org):
+        return True  # a project of another institution: no grant, no person
     dept = _dept(org.get("dept_type"))
     terms = _terms(raw.get("pref_terms"))
     for pi in pis:
@@ -204,6 +227,7 @@ def _add(people: dict[int, _Person], raw: object) -> bool:
         if _trainee(num, pi.get("title")):
             continue
         person = people.setdefault(pid, _Person(_display(full), pid))
+        person.lead = person.lead or pi.get("is_contact_pi") is True or bool(pi.get("title"))
         if dept:
             person.departments[dept] += 1
         person.terms.update(terms)
@@ -288,7 +312,10 @@ def collect_reporter(
         warnings.append(f"{SOURCE}: truncated at {MAX_PAGES * PAGE} of {total} projects")
     if bad:
         warnings.append(f"{SOURCE}: skipped {bad} unusable project record{'s' if bad > 1 else ''}")
-    ordered = sorted(people.values(), key=lambda p: normalized_name(p.name))
+    # A multi-PI project lists collaborators from other institutions as non-contact PIs
+    # (RePORTER gives no per-PI organisation): without a lead role or a title they are not
+    # shown as UChicago people.
+    ordered = sorted((p for p in people.values() if p.lead), key=lambda p: normalized_name(p.name))
     frequency = Counter(t for p in ordered for t in p.terms)
     return [_opportunity(p, today, frequency, len(ordered)) for p in ordered]
 

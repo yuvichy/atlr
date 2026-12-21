@@ -2028,6 +2028,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             paths.tracking.with_name("backups"),
             run.warnings,
             listing,
+            today=today,
         ),
         items,
         run.failed,

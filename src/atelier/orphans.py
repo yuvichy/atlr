@@ -7,18 +7,20 @@ record over (``site/app.js``, "re-keyed items"). Runs before that was true lost 
 saved record matched nothing and the Status page listed it as an orphan.
 
 ``repair_tracking_orphans`` finds those records and, when exactly one current item is
-unambiguously the same person (a shared page URL, else the same name; for programs the same
-title and type), adds the old id to that item's ``merged_ids``. The old record's identity comes
+unambiguously the same person (a shared page URL, else the same name and a shared work; for
+programs a shared URL or the same title, never across dates: see ``_place``), adds the old id to that item's ``merged_ids``. The old record's identity comes
 from earlier state files kept in ``local/backups`` (read only when an orphan exists). The
 tracking file itself is never written here: ``atelier serve`` owns it, and the page moves the
 record on its next load. An orphan nobody can place stays an orphan (the page lists it).
 """
 
 import json
+import os
 import stat
 from collections import defaultdict
 from collections.abc import Iterable
 from dataclasses import replace
+from datetime import date
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -26,7 +28,7 @@ from urllib.parse import urlsplit
 from atelier.collectors.faculty import normalized_name
 from atelier.models import Opportunity, OppType, canonical_url
 from atelier.normalize import title_key, title_words
-from atelier.state import MAX_FORMER_IDS, _url_keys, identity_keys
+from atelier.state import MAX_FORMER_IDS, identity_keys
 
 KIT_PREFIX = "kit:"  # the To do page's own records, never orphans
 
@@ -41,32 +43,50 @@ def find_orphans(tracking: Path, items: list[Opportunity]) -> list[str]:
     try:
         data = json.loads(tracking.read_text(encoding="utf-8"))
         records, manual = data["items"], data.get("manual", [])
-        mine = {m["id"] for m in manual}
-        ids = list(records)
     except (OSError, ValueError, KeyError, TypeError, AttributeError):
         return []
+    if not isinstance(records, dict):
+        return []
+    manual = manual if isinstance(manual, list) else []
+    mine = {m["id"] for m in manual if isinstance(m, dict) and isinstance(m.get("id"), str)}
+    ids = [k for k in records if isinstance(k, str)]
     known = _known(items) | mine
     return sorted(i for i in ids if i not in known and not i.startswith(KIT_PREFIX))
 
 
 MAX_HISTORY_BYTES = 64 * 1024 * 1024  # a state file bigger than this is not read
 OPENALEX_HOST = "openalex.org"
-MIN_SHARED_FIELDS = 2  # one shared field ("physics") is no evidence of one person
 
 
 def _state_files(backups: Path) -> list[Path]:
     """Regular state files one level under ``backups`` (``state.json*`` and ``*/state.json``),
-    newest first; symlinks, directories and huge files are skipped."""
+    newest first; symlinks (to a file or a directory), directories and huge files are skipped."""
     found = [*backups.glob("state.json*"), *backups.glob("*/state.json")]
     out: list[tuple[float, Path]] = []
     for p in found:
         try:
+            if p.parent != backups and p.parent.is_symlink():
+                continue
             st = p.lstat()
         except OSError:
             continue
         if stat.S_ISREG(st.st_mode) and st.st_size <= MAX_HISTORY_BYTES:
             out.append((st.st_mtime, p))
     return [p for _, p in sorted(out, key=lambda t: (t[0], str(t[1])), reverse=True)]
+
+
+def _read_state(path: Path) -> str:
+    """The text of a regular state file, never through a symlink (one swapped in after
+    ``_state_files`` looked fails) and never one over ``MAX_HISTORY_BYTES``."""
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_size > MAX_HISTORY_BYTES:
+            raise OSError(f"not a readable state file: {path}")
+        with os.fdopen(fd, encoding="utf-8", closefd=False) as f:
+            return f.read()
+    finally:
+        os.close(fd)
 
 
 def load_history(backups: Path, wanted: set[str]) -> dict[str, dict[str, Any]]:
@@ -77,7 +97,7 @@ def load_history(backups: Path, wanted: set[str]) -> dict[str, dict[str, Any]]:
         return found
     for path in _state_files(backups):
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))["items"]
+            raw = json.loads(_read_state(path))["items"]
             for rec in raw:
                 key = rec.get("id") if isinstance(rec, dict) else None
                 if isinstance(key, str) and key in wanted:
@@ -94,56 +114,39 @@ def _strs(value: object) -> list[str]:
     return [v for v in value if isinstance(v, str) and v] if isinstance(value, list) else []
 
 
-def _keys(kind: str, rec: dict[str, Any], skip: frozenset[str]) -> set[str]:
-    contact = rec.get("contact_url")
-    return (
-        identity_keys(
-            kind == OppType.LAB.value,
-            _strs(rec.get("source_urls")),
-            contact if isinstance(contact, str) else None,
-        )
-        - skip
-    )
+def _keys(is_lab: bool, urls: Iterable[str], skip: frozenset[str]) -> set[str]:
+    """Identity keys of page URLs (``state.identity_keys``) without the listing pages. A
+    contact URL is never one: it is often a lab site or department page shared by many."""
+    return identity_keys(is_lab, urls, None) - skip
 
 
-def _directory_urls(urls: Iterable[str]) -> set[str]:
-    """Canonical page URLs that are not an OpenAlex author page: a person's directory profile."""
-    return {c for c in map(canonical_url, urls) if OPENALEX_HOST not in urlsplit(c).netloc}
-
-
-def _record_urls(rec: dict[str, Any]) -> list[str]:
-    contact = rec.get("contact_url")
-    return [*_strs(rec.get("source_urls")), *([contact] if isinstance(contact, str) else [])]
+def _profiles(urls: Iterable[str], listed: set[str]) -> set[str]:
+    """Canonical page URLs that are not an OpenAlex author page or a listing: a person's
+    directory profile."""
+    found = {c for c in map(canonical_url, urls) if OPENALEX_HOST not in urlsplit(c).netloc}
+    return found - listed
 
 
 def _same_person_evidence(old: dict[str, Any], item: Opportunity) -> bool:
-    """A shared work title, or at least ``MIN_SHARED_FIELDS`` shared fields: two people of one
-    name are told apart by what they work on."""
+    """A shared work title (as ``faculty._related``): two people of one name are told apart by
+    what they wrote. Shared fields are no evidence: most people in an area share them."""
     works = {" ".join(w.casefold().split()) for w in _strs(old.get("recent_works"))}
-    if works & {" ".join(w.casefold().split()) for w in item.recent_works}:
-        return True
-    shared = {f.casefold() for f in _strs(old.get("fields"))} & {f.casefold() for f in item.fields}
-    return len(shared) >= MIN_SHARED_FIELDS
+    return bool(works & {" ".join(w.casefold().split()) for w in item.recent_works})
 
 
 def _place_person(
     old: dict[str, Any], items: list[Opportunity], skip: frozenset[str]
 ) -> int | None:
-    kind = OppType.LAB.value
     listed = {k.split(":", 1)[1] for k in skip}
-    mine = _directory_urls(_record_urls(old)) - listed
-    keys = _keys(kind, old, skip)
+    urls = _strs(old.get("source_urls"))
+    mine = _profiles(urls, listed)
+    keys = _keys(True, urls, skip)
     labs = [n for n, i in enumerate(items) if i.type is OppType.LAB]
-
-    def clash(n: int) -> bool:
-        """Both have a directory profile and no profile in common: two different people."""
-        theirs = _directory_urls(_record_urls_of(items[n])) - listed
-        return bool(mine and theirs and not mine & theirs)
-
-    by_url = [n for n in labs if keys & _url_keys(items[n])]
+    by_url = [n for n in labs if keys & _keys(True, items[n].source_urls, skip)]
     if by_url:
         at = by_url[0] if len(by_url) == 1 else None
-        return None if at is None or clash(at) else at
+        # a profile of the old record that the candidate lacks: two different people
+        return None if at is None or mine - _profiles(items[at].source_urls, listed) else at
     if mine:  # it had a directory profile of its own: only that can place it
         return None
     name = normalized_name(str(old.get("title", "")))
@@ -152,48 +155,64 @@ def _place_person(
     by_name = [n for n in labs if normalized_name(items[n].title) == name]
     if len(by_name) != 1:
         return None
-    at = by_name[0]
-    return None if clash(at) or not _same_person_evidence(old, items[at]) else at
+    return by_name[0] if _same_person_evidence(old, items[by_name[0]]) else None
 
 
-def _record_urls_of(item: Opportunity) -> list[str]:
-    return [*item.source_urls, *([item.contact_url] if item.contact_url else [])]
+def _old_deadline(old: dict[str, Any]) -> date | None:
+    """The old record's date; raises ValueError or TypeError when it cannot be read."""
+    raw = old.get("deadline")
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise TypeError(f"not a date: {raw!r}")
+    return date.fromisoformat(raw)
 
 
 def _place_program(
-    old: dict[str, Any], items: list[Opportunity], skip: frozenset[str]
+    old: dict[str, Any], items: list[Opportunity], skip: frozenset[str], today: date
 ) -> int | None:
     kind = str(old.get("type"))
-    same = [n for n, i in enumerate(items) if i.type.value == kind]
-    keys = _keys(kind, old, skip)
-    by_url = [n for n in same if keys & _url_keys(items[n])]
+    when = _old_deadline(old)
+    if when is not None and when < today:
+        return None  # a passed date: the next occurrence or cycle is another item
+    if kind == OppType.EVENT.value and when is None:
+        return None  # an undated event cannot be told from the next in its series
+    # never across differing dates (as ``state._compatible``): another occurrence or cycle
+    same = [
+        n
+        for n, i in enumerate(items)
+        if i.type.value == kind and (when is None or i.deadline == when)
+    ]
+    keys = _keys(False, _strs(old.get("source_urls")), skip)
+    by_url = [n for n in same if keys & _keys(False, items[n].source_urls, skip)]
     if by_url:
         return by_url[0] if len(by_url) == 1 else None
     title = title_key(str(old.get("title", "")))
     if title is None:
         return None
-    deadline, org = old.get("deadline"), title_words(str(old.get("organisation") or ""))
+    org = title_words(str(old.get("organisation") or ""))
     found = [
         n
         for n in same
         if title_key(items[n].title) == title
-        and (
-            (isinstance(deadline, str) and str(items[n].deadline) == deadline)
-            or (org and title_words(items[n].organisation or "") == org)
-        )
+        and (when is not None or (org and title_words(items[n].organisation or "") == org))
     ]
     return found[0] if len(found) == 1 else None
 
 
-def _place(old: dict[str, Any], items: list[Opportunity], skip: frozenset[str]) -> int | None:
+def _place(
+    old: dict[str, Any], items: list[Opportunity], skip: frozenset[str], today: date
+) -> int | None:
     """Index of the one current item that is the person (or program) ``old`` described, or
-    None. People: a shared page URL (``state.identity_keys``, listing pages left out) unless
-    the two have different directory profiles; only an old record with no directory profile of
-    its own falls back to the same name, and then only with a shared work or fields. Programs:
-    a shared URL, else the same title (``title_key``) and the same deadline or organisation."""
+    None. People: a shared source URL (``state.identity_keys``, listing pages and contact URLs
+    left out) unless the old record has a directory profile the candidate lacks; only an old
+    record with no directory profile of its own falls back to the same name, and then only with
+    a shared work. Programs: never one whose date has passed, never across differing dates, and
+    never an undated event; then a shared URL, else the same title (``title_key``) and the same
+    date or organisation."""
     if old.get("type") == OppType.LAB.value:
         return _place_person(old, items, skip)
-    return _place_program(old, items, skip)
+    return _place_program(old, items, skip, today)
 
 
 def repair_orphans(
@@ -201,6 +220,8 @@ def repair_orphans(
     orphans: list[str],
     history: dict[str, dict[str, Any]],
     skip: frozenset[str] = frozenset(),
+    *,
+    today: date,
 ) -> tuple[list[Opportunity], dict[str, str]]:
     """``items`` with each placeable orphan id added (first, so it survives the cap) to its
     item's ``merged_ids``, and the ``{orphan id: item id}`` map of what was placed. ``skip``:
@@ -209,8 +230,8 @@ def repair_orphans(
     for old_id in orphans:
         old = history.get(old_id)
         try:
-            at = None if old is None else _place(old, items, skip)
-        except ValueError:  # an unparsable URL in an old file
+            at = None if old is None else _place(old, items, skip, today)
+        except (ValueError, TypeError):  # an unparsable URL or date in an old file
             at = None
         if at is not None:
             add[at].append(old_id)
@@ -229,6 +250,8 @@ def repair_tracking_orphans(
     backups: Path,
     warnings: list[str],
     listing_urls: frozenset[str] = frozenset(),
+    *,
+    today: date,
 ) -> list[Opportunity]:
     """The pipeline step: ``items`` (the same list when nothing needed or could be repaired)
     with orphaned saved records attached to their people, and a note in ``warnings``."""
@@ -236,7 +259,9 @@ def repair_tracking_orphans(
     if not orphans:
         return items
     skip = frozenset(f"{s}:{canonical_url(u)}" for u in listing_urls for s in ("lab", "item"))
-    out, fixed = repair_orphans(items, orphans, load_history(backups, set(orphans)), skip)
+    out, fixed = repair_orphans(
+        items, orphans, load_history(backups, set(orphans)), skip, today=today
+    )
     if not fixed:
         return items
     warnings.append(f"Saved records re-attached to the person they belong to: {len(fixed)}")

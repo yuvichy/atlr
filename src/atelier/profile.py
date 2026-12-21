@@ -65,11 +65,29 @@ class FacultyCheck:
 
 
 def _default_outside() -> dict[str, str]:
-    return {"TTIC": "TTIC"}
+    return {}
 
 
 def _default_joint() -> dict[str, str]:
-    return {"PME CASE members": "Argonne or partner-lab"}
+    # Not "PME CASE members": that roster lists Argonne staff scientists and visitors as well
+    # as UChicago professors (who are on their department's roster too).
+    return {}
+
+
+# Partner institutes whose faculty a UChicago student can work with (TTIC, on campus): someone
+# listed only there (and on associate rosters) is "partner", ranked with core faculty.
+DEFAULT_PARTNER_DIRECTORIES = ("TTIC",)
+# Rosters of associates, affiliates, fellows, visitors and staff rather than faculty: someone
+# listed only on these is "trainee" (or "adjunct" with a professorship elsewhere).
+DEFAULT_ASSOCIATE_DIRECTORIES = (
+    "Kavli Institute for Cosmological Physics associates",
+    "Statistics affiliates and visiting scholars",
+    "Astronomy and Astrophysics research faculty and associates",
+    "PME CASE members",
+    "James Franck Institute research staff",
+    "Physics research scientists",
+    "Computer Science affiliated faculty",
+)
 
 
 # Places that are another institution when a profile names them as someone's primary home
@@ -83,7 +101,11 @@ DEFAULT_OTHER_INSTITUTIONS = (
     r"\bToyota Technological Institute\b|\bTTIC\b",
     r"\b[A-Z][\w'-]+ College\b",
     r"\bNational Laborator(?:y|ies)\b",
-    r"\bETH\b|\bMax Planck\b|\bHoward Hughes\b|\bJanelia\b",
+    r"\bETH\b|\bMax Planck\b|\bHoward Hughes\b|\bJanelia\b|\bHelmholtz\b|\bFraunhofer\b",
+    (
+        r"\b(?:Harvard|Stanford|Princeton|Yale|Columbia|Cornell|Johns Hopkins|Northwestern"
+        r"|Caltech|MIT|NYU|UCLA|Berkeley|Rice|Duke|Penn State|Courant)\b"
+    ),
     r"\b(?:Google|Microsoft|Amazon|Meta|IBM|Apple|NVIDIA|OpenAI|DeepMind)\b",
 )
 
@@ -96,10 +118,15 @@ class FacultyStatus:
       visiting (they sort in a group below core faculty); false marks only "unverified";
     * ``outside_directories``: directory (source) name -> institution, for directories of
       people whose primary appointment is outside UChicago; someone listed only on such
-      directories is marked "elsewhere" (default: TTIC);
+      directories is marked "elsewhere" (default: none);
     * ``joint_directories``: directory name -> lab, for directories of joint appointees of a
       UChicago-operated lab; they stay core with a note "<lab> joint appointment" (default:
-      PME CASE members, "Argonne or partner-lab");
+      none);
+    * ``partner_directories``: directories of a partner institute's faculty (default: TTIC);
+      someone listed only there (and on associate rosters) is "partner", ranked with core;
+    * ``associate_directories``: rosters of associates, affiliates, fellows, visitors and
+      staff (``DEFAULT_ASSOCIATE_DIRECTORIES``); someone listed only there is "trainee", or
+      "adjunct" when their title is a professorship;
     * ``other_institutions``: regular expressions for another institution; a profile naming
       a primary home ("primary appointment is at ...") gives "elsewhere" only when the place
       matches one (default ``DEFAULT_OTHER_INSTITUTIONS``). Any other place (a UChicago unit,
@@ -110,6 +137,8 @@ class FacultyStatus:
     outside_directories: dict[str, str] = field(default_factory=_default_outside)
     joint_directories: dict[str, str] = field(default_factory=_default_joint)
     other_institutions: tuple[str, ...] = DEFAULT_OTHER_INSTITUTIONS
+    partner_directories: tuple[str, ...] = DEFAULT_PARTNER_DIRECTORIES
+    associate_directories: tuple[str, ...] = DEFAULT_ASSOCIATE_DIRECTORIES
 
 
 @dataclass(frozen=True)
@@ -299,7 +328,20 @@ def _faculty_status(value: object) -> FacultyStatus:
         outside_directories=outside,
         joint_directories=joint,
         other_institutions=tuple(other),
+        partner_directories=_directory_list(
+            value, "partner_directories", DEFAULT_PARTNER_DIRECTORIES
+        ),
+        associate_directories=_directory_list(
+            value, "associate_directories", DEFAULT_ASSOCIATE_DIRECTORIES
+        ),
     )
+
+
+def _directory_list(value: dict[str, Any], key: str, default: tuple[str, ...]) -> tuple[str, ...]:
+    names = value.get(key, list(default))
+    if not isinstance(names, list) or not all(isinstance(n, str) and n.strip() for n in names):
+        raise ValueError(f"[faculty_status] {key} must be a list of directory names")
+    return tuple(names)
 
 
 def _directory_table(

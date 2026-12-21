@@ -20,7 +20,10 @@ non-contact PIs of multi-PI projects are usually collaborators at other institut
 Trainees are left out: fellowship projects (activity code F) and a
 PI whose RePORTER title says student, candidate, postdoc or fellow. ``departments`` is
 RePORTER's department field in title case, ``fields`` the most frequent project terms,
-``recent_works`` the project titles, ``source_urls`` the RePORTER project pages.
+``source_urls`` the RePORTER project pages. Projects are grants, not papers: each project
+still running (``project_end_date`` on or after today) becomes an NIH ``Grant`` in
+``extras.grants`` with its end date, amount and latest fiscal year, and ``recent_works`` stays
+empty (a project title listed as a "recent paper" misled the page and the research signal).
 """
 
 import json
@@ -35,7 +38,16 @@ from typing import Any
 import httpx
 
 from atelier.collectors.faculty import normalized_name
-from atelier.models import Opportunity, OppType, SourceFailure, make_id, make_opportunity
+from atelier.enrich.grants import _dollars
+from atelier.models import (
+    Enrichment,
+    Grant,
+    Opportunity,
+    OppType,
+    SourceFailure,
+    make_id,
+    make_opportunity,
+)
 from atelier.netguard import pinned_transport
 from atelier.tls import ssl_context
 
@@ -67,6 +79,8 @@ _FIELDS = [
     "PrincipalInvestigators",
     "ProjectDetailUrl",
     "PrefTerms",
+    "ProjectEndDate",
+    "AwardAmount",
 ]
 _DETAIL = "https://reporter.nih.gov/project-details/"
 _TRAINEE = re.compile(r"student|candidate|post\s?-?doc|fellow|trainee|resident", re.IGNORECASE)
@@ -141,6 +155,15 @@ def _page(client: httpx.Client, years: list[int], offset: int, budget: list[int]
     raise failure
 
 
+@dataclass(frozen=True)
+class _Project:
+    year: int
+    title: str
+    url: str
+    end: date | None
+    amount: int | None
+
+
 @dataclass
 class _Person:
     name: str
@@ -148,9 +171,7 @@ class _Person:
     lead: bool = False  # contact PI, or RePORTER gives a title, on a UChicago project
     departments: Counter[str] = field(default_factory=Counter)
     terms: Counter[str] = field(default_factory=Counter)
-    projects: dict[str, tuple[int, str, str]] = field(
-        default_factory=dict
-    )  # num -> (fy, title, url)
+    projects: dict[str, _Project] = field(default_factory=dict)  # by project number
 
 
 def _display(full_name: str) -> str:
@@ -189,6 +210,15 @@ def _uchicago(org: dict[str, Any]) -> bool:
     )
 
 
+def _end(value: object) -> date | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        return date.fromisoformat(value[:10])
+    except ValueError:
+        return None
+
+
 def _ids(value: object) -> list[str]:
     return [v for v in value if isinstance(v, str)] if isinstance(value, list) else []
 
@@ -218,6 +248,13 @@ def _add(people: dict[int, _Person], raw: object) -> bool:
         return True  # a project of another institution: no grant, no person
     dept = _dept(org.get("dept_type"))
     terms = _terms(raw.get("pref_terms"))
+    project = _Project(
+        year,
+        " ".join(title.split()),
+        url,
+        _end(raw.get("project_end_date")),
+        _dollars(raw.get("award_amount")),
+    )
     for pi in pis:
         if not isinstance(pi, dict):
             continue
@@ -232,8 +269,8 @@ def _add(people: dict[int, _Person], raw: object) -> bool:
             person.departments[dept] += 1
         person.terms.update(terms)
         old = person.projects.get(num)
-        if old is None or year > old[0]:
-            person.projects[num] = (year, " ".join(title.split()), url)
+        if old is None or year > old.year:
+            person.projects[num] = project
     return True
 
 
@@ -252,21 +289,31 @@ def _top_terms(person: _Person, frequency: Counter[str], total: int) -> tuple[st
     return tuple(ranked[:MAX_TERMS])
 
 
+def _grants(projects: list[_Project], today: date) -> tuple[Grant, ...]:
+    """The projects still running on ``today`` as NIH grants (newest fiscal year first, one
+    per title)."""
+    out: dict[str, Grant] = {}
+    for p in projects:
+        if p.end is not None and p.end >= today and p.title not in out:
+            out[p.title] = Grant("NIH", p.title, p.amount, p.end, p.url, p.year)
+    return tuple(out.values())[:MAX_TITLES]
+
+
 def _opportunity(person: _Person, today: date, frequency: Counter[str], total: int) -> Opportunity:
-    projects = sorted(person.projects.values(), key=lambda p: (-p[0], p[1]))
+    projects = sorted(person.projects.values(), key=lambda p: (-p.year, p.title))
     depts = tuple(d for d, _ in person.departments.most_common(1))
     item = make_opportunity(
         type=OppType.LAB,
         title=person.name,
         today=today,
         id=make_id("", key_url=f"https://reporter.nih.gov/person/{person.profile_id}"),
-        source_urls=tuple(dict.fromkeys(p[2] for p in projects[:MAX_TITLES])),
+        source_urls=tuple(dict.fromkeys(p.url for p in projects[:MAX_TITLES])),
         fields=_top_terms(person, frequency, total),
-        recent_works=tuple(dict.fromkeys(p[1] for p in projects))[:MAX_TITLES],
         sources=(SOURCE,),
         origin="reporter",
     )
-    return replace(item, departments=depts)
+    grants = _grants(projects, today)
+    return replace(item, departments=depts, extras=Enrichment(grants=grants) if grants else None)
 
 
 def collect_reporter(

@@ -33,9 +33,10 @@ write the site):
    Blueprint's public RSS and club iCal calendars; ``[feeds] campus_events``), connections, digest,
    prestige; rebuilt every run), ``rank`` again;
 3. ``carry_over`` (with ``unavailable`` = configured sources that failed, were skipped or were
-   not run this run, so their items are kept rather than dropped), then ``fold_repeats`` (the
-   dedupe steps again over the whole list, so carried copies fold too), people folded once more
-   now that carried records and lab sites are in (``_dedupe_carried``), then ``hide_unchecked``
+   not run this run, so their items are kept rather than dropped), then ``tidy`` (gatherings
+   typed as events, and the dedupe steps again over the whole list, so carried copies fold too),
+   people folded once more now that carried records and lab sites are in (``_dedupe_carried``),
+   then ``hide_unchecked``
    (carried OpenAlex-only people without a faculty check are hidden unless tracked);
 4. ``apply_placeholders``, 5. ``rank``, 6. ``apply_status``, then past and no-longer-listed
    talks and campus events dropped (``prune_talks``, ``prune_events``) and talks linked to their
@@ -54,7 +55,7 @@ The light refresh re-reads only the public program pages (``collect_public``: no
 directories, no AI), the local catalogue (edits show at once; no page check) and the UChicago
 events calendar with the campus and club events (talks replaced by a successful read,
 ``merge_talks``; campus events per source read, ``merge_events``), updates the deadlines of items it finds again, adds new ones, recomputes
-placeholders and status (after ``fold_repeats`` over the combined list), runs the link check (so links are re-checked about weekly between
+placeholders and status (after ``tidy`` over the combined list), runs the link check (so links are re-checked about weekly between
 full runs) and regenerates the site. A profile backfill applies cached link results only.
 
 If ``claude`` is missing or not signed in, the AI step is recorded as the failed source
@@ -229,7 +230,7 @@ from atelier.models import (
 )
 from atelier.netguard import public_url, safe_url
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
-from atelier.normalize_repeats import fold_repeats
+from atelier.normalize_tidy import tidy
 from atelier.orphans import repair_tracking_orphans
 from atelier.people_dedupe import (
     Ambiguous,
@@ -1579,18 +1580,18 @@ def _check_faculty(run: _Run, previous: list[Opportunity]) -> None:
     )
 
 
-def _fold_repeats(
+def _tidy(
     items: list[Opportunity],
     today: date,
     listing: Iterable[str],
     failed: list[str],
     warnings: list[str],
 ) -> list[Opportunity]:
-    """Repeats across the whole list folded once carried and added items have joined this
-    run's (``normalize_repeats.fold_repeats``); a crash keeps the list as it was."""
+    """The whole list tidied once carried and added items have joined this run's (gatherings
+    retyped, repeats folded: ``normalize_tidy.tidy``); a crash keeps the list as it was."""
     out, _ = _guard(
-        "Repeat fold",
-        lambda: fold_repeats(items, today=today, listing_urls=listing),
+        "Tidy",
+        lambda: tidy(items, today=today, listing_urls=listing),
         items,
         failed,
         warnings,
@@ -2073,7 +2074,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         unavailable=unavailable,
         listing_urls=listing,
     )
-    items = _fold_repeats(items, today, listing, run.failed, run.warnings)
+    items = _tidy(items, today, listing, run.failed, run.warnings)
     items, cache = follow_former_ids(items, cache)
     items = _researched(paths, items, today, run.warnings)
     items = labcrawl.attach(
@@ -2265,7 +2266,7 @@ def run_light(paths: Paths, env: Env) -> Path:
             item = replace(item, status=Status.DISMISSED)
         items.append(item)
     items += [replace(f, new=True) for f in found.values()]
-    items = _fold_repeats(items, today, _listing_urls(sources), failed, warnings)
+    items = _tidy(items, today, _listing_urls(sources), failed, warnings)
     if talks is not None:
         items = merge_talks(items, talks, dismissed=dismissed)
     if events is not None:

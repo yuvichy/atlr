@@ -17,6 +17,9 @@ and any other negated citizenship mention adds nothing. Class years and majors i
 that states a preference ("preferred", "prioritizes", "encouraged", "ideal", "strongly
 considered") read "preferred: 2nd–3rd years" or "preferred: biology majors"; a negated
 preference ("not encouraged", "will not be prioritized") or a "priority deadline" adds nothing.
+"Beyond their first year" and "the second or a later year" read as the years after ("2nd–4th
+years"); a single class word names a year only after "must be" ("must be a sophomore or junior":
+"2nd–3rd years"), never as a rank ("junior faculty", "a senior researcher").
 """
 
 import re
@@ -50,6 +53,22 @@ _CLASS = re.compile(
     re.IGNORECASE,
 )
 _CLASS_VALUE = {"fresh": 1, "sopho": 2, "junio": 3, "senio": 4}
+# "beyond their first year" (2nd–4th), "the second or a later year" (2nd–4th)
+_LATER = re.compile(
+    rf"\bbeyond\s+(?:their|your|his|her)\s+(?P<past>{_ORD})[\s-]+years?\b"
+    rf"|\b(?P<start>{_ORD})(?:[\s-]+years?)?\s+or\s+(?:an?\s+)?later\s+years?\b",
+    re.IGNORECASE,
+)
+# a single class word names a class year only after "must be" ("must be a sophomore or
+# junior"); elsewhere it is a rank ("junior faculty", "a senior researcher")
+_CLASS_WORD = r"(?:freshman|sophomore|junior|senior)"
+_MUST_BE = re.compile(
+    rf"\bmust\s+be\s+(?:an?\s+)?(?:current\s+)?(?P<list>{_CLASS_WORD}"
+    rf"(?:\s*(?:,|\bor\b|\band\b)\s*(?:an?\s+)?{_CLASS_WORD})*)\b(?!\s+(?:design|faculty|staff"
+    r"|researchers?|members?|engineers?|team))",
+    re.IGNORECASE,
+)
+_WORD_VALUE = {"freshman": 1, "sophomore": 2, "junior": 3, "senior": 4}
 _EXCLUDES = re.compile(
     r"\b(?:not\s+open\s+to|not\s+eligible|ineligible|excluded|(?:may|can)\s*not\s+apply"
     r"|never\s+(?:be\s+)?(?:eligible|accepted|admitted|considered)"
@@ -140,6 +159,13 @@ def _years(sentence: str, excludes: bool) -> set[int]:
     """Class years ``sentence`` names; "graduating seniors" only when it excludes them
     ("graduating seniors are eligible" adds a group, it does not limit to seniors)."""
     found: set[int] = set()
+    for m in _LATER.finditer(sentence):
+        start = _ORD_VALUE[m["past"].lower()] + 1 if m["past"] else _ORD_VALUE[m["start"].lower()]
+        found |= set(range(start, 5))
+    for m in _MUST_BE.finditer(sentence):
+        words = re.findall(_CLASS_WORD, m["list"], re.IGNORECASE)
+        found |= {_WORD_VALUE[w.lower()] for w in words}
+    sentence = _LATER.sub(" ", sentence)  # "their first year" is not a first-year limit
     for m in _YEARS.finditer(sentence):
         if m["yr"].lower() == "years" or m["after"]:
             found |= {_ORD_VALUE[w.lower()] for w in _ORD_WORD.findall(m["list"])}

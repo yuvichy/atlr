@@ -34,7 +34,17 @@ FIELDS = (
     "Art/Design",
     "Other",
 )
-CALIBRATION_KEYS = ("n", "haiku_misses", "sonnet_high", "chosen", "date")
+# A calibration from before the pair was saved (haiku_misses, sonnet_high) lacks "reference"
+# and "candidate", so it is dropped and ``me rate --model auto`` calibrates the current pair.
+CALIBRATION_KEYS = (
+    "n",
+    "reference",
+    "candidate",
+    "candidate_misses",
+    "reference_high",
+    "chosen",
+    "date",
+)
 
 _WHAT = r"(?:works?|research|projects?|papers?|publications?|description|details|information|text)"
 _NO_WORK = re.compile(

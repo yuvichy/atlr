@@ -12,8 +12,9 @@ robots.txt, spacing, the address guard on every hop) and reads two things from i
   and a minimum GPA, plus the majors and mentor rules ``atelier.eligibility`` reads. Each tag
   keeps the sentence it comes from.
 
-What code cannot decide goes to the AI runner (the ``claude`` CLI on haiku, tools disabled), which
-must answer in strict JSON with a quote for every claim. A claim whose quote is not on the page
+What code cannot decide goes to the AI runner (the ``claude`` CLI on the ``page_reader`` model of
+``local/models.toml``, tools disabled), which must answer in strict JSON with a quote for every
+claim. A claim whose quote is not on the page
 (compared after collapsing whitespace and case), or whose quote does not mention the date or
 number it claims, is dropped. Nothing is ever recorded without a verbatim quote.
 

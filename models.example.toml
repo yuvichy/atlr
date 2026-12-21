@@ -1,0 +1,28 @@
+# Which claude model each AI step uses (atelier.model_config). Copy this file to
+# local/models.toml (gitignored) and edit that copy; without it atlr uses exactly these values.
+# Each value is a claude model alias (opus, sonnet, haiku) or a full id (claude-opus-5-6).
+# A --model flag on the command line still wins for that one run.
+#
+# The defaults favour quality over cost: the top model for every judgment step. Search by
+# meaning was measured at about 5 seconds a call on claude-opus-5-6 (3.5 s on
+# claude-sonnet-5-6), and its answers are cached, so it uses the top model too.
+
+# Every step not named below.
+default = "claude-opus-5-6"
+
+pipeline = "claude-opus-5-6"       # atelier run / profile: discovery, profiles
+one_liners = "claude-opus-5-6"     # one-liners, in run, profile and atelier one-liners
+labcrawl = "claude-opus-5-6"       # lab-site sentences code cannot classify
+page_reader = "claude-opus-5-6"    # atelier confirm: deadline and eligibility from a page
+web_fallback = "claude-opus-5-6"   # atelier confirm: WebFetch scoped to the item's own host
+smart_filters = "claude-opus-5-6"  # smart-filter expansion (atelier serve)
+meaning = "claude-opus-5-6"        # search by meaning (atelier serve); claude-sonnet-5-6 if slow
+suggest = "claude-opus-5-6"        # fit.toml suggestions from your materials or corrections
+evidence = "claude-opus-5-6"       # the 1-5 evidence rating (atelier me evidence)
+
+# The 0-3 rating (atelier me rate). It uses `rate` directly. With --model auto it first rates a
+# sample with both models and uses `rate_candidate` for the rest only if it agrees with `rate`
+# on the high ratings; keep the two different or --model auto refuses to run. `default` never
+# sets `rate_candidate`; unnamed, it is claude-sonnet-5-6 (claude-opus-5-6 when rate is Sonnet).
+rate = "claude-opus-5-6"
+rate_candidate = "claude-sonnet-5-6"

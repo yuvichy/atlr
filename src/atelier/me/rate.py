@@ -4,10 +4,13 @@ resume), by a pool of parallel ``claude`` calls over chunks of ``CHUNK`` people.
 
 * Ratings only order and annotate; nobody is hidden.
 * A person is rated again only when their data or the profile changed (``person_key``).
-* ``auto`` mode calibrates first: Haiku and Sonnet rate the same sample; Haiku is used for the
-  rest only when it misses at most ``MAX_MISSES`` of the people Sonnet rates 2 or higher
-  (and Sonnet rated at least ``MIN_HIGH`` that high, or the test proves nothing). Otherwise
-  Sonnet. The Sonnet ratings of the sample are kept, and the result is saved with the ratings.
+* A named model rates everyone (the default, ``local/models.toml`` ``rate``: the top model).
+* ``auto`` mode calibrates first, a cost saver: the reference model (``rate``) and a cheaper
+  candidate (``rate_candidate``) rate the same sample; the candidate is used for the rest only
+  when it misses at most ``MAX_MISSES`` of the people the reference rates 2 or higher (and the
+  reference rated at least ``MIN_HIGH`` that high, or the test proves nothing). Otherwise the
+  reference. The reference's sample ratings are kept, and the result is saved with the
+  ratings and the pair, so a calibration of another pair is never reused.
 * Person text is untrusted: tools are off, the model's JSON is validated, and a why is stripped
   of URLs, emails and phone numbers and cut to 100 characters.
 """
@@ -270,6 +273,8 @@ def run_rating(
     store: RatingStore,
     *,
     mode: str,
+    reference: str,
+    candidate: str,
     workers: int,
     calibrate: int,
     limit: int | None,
@@ -278,7 +283,8 @@ def run_rating(
     examples: str = "",
 ) -> Report:
     """Rate the people whose rating is missing or out of date (at most ``limit``), ``workers``
-    chunks at a time, saving after every chunk. ``mode``: ``auto``, ``haiku`` or ``sonnet``."""
+    chunks at a time, saving after every chunk. ``mode``: a model alias or id, or ``auto``
+    (``candidate`` calibrated against ``reference``)."""
     pkey = profile_key(profile, fit)
     saved = store.load()
     todo = [p for p in people if saved["ratings"].get(p.id, {}).get("key") != person_key(p, pkey)]
@@ -337,12 +343,13 @@ def run_rating(
 
     model = mode
     if mode == "auto":
-        if calibration is not None:
+        pair = (reference, candidate)
+        if calibration is not None and (calibration["reference"], calibration["candidate"]) == pair:
             model = str(calibration["chosen"])
             log(f"using {model} (calibrated {calibration['date']})")
         else:
             model, calibration, todo = _calibrate(
-                todo, calibrate, work, commit, workers, store, pkey, now, log, report
+                pair, todo, calibrate, work, commit, workers, store, pkey, now, log, report
             )
             report.calibration = calibration
     report.model = model
@@ -359,6 +366,7 @@ def run_rating(
 
 
 def _calibrate(
+    pair: tuple[str, str],
     todo: list[Person],
     n: int,
     work: Callable[[str, Sequence[Person]], dict[str, tuple[int, str]]],
@@ -370,38 +378,42 @@ def _calibrate(
     log: Callable[[str], None],
     report: Report,
 ) -> tuple[str, dict[str, Any] | None, list[Person]]:
-    """Haiku and Sonnet on the same sample. Returns ``(model for the rest, calibration or
-    None, the people still to rate)``; Sonnet's sample ratings are saved as they arrive."""
+    """The candidate and the reference of ``pair`` (reference, candidate) on the same sample.
+    Returns ``(model for the rest, calibration or None, the people still to rate)``; the
+    reference's sample ratings are saved as they arrive."""
+    ref, cand = pair
     sample = calibration_sample(todo, n)
-    log(f"calibrating on {len(sample)} people: haiku against sonnet")
-    tasks = [(m, c) for c in _chunks(sample) for m in ("haiku", "sonnet")]
-    results: dict[str, dict[str, tuple[int, str]]] = {"haiku": {}, "sonnet": {}}
+    log(f"calibrating on {len(sample)} people: {cand} against {ref}")
+    tasks = [(m, c) for c in _chunks(sample) for m in (cand, ref)]
+    results: dict[str, dict[str, tuple[int, str]]] = {cand: {}, ref: {}}
     for model, chunk, outcome in _pool(tasks, work, workers):
         if isinstance(outcome, RateError):
             report.failed_chunks += 1
             log(f"calibration: a {model} chunk of {len(chunk)} failed: {outcome}")
             continue
         results[model].update(outcome)
-        if model == "sonnet":
-            commit("sonnet", chunk, outcome)
-    both = results["haiku"].keys() & results["sonnet"].keys()
-    rest = [p for p in todo if p.id not in results["sonnet"]]
+        if model == ref:
+            commit(ref, chunk, outcome)
+    both = results[cand].keys() & results[ref].keys()
+    rest = [p for p in todo if p.id not in results[ref]]
     if len(both) * 2 < len(sample) or not both:
-        log("calibration could not compare enough people; using sonnet")
-        return "sonnet", None, rest
-    high = [pid for pid in both if results["sonnet"][pid][0] >= HIGH]
-    misses = sum(1 for pid in high if results["haiku"][pid][0] < HIGH)
-    chosen = "haiku" if len(high) >= MIN_HIGH and misses <= MAX_MISSES else "sonnet"
+        log(f"calibration could not compare enough people; using {ref}")
+        return ref, None, rest
+    high = [pid for pid in both if results[ref][pid][0] >= HIGH]
+    misses = sum(1 for pid in high if results[cand][pid][0] < HIGH)
+    chosen = cand if len(high) >= MIN_HIGH and misses <= MAX_MISSES else ref
     cal = {
         "n": len(both),
-        "haiku_misses": misses,
-        "sonnet_high": len(high),
+        "reference": ref,
+        "candidate": cand,
+        "candidate_misses": misses,
+        "reference_high": len(high),
         "chosen": chosen,
         "date": now.date().isoformat(),
     }
     try:
-        store.save({}, model="sonnet", profile_key=pkey, calibration=cal)
+        store.save({}, model=ref, profile_key=pkey, calibration=cal)
     except Busy:
         log("the calibration could not be saved (a run holds the lock)")
-    log(f"calibration: haiku missed {misses} of {len(high)} high ratings; using {chosen}")
+    log(f"calibration: {cand} missed {misses} of {len(high)} high ratings; using {chosen}")
     return chosen, cal, rest

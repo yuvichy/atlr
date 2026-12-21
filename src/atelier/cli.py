@@ -81,7 +81,8 @@ from atelier.me.areas import FILE_NAME
 from atelier.me.service import DEFAULT_CALIBRATE, DEFAULT_WORKERS, MeError, RunnerFor
 from atelier.me.suggest import SuggestError
 from atelier.me.wiring import build_service
-from atelier.meaning_search import MEANING_MODEL, MeaningSearch
+from atelier.meaning_search import MeaningSearch
+from atelier.model_config import MODEL_ALIASES, MODELS_FILE, is_model_name, load_models
 from atelier.models import Status
 from atelier.netguard import pinned_transport
 from atelier.normalize import apply_status
@@ -629,9 +630,7 @@ def _inbox_ingest(paths: Paths) -> Callable[[], dict[str, Any]]:
     return run
 
 
-def _expand_runner(
-    args: argparse.Namespace, hooks: Hooks, model: str | None = None
-) -> Runner | None:
+def _expand_runner(args: argparse.Namespace, hooks: Hooks, model: str) -> Runner | None:
     """The sandboxed ``claude`` runner for smart-filter expansion, with no tools and its own
     short hard timeout; None (built-in fallback only) with ``--no-ai`` or when ``claude`` is not found."""
     if args.no_ai:
@@ -640,8 +639,9 @@ def _expand_runner(
     if executable is None:
         return None
     # No tools at all: expansion needs no browsing (--tools "", web tools also denied).
-    extra: dict[str, Any] = {"model": model} if model else {}
-    return partial(default_runner, executable=executable, timeout=EXPAND_TIMEOUT, tools=(), **extra)
+    return partial(
+        default_runner, executable=executable, timeout=EXPAND_TIMEOUT, tools=(), model=model
+    )
 
 
 def _me_runner_for(args: argparse.Namespace, hooks: Hooks) -> RunnerFor:
@@ -654,7 +654,7 @@ def _me_runner_for(args: argparse.Namespace, hooks: Hooks) -> RunnerFor:
 
 
 def cmd_me_suggest(args: argparse.Namespace, hooks: Hooks) -> int:
-    service = build_service(_paths(args), _me_runner_for(args, hooks))
+    service = build_service(_paths(args), _me_runner_for(args, hooks), models=args.models)
     try:
         out = service.suggest_now(args.model)
     except (MeError, SuggestError, ValueError, OSError) as exc:
@@ -667,7 +667,9 @@ def cmd_me_suggest(args: argparse.Namespace, hooks: Hooks) -> int:
 
 
 def cmd_me_rate(args: argparse.Namespace, hooks: Hooks) -> int:
-    service = build_service(_paths(args), _me_runner_for(args, hooks), workers=args.workers)
+    service = build_service(
+        _paths(args), _me_runner_for(args, hooks), workers=args.workers, models=args.models
+    )
     try:
         text = service.rate_now(
             mode=args.model,
@@ -683,7 +685,9 @@ def cmd_me_rate(args: argparse.Namespace, hooks: Hooks) -> int:
 
 
 def cmd_me_evidence(args: argparse.Namespace, hooks: Hooks) -> int:
-    service = build_service(_paths(args), _me_runner_for(args, hooks), workers=args.workers)
+    service = build_service(
+        _paths(args), _me_runner_for(args, hooks), workers=args.workers, models=args.models
+    )
     try:
         text = service.evidence_now(
             model=args.model,
@@ -736,11 +740,12 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
     paths = _paths(args)
     store = TrackingStore(paths.tracking, backups=paths.tracking.parent / "backups")
     # One service, so one claude call runs at a time at one rate; search by meaning asks the
-    # small fast model through its own runner on that service (only run_prompt uses it).
+    # configured ``meaning`` model through its own runner on that service (only run_prompt
+    # uses it).
     smart = SmartFilters(
         paths.tracking.parent / "smart_filters.json",
-        _expand_runner(args, hooks),
-        quick_runner=_expand_runner(args, hooks, MEANING_MODEL),
+        _expand_runner(args, hooks, args.models.smart_filters),
+        quick_runner=_expand_runner(args, hooks, args.models.meaning),
     )
     meaning = MeaningSearch(smart, paths.tracking.parent / "search_expansions.json")
     try:
@@ -752,7 +757,7 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
             inbox=Inbox(paths.inbox, ingest=_inbox_ingest(paths)),
             kits_dir=paths.tracking.parent / "applications",
             smart=smart,
-            me=build_service(paths, _me_runner_for(args, hooks)),
+            me=build_service(paths, _me_runner_for(args, hooks), models=args.models),
             meaning=meaning,
             weights_path=paths.tracking.parent / FILE_NAME,
         )
@@ -915,9 +920,6 @@ def _ranged(low: int, high: int) -> Callable[[str], int]:
     return parse
 
 
-_MODEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9._\[\]:-]*")
-
-
 def _non_negative(value: str) -> int:
     """A whole number of at least 0."""
     try:
@@ -941,10 +943,20 @@ def _positive_minutes(value: str) -> float:
 
 
 def _model_name(value: str) -> str:
-    """A claude model alias or id; anything else (a leading dash would read as a flag) is refused."""
-    if not _MODEL.fullmatch(value):
+    """A claude model alias (``opus``) or full id (``claude-opus-5-6``); anything else (a
+    leading dash would read as a flag) is refused."""
+    if not is_model_name(value):
         raise argparse.ArgumentTypeError(f"not a model alias or id: {value!r}")
     return value
+
+
+def _rate_mode(value: str) -> str:
+    """``auto`` (calibrate the configured pair), a model alias, or a full ``claude-`` id."""
+    if value == "auto" or value in MODEL_ALIASES or value.startswith("claude-"):
+        return _model_name(value)
+    raise argparse.ArgumentTypeError(
+        f"not auto, {', '.join(MODEL_ALIASES)} or a claude- model id: {value!r}"
+    )
 
 
 def build_parser() -> argparse.ArgumentParser:
@@ -982,7 +994,7 @@ def build_parser() -> argparse.ArgumentParser:
     reading.add_argument(
         "--no-browser", dest="browser", action="store_false", help="skip the browser step"
     )
-    run.set_defaults(func=cmd_run)
+    run.set_defaults(func=cmd_run, model_steps={"model": "pipeline"})
     health.set_defaults(func=cmd_health)
 
     login = sub.add_parser(
@@ -1008,13 +1020,13 @@ def build_parser() -> argparse.ArgumentParser:
     profile = sub.add_parser("profile", help="backfill professor profiles, then rewrite the site")
     profile.add_argument("--budget", type=int, default=60, help="people profiled this time")
     profile.add_argument("--claude", help="absolute path of the claude CLI")
-    profile.set_defaults(func=cmd_profile)
+    profile.set_defaults(func=cmd_profile, model_steps={"model": "pipeline"})
 
     ol = sub.add_parser("one-liners", help="fill missing one-liners only, saving as it goes")
     ol.add_argument(
         "--model",
         type=_model_name,
-        help="claude model alias for this step (default: the CLI default)",
+        help="claude model alias or id for this step (default: local/models.toml one_liners)",
     )
     ol.add_argument("--claude", help="absolute path of the claude CLI")
     ol.add_argument(
@@ -1025,7 +1037,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ol.add_argument("--chunk", type=int, default=60, help="people per save")
     ol.add_argument("--limit", type=int, help="stop after about this many new lines")
-    ol.set_defaults(func=cmd_one_liners, no_tools=True)
+    ol.set_defaults(func=cmd_one_liners, no_tools=True, model_steps={"model": "one_liners"})
 
     lab = sub.add_parser(
         "labcrawl",
@@ -1044,7 +1056,9 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="import researched lab sites ([[person]] TOML) instead of reading labs",
     )
-    lab.set_defaults(func=cmd_labcrawl, no_tools=True, model="haiku")
+    lab.set_defaults(
+        func=cmd_labcrawl, no_tools=True, model=None, model_steps={"model": "labcrawl"}
+    )
 
     confirm = sub.add_parser(
         "confirm",
@@ -1054,8 +1068,7 @@ def build_parser() -> argparse.ArgumentParser:
     confirm.add_argument(
         "--model",
         type=_model_name,
-        default="haiku",
-        help="claude model alias for the cases code cannot settle (default: %(default)s)",
+        help="claude model for the cases code cannot settle (default: models.toml page_reader)",
     )
     confirm.add_argument("--claude", help="absolute path of the claude CLI")
     confirm.add_argument(
@@ -1089,8 +1102,7 @@ def build_parser() -> argparse.ArgumentParser:
     confirm.add_argument(
         "--web-model",
         type=_model_name,
-        default="sonnet",
-        help="claude model alias for the web-enabled fallback (default: %(default)s)",
+        help="claude model for the web-enabled fallback (default: models.toml web_fallback)",
     )
     confirm.add_argument(
         "--unreadable",
@@ -1102,7 +1114,13 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="import the TOML a deep-research run returned for --unreadable",
     )
-    confirm.set_defaults(func=cmd_confirm, no_tools=True, ai_timeout=CALL_TIMEOUT, web=True)
+    confirm.set_defaults(
+        func=cmd_confirm,
+        no_tools=True,
+        ai_timeout=CALL_TIMEOUT,
+        web=True,
+        model_steps={"model": "page_reader", "web_model": "web_fallback"},
+    )
 
     contacts = sub.add_parser(
         "contacts", help="read profile pages for emails and lab links, then rewrite the site"
@@ -1125,30 +1143,30 @@ def build_parser() -> argparse.ArgumentParser:
         "--no-ai", action="store_true", help="smart filters use the built-in synonyms only"
     )
     serve.add_argument("--claude", help="path to the claude CLI for smart-filter expansion")
-    serve.set_defaults(func=cmd_serve)
+    serve.set_defaults(func=cmd_serve, model_steps={})
 
     me = sub.add_parser("me", help="your materials: suggested fit and per-item ratings")
     me_sub = me.add_subparsers(dest="me_command", required=True)
     me_suggest = me_sub.add_parser(
         "suggest", help="read your uploaded materials and suggest fit.toml edits"
     )
-    me_suggest.add_argument("--model", type=_model_name, default="sonnet")
+    me_suggest.add_argument("--model", type=_model_name, help="default: local/models.toml suggest")
     me_suggest.add_argument("--claude", help="absolute path of the claude CLI")
-    me_suggest.set_defaults(func=cmd_me_suggest)
+    me_suggest.set_defaults(func=cmd_me_suggest, model_steps={})
     me_rate = me_sub.add_parser(
         "rate", help="rate every person and opportunity 0-3 with parallel claude calls"
     )
     me_rate.add_argument(
         "--model",
-        choices=("auto", "haiku", "sonnet"),
-        default="auto",
-        help="auto: calibrate Haiku against Sonnet first, then use Haiku only if it holds up",
+        type=_rate_mode,
+        help="a model alias or claude- id (default: models.toml rate); auto: calibrate "
+        "rate_candidate against rate first, then use the candidate only if it holds up",
     )
     me_rate.add_argument("--workers", type=_ranged(1, 32), default=DEFAULT_WORKERS)
     me_rate.add_argument("--calibrate", type=_ranged(5, 200), default=DEFAULT_CALIBRATE)
     me_rate.add_argument("--limit", type=int, help="rate at most this many this run")
     me_rate.add_argument("--claude", help="absolute path of the claude CLI")
-    me_rate.set_defaults(func=cmd_me_rate)
+    me_rate.set_defaults(func=cmd_me_rate, model_steps={})
 
     me_thin = me_sub.add_parser(
         "thin", help="find what people with no profile summary work on (OpenAlex, home pages)"
@@ -1159,14 +1177,14 @@ def build_parser() -> argparse.ArgumentParser:
         "evidence",
         help="rate people with a profile summary 1-5 with a concrete why and three signals",
     )
-    me_ev.add_argument("--model", type=_model_name, default="sonnet")
+    me_ev.add_argument("--model", type=_model_name, help="default: local/models.toml evidence")
     me_ev.add_argument("--workers", type=_ranged(1, 32), default=DEFAULT_WORKERS)
     me_ev.add_argument("--limit", type=int, help="rate at most this many this run")
     me_ev.add_argument(
         "--only", action="append", metavar="NAME_OR_ID", help="rate only these (repeatable)"
     )
     me_ev.add_argument("--claude", help="absolute path of the claude CLI")
-    me_ev.set_defaults(func=cmd_me_evidence)
+    me_ev.set_defaults(func=cmd_me_evidence, model_steps={})
 
     cal = sub.add_parser("calendar", help="write the deadline calendar (.ics) to a file")
     mode = cal.add_mutually_exclusive_group(required=True)
@@ -1198,5 +1216,13 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None, *, hooks: Hooks | None = None) -> int:
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
     args = build_parser().parse_args(argv)
+    if hasattr(args, "model_steps"):  # an AI command: local/models.toml picks its models
+        try:
+            args.models = load_models(Path(args.root) / MODELS_FILE)
+        except ValueError as exc:
+            return _err(str(exc))
+        for attr, step in args.model_steps.items():
+            if getattr(args, attr, None) is None:  # a --model flag wins
+                setattr(args, attr, getattr(args.models, step))
     func: Callable[[argparse.Namespace, Hooks], int] = args.func
     return func(args, hooks or Hooks())

@@ -2339,8 +2339,8 @@ def run_labcrawl(
     """``atelier labcrawl``: read each person's lab website (``atelier.enrich.labcrawl``) for
     what it says about undergraduates and for accuracy checks, attach the result to the saved
     items, save the cache and the state, then regenerate the site. At most ``budget`` due labs
-    are read (all by default); ``force`` rereads fresh ones too. The AI step (model haiku, no
-    tools) is used only when the runner is available."""
+    are read (all by default); ``force`` rereads fresh ones too. The AI step (the ``labcrawl``
+    model, no tools) is used only when the runner is available."""
     warnings: list[str] = []
     today = env.today
     items = _researched(
@@ -2469,7 +2469,8 @@ def run_confirm(
 ) -> Path:
     """``atelier confirm``: re-read the own page of every program (polite fetcher, robots.txt,
     address guard on every hop), confirm its deadline and who can apply from the page text (code
-    first, then the AI on haiku for what code leaves open; every claim keeps a verbatim quote),
+    first, then the AI (the ``page_reader`` model) for what code leaves open; every claim keeps
+    a verbatim quote),
     cache the readings and regenerate the site. Readings younger than ``max_age`` days are
     kept; at most ``budget`` pages are read and the run stops after ``minutes``. Readings are
     saved at once (every few pages, and at the end), and the state is read again under the run

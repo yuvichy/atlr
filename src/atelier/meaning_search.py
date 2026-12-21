@@ -54,7 +54,6 @@ MAX_WEIGHTED = 30
 MIN_WEIGHT = 0.1
 MAX_CACHED = 500
 MAX_CACHE_BYTES = 2_000_000  # a larger file is not ours: set aside unread
-MEANING_MODEL = "haiku"  # the small fast model: a query is a few words, the answer a list
 
 Source = Literal["ai", "cache", "fallback"]
 

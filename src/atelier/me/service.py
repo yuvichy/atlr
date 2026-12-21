@@ -44,6 +44,7 @@ from atelier.me.suggest import (
     save_suggestions,
     suggest,
 )
+from atelier.model_config import Models
 
 DEFAULT_WORKERS = 8
 DEFAULT_CALIBRATE = 40
@@ -73,7 +74,9 @@ class MeService:
         evidence_waiting: Callable[[], int] = lambda: 0,
         rubric_files: Sequence[Path] = (),
         areas_path: Path | None = None,
+        models: Models | None = None,
     ) -> None:
+        self.models = models or Models()
         self.areas_path = areas_path
         self.evidence_people = evidence_people
         self.evidence_waiting = evidence_waiting
@@ -169,8 +172,10 @@ class MeService:
             "suggest", self._suggest_corrections if from_corrections else self._suggest
         )
 
-    def suggest_now(self, model: str = "sonnet") -> Suggestions:
-        """Run the suggestion step here and now (the CLI; the site uses ``start_suggest``)."""
+    def suggest_now(self, model: str | None = None) -> Suggestions:
+        """Run the suggestion step here and now (the CLI; the site uses ``start_suggest``) with
+        ``model``, else the configured ``suggest`` model."""
+        model = model or self.models.suggest
         fit = load_fit(self.fit_path)
         out = suggest(
             self.materials.texts(),
@@ -201,7 +206,7 @@ class MeService:
         if not lines:
             raise MeError("Correct a few ratings first (r on a row), then ask for edits")
         try:
-            output = self._runner("sonnet")(build_correction_prompt(lines, fit))
+            output = self._runner(self.models.suggest)(build_correction_prompt(lines, fit))
         except RunnerError as exc:
             raise SuggestError(f"the AI step failed: {exc}") from None
         found = parse_correction_items(output, lines, fit)
@@ -209,7 +214,7 @@ class MeService:
             sug = load_suggestions(self._suggestions_path) or {
                 "version": 1,
                 "created": self.clock().isoformat(),
-                "model": "sonnet",
+                "model": self.models.suggest,
                 "profile": "",
                 "profile_approved": False,
                 "items": [],
@@ -234,15 +239,17 @@ class MeService:
     def rate_now(
         self,
         *,
-        mode: str = "auto",
+        mode: str | None = None,
         workers: int | None = None,
         calibrate: int | None = None,
         limit: int | None = None,
         log: Callable[[str], None] | None = None,
     ) -> str:
-        """Rate here and now (the CLI; the site uses ``start_rate``); a one-line result."""
+        """Rate here and now (the CLI; the site uses ``start_rate``); a one-line result.
+        ``mode``: a model, ``auto`` (calibrate ``rate_candidate`` against ``rate``), or None
+        for the configured ``rate`` model."""
         fit = load_fit(self.fit_path)
-        self._runner("sonnet")
+        self._runner(self.models.rate)
         profile = approved_profile(load_suggestions(self._suggestions_path))
         examples = examples_block(
             self.corrections(), {p.id: p for p in self.people()}, self.store.load()["ratings"]
@@ -253,7 +260,9 @@ class MeService:
             profile,
             self._runner,
             self.store,
-            mode=mode,
+            mode=mode or self.models.rate,
+            reference=self.models.rate,
+            candidate=self.models.rate_candidate,
             workers=workers or self.workers,
             calibrate=calibrate or self.calibrate,
             limit=limit,
@@ -277,7 +286,7 @@ class MeService:
     def evidence_now(
         self,
         *,
-        model: str = "sonnet",
+        model: str | None = None,
         workers: int | None = None,
         limit: int | None = None,
         only: Sequence[str] = (),
@@ -286,6 +295,7 @@ class MeService:
         """Evidence-rate (fit 1-5, a concrete why, three signals) the people who have a profile
         summary, here and now (the CLI); a one-line result. The private rubric files are read
         here and go only to the claude CLI."""
+        model = model or self.models.evidence
         fit = load_fit(self.fit_path)
         runner = self._runner(model)
         rubric = load_rubric(self.rubric_files, fit)

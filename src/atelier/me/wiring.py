@@ -16,6 +16,7 @@ from atelier.me.evidence import EvidencePerson, evidence_person
 from atelier.me.rate import Person, sort_people
 from atelier.me.ratings import Busy
 from atelier.me.service import MeService, RunnerFor
+from atelier.model_config import Models
 from atelier.models import Opportunity, OppType, Status
 from atelier.pipeline import LockBusy, Paths, regenerate_site, run_lock
 from atelier.state import load_dismissed, load_state
@@ -66,6 +67,7 @@ def build_service(
     *,
     clock: Callable[[], datetime] = datetime.now,
     workers: int = 8,
+    models: Models | None = None,
 ) -> MeService:
     cache: tuple[tuple[int, int], list[Person]] | None = None
 
@@ -123,4 +125,5 @@ def build_service(
             paths.me.parent / "rating-tiers.md",  # tier examples and other private guidance
         ),
         areas_path=paths.me.parent / FILE_NAME,
+        models=models,
     )

@@ -13,8 +13,9 @@ shared by several people (one lab link on two records) is read once.
 the people listed, the lab's own words, and accuracy flags (dead link, a site that never
 mentions the person or Chicago, a lab link that moved to another site, a topic that does not
 match our one-liner, mixed or contradictory statements). Code reads everything it can. Only
-when the pages mention undergraduates in a way no pattern classifies is the AI asked (model
-``haiku``, no tools, JSON only); its quote is kept only if it is on that page's text.
+when the pages mention undergraduates in a way no pattern classifies is the AI asked (the
+``labcrawl`` model of ``local/models.toml``, no tools, JSON only); its quote is kept only if it
+is on that page's text.
 """
 
 import json

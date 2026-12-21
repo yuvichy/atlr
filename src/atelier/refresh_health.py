@@ -17,13 +17,14 @@ written atomically and read leniently (anything unreadable counts as "no record 
 
 import json
 import subprocess
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from atelier.models import Coverage
 from atelier.state import atomic_write_json
 
 VERSION = 1
@@ -55,6 +56,23 @@ def _load(path: Path) -> dict[str, Any]:
 def _write(path: Path, data: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     atomic_write_json(path, data)
+
+
+EMPTY_DIRECTORY = "faculty list read empty"
+
+
+def failed_sources(
+    failed: Iterable[str], coverage: Iterable[Coverage], directories: Collection[str]
+) -> list[str]:
+    """The sources a run should report as failed: ``failed`` (in order) plus every faculty
+    directory (a name in ``directories``) whose coverage row is "empty". A faculty list that
+    yields nobody is a broken read (a JavaScript list, a changed layout), never a quiet "ok";
+    other empty rows (an event calendar with nothing upcoming) are fine. Each source once."""
+    out = list(dict.fromkeys(failed))
+    for row in coverage:
+        if row.status == "empty" and row.unit in directories and row.unit not in out:
+            out.append(f"{row.unit} ({EMPTY_DIRECTORY})")
+    return out
 
 
 def _when(value: object) -> datetime | None:

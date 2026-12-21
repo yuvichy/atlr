@@ -399,9 +399,10 @@ td.links { text-overflow: clip; }
 .slot { display: inline-block; vertical-align: middle; line-height: 20px; }
 .slot-lab { width: 3.4ch; }
 .slot-page { width: 4.4ch; }
-.slot-email { width: 5.4ch; }
+.slot-email { width: 6.4ch; }
 /* the People links are marks (⌂ lab · ↗ page · @ email), the words are the accessible names */
 td.links.glyphs .slot { width: 2.6ch; text-align: center; }
+td.links.glyphs .slot-email { width: 3.4ch; }
 .cell-link { padding: 1px 2px; margin: 0 -2px; }
 
 tr.is-grey > td, tr.is-grey td .good, tr.is-grey td .cycle-value, tr.is-grey td .hit-list,

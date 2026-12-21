@@ -724,7 +724,11 @@ _TRAINEE = re.compile(
     r"research\s+(?:associate|scientist|staff|specialist|assistant|fellow)",
     re.IGNORECASE,
 )
-_FACULTY = re.compile(r"professor|lecturer|\bdirector\b|\bchair\b", re.IGNORECASE)
+_FACULTY = re.compile(
+    r"professor|lecturer|\bdirector\b|\bchair\b|\bdean\b|\bprovost\b|investigator|"
+    r"group leader|senior fellow",
+    re.IGNORECASE,
+)
 
 
 def is_trainee(role: str | None) -> bool:
@@ -738,8 +742,8 @@ def check_lab(site: Site, person: Person, lab_name: str | None) -> str:
     lab's title or heading, or beside PI / director / professor), "mismatch" when the family
     name is nowhere on the site, the title is a department page, or the lab is named for
     someone else and nothing ties the person to it, "pi_lab" for that last case when the
-    person is a postdoc, student or research staff (the link is their PI's lab), else
-    "unverified"."""
+    person is a postdoc, student or research staff AND the site names them in full (probably
+    their PI's lab), else "unverified"."""
     parts = surnames(person.name)
     if not parts or not site.pages:
         return "unverified"
@@ -772,7 +776,10 @@ def check_lab(site: Site, person: Person, lab_name: str | None) -> str:
         return "mismatch"
     named = _EPONYM.match(lab_name or "")
     if named and _fold(named.group(1)) not in _fold(person.name):
-        return "pi_lab" if is_trainee(person.role) else "mismatch"
+        # "pi_lab" only when the lab site names the person in full (a member of it)
+        if is_trainee(person.role) and full_name_on(folded_seen, person.name):
+            return "pi_lab"
+        return "mismatch"
     return "verified" if own_host else "unverified"
 
 

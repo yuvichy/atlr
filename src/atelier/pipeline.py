@@ -445,9 +445,10 @@ class Env:
     clock: Callable[[], float] = time.monotonic
     fresh_client: Callable[[], httpx.Client] | None = None
     """A client that keeps no response bodies (the lab crawl reads thousands of pages)."""
-    web_runner: Runner | None = None
-    """The web-enabled model call (WebFetch and WebSearch only) that ``atelier confirm`` uses
-    for pages atlr cannot read itself (``atelier.web_fallback``); None: off."""
+    web_runner: Callable[..., str] | None = None
+    """The web-enabled model call (WebFetch only, scoped per call to the item's host through its
+    ``allowed`` option) that ``atelier confirm`` uses for pages atlr cannot read itself
+    (``atelier.web_fallback``); None: off."""
 
 
 # ---- AI runner guard -------------------------------------------------------------------------
@@ -457,9 +458,10 @@ class GuardedRunner:
     """Wraps the AI runner. After ``MAX_CONSECUTIVE_AI_FAILURES`` failures in a row, or a
     missing ``claude`` binary, the AI step is unavailable for the rest of the run: every further
     call raises at once (so a signed-out ``claude`` costs two quick failures, not one per
-    batch). ``None`` gives a disabled runner (``--no-ai``)."""
+    batch). ``None`` gives a disabled runner (``--no-ai``). Keyword options of a call (the web
+    fallback's ``allowed``) are passed on to ``inner``."""
 
-    def __init__(self, inner: Runner | None) -> None:
+    def __init__(self, inner: Callable[..., str] | None) -> None:
         self._inner = inner
         self.enabled = inner is not None
         self.reason: str | None = None if inner is not None else "disabled (--no-ai)"
@@ -471,11 +473,11 @@ class GuardedRunner:
     def available(self) -> bool:
         return self.reason is None
 
-    def __call__(self, prompt: str) -> str:
+    def __call__(self, prompt: str, **options: Any) -> str:
         if self._inner is None or self.reason is not None:
             raise RunnerError(f"AI unavailable: {self.reason}")
         try:
-            out = self._inner(prompt)
+            out = self._inner(prompt, **options)
         except RunnerError as exc:
             self.failures += 1
             self._streak += 1

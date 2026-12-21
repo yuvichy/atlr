@@ -629,7 +629,7 @@ def _expand_runner(
     if executable is None:
         return None
     # No tools at all: expansion needs no browsing (--tools "", web tools also denied).
-    extra = {"model": model} if model else {}
+    extra: dict[str, Any] = {"model": model} if model else {}
     return partial(default_runner, executable=executable, timeout=EXPAND_TIMEOUT, tools=(), **extra)
 
 

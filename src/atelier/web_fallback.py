@@ -4,8 +4,8 @@ Some official pages refuse atlr's polite fetcher (a 403, a bot check, robots.txt
 read, a JavaScript wall). For those, ``atelier confirm`` makes ONE separate, web-enabled model
 call per item (``make_fallback``):
 
-* the local ``claude`` CLI with only ``WebFetch`` and ``WebSearch`` (to find the official page
-  when the URL moved), no file or shell tools, no MCP servers, ``--restricted`` settings, an
+* the local ``claude`` CLI with only ``WebFetch``, approved for the host of the item's page and
+  nothing else (``WebFetch(domain:<host>)``; no ``WebSearch``), no file or shell tools, no MCP servers, ``--restricted`` settings, an
   empty temporary working directory and a minimal environment (``discovery.default_runner``);
 * a prompt holding only public facts: the program's name and organisation, the URL, today's
   date and the reader's public standing ("a current first-year undergraduate at a US
@@ -23,20 +23,21 @@ deep-research prompt (``unreadable_prompt``); the TOML it asks for comes back th
 
 import json
 import tomllib
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit
 
 from atelier.assess import first_year_from
-from atelier.collectors.discovery import Runner, RunnerError
+from atelier.collectors.discovery import RunnerError
 from atelier.confirm import AiReading, Fallback, _object, first_year_of, validate_ai
 from atelier.deadline_time import read_deadline_time
 from atelier.models import Opportunity, PageReading
 from atelier.netguard import public_url
 
-WEB_TOOLS = ("WebFetch", "WebSearch")
-WEB_TIMEOUT = 240.0  # seconds for one web-enabled call (it fetches and may search)
+WEB_TOOLS = ("WebFetch",)  # no WebSearch: each call may fetch from the item's own host only
+WEB_TIMEOUT = 240.0  # seconds for one web-enabled call (it may fetch several pages)
 WEB_PROVENANCE = "web-fetch (Claude)"
 RESEARCH_PROVENANCE = "deep research"
 STANDING = "a current first-year undergraduate at a US university"
@@ -57,8 +58,8 @@ _SCHEMA = """Return ONLY one JSON object, with no prose before or after it:
             "provider": "..." or null, "quote": "..."}]}"""
 
 _RULES = """Rules:
-- Read the program's OFFICIAL page (the organisation's own site). If the URL above fails or
-  moved, search for the official page of the same program; never use third-party listings,
+- Read the program's OFFICIAL page at the URL above. If it fails or moved, you may follow
+  links to other pages on the same website only; never use third-party listings,
   aggregators, forums or social media. If you cannot read an official page, return
   {"official_url": null, "page_read": false} and nothing else.
 - deadline: the date applications are due for the next or current cycle (not event, start or
@@ -159,14 +160,18 @@ def reading_from_answer(
     )
 
 
-def make_fallback(runner: Runner, today: date) -> Fallback:
-    """The fallback ``confirm_pages`` calls for an item none of whose pages atlr could read."""
+def make_fallback(runner: Callable[..., str], today: date) -> Fallback:
+    """The fallback ``confirm_pages`` calls for an item none of whose pages atlr could read.
+    ``runner`` takes the prompt and ``allowed``, the permission rules of the call: WebFetch for
+    the host of the item's page only (the CLI puts the account's email in the model's context,
+    so the call must not be able to send requests anywhere else)."""
 
     def read(item: Opportunity, url: str) -> PageReading | None:
         if not may_send(item, url):
             return None
+        host = (urlsplit(url).hostname or "").lower()
         try:
-            text = runner(web_prompt(item, url, today))
+            text = runner(web_prompt(item, url, today), allowed=(f"WebFetch(domain:{host})",))
         except RunnerError:
             return None
         answer = _object(text)

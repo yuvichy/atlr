@@ -107,14 +107,18 @@ def runner_command(
     *,
     tools: tuple[str, ...] = ALLOWED_TOOLS,
     model: str | None = None,
+    allowed: tuple[str, ...] | None = None,
 ) -> list[str]:
     """argv for one sandboxed print-mode call; the prompt is sent on stdin (it never shows in
     the process list). ``tools`` are the built-in tools offered at all; ``()`` gives
     ``--tools ""`` (none, per ``claude --help``), no ``--allowedTools``, and the web tools
-    joined to ``--disallowedTools`` as a second layer."""
+    joined to ``--disallowedTools`` as a second layer. ``allowed`` replaces the pre-approved
+    rules (default: ``tools`` whole), e.g. ``("WebFetch(domain:example.org)",)`` to approve
+    fetches of one host only; with ``--permission-mode dontAsk`` anything else is denied."""
     if model is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]*", model):
         raise ValueError(f"odd model name: {model!r}")
-    allow = ["--allowedTools", ",".join(tools)] if tools else []
+    rules = tools if allowed is None else allowed
+    allow = ["--allowedTools", ",".join(rules)] if tools and rules else []
     deny = [*DISALLOWED_TOOLS, *(t for t in ALLOWED_TOOLS if t not in tools)]
     return [
         executable,
@@ -185,6 +189,7 @@ def default_runner(
     executable: str = "claude",
     tools: tuple[str, ...] = ALLOWED_TOOLS,
     model: str | None = None,
+    allowed: tuple[str, ...] | None = None,
 ) -> str:
     """Run the local ``claude`` CLI (the user's subscription; no API key) on ``prompt`` with
     only WebSearch and WebFetch, in a fresh empty temporary directory, with a hard timeout.
@@ -193,7 +198,7 @@ def default_runner(
     with tempfile.TemporaryDirectory(prefix="atelier-ai-", ignore_cleanup_errors=True) as cwd:
         try:
             code, stdout = _run(
-                runner_command(executable, tools=tools, model=model),
+                runner_command(executable, tools=tools, model=model, allowed=allowed),
                 cwd=cwd,
                 input=prompt,
                 timeout=timeout,

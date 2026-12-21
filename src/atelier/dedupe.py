@@ -7,8 +7,8 @@ www.quillprogram.example.org/program/summer-2027 vs the catalogue's "QUILL Summe
 quillprogram.example.org/apply. ``fold_into_catalogue`` folds such a copy into the catalogue entry when
 
 * the two share a site (host without "www.", never a shared hosting site such as Greenhouse
-  job boards or Google Docs), or the entry's organisation is named in the copy's title or
-  organisation; and
+  job boards or Google Docs; a sister domain such as cooperativeai.org and cooperativeai.com
+  counts), or the entry's organisation is named in the copy's title or organisation; and
 * their names match: at least two significant words in common, covering at least 75% of the
   shorter name (``name_tokens``: case, accents, punctuation and stop words ignored, acronyms in
   parentheses kept, years and seasons kept so cycles stay apart; organisation words are left
@@ -130,6 +130,12 @@ def _hosts(item: Opportunity) -> set[str]:
     return {h for h in hosts if h and h not in SHARED_HOSTS and not h.endswith(".substack.com")}
 
 
+def _stems(item: Opportunity) -> set[str]:
+    """``_hosts`` without the top-level domain: "cooperativeai.org" and "cooperativeai.com" are
+    one organisation's sites."""
+    return {h.rsplit(".", 1)[0] for h in _hosts(item) if "." in h}
+
+
 def _sites(item: Opportunity) -> set[str]:
     """``_hosts``, else (only shared hosting) the item's exact URLs: one Google Doc is one
     site, a whole docs.google.com is not."""
@@ -168,7 +174,7 @@ def same_program(entry: Opportunity, copy: Opportunity) -> bool:
     if not _dates_close(entry, copy):
         return False
     a, b = name_tokens(entry.title), name_tokens(copy.title)
-    if _hosts(entry) & _hosts(copy) and _names_match(a, b):
+    if (_hosts(entry) & _hosts(copy) or _stems(entry) & _stems(copy)) and _names_match(a, b):
         return True
     org = name_tokens(entry.organisation or "")
     named = name_tokens(f"{copy.title} {copy.organisation or ''}")

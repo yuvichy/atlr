@@ -12,9 +12,18 @@ that differ in brackets ("($5,500 stipend)", "(final deadline)"), plurals, acron
 * two items are one program when their core names match and they share a site, or (different
   sites) one name equals or contains the other with at least three words; an item with a
   different year in its title is another cycle; two catalogue entries are never folded;
+  off one page, two items known to be at different institutions, or under different NSF
+  awards of no one institution, are never folded (as in ``normalize.merge_duplicates``);
 * deadlines at most 14 days apart (on one site a missing date is no obstacle; on different
   sites both must be dated and close, or both name the same organisation), or the same page (one page listing several dates folds, and the safe date is kept unconfirmed
-  with every claim, as ``normalize.merge_duplicates`` does).
+  with every claim, as ``normalize.merge_duplicates`` does). The very same title on one site
+  allows ``EDITION_DAYS`` (about six months: further apart is another edition), and on two
+  sites of one registrable domain (two UChicago offices) a name of four or more words folds
+  when one of the two is undated;
+* on one page, an AI wording of a program folds into it when both state exactly the same
+  date and the words that say which program it is (``_distinct``: not ``GENERIC`` words such
+  as "internship", at least two) of one are all in the other's ("Kites - Norway Fellows"
+  and "Specialized internship on kites in Norway").
 
 The primary is the catalogue entry, else the item with the most trustworthy date, else the
 one found by most sources. Its title, id and dates stay; the copies' eligibility, notes,
@@ -42,7 +51,15 @@ from atelier.dedupe import (
     name_tokens,
 )
 from atelier.models import DeadlineClaim, DeadlineKind, Opportunity, OppType
-from atelier.normalize import TITLE_DEADLINE_DAYS, claims_of, merge_duplicates
+from atelier.normalize import (
+    TITLE_DEADLINE_DAYS,
+    _award_ids,
+    _different_institutions,
+    _institution,
+    claims_of,
+    merge_duplicates,
+    title_words,
+)
 from atelier.state import atomic_write_json
 
 MERGED_CAP = 32
@@ -140,12 +157,108 @@ def _days(item: Opportunity) -> set[date]:
     return {c.deadline for c in claims_of(item)}
 
 
-def _close(a: set[date], b: set[date]) -> bool:
-    return min(abs((x - y).days) for x in a for y in b) <= TITLE_DEADLINE_DAYS
+def _close(a: set[date], b: set[date], days: int = TITLE_DEADLINE_DAYS) -> bool:
+    return min(abs((x - y).days) for x in a for y in b) <= days
 
 
 def _org(item: Opportunity) -> set[str]:
     return name_tokens(item.organisation or "")
+
+
+# One name on one site may be one program whose sources disagree by weeks (a feed's "closes"
+# vs the board's); further apart than about six months it is another edition.
+EDITION_DAYS = 183
+# Words that name the kind of program, not which one ("Kites - Norway Fellows" and
+# "Specialized internship on kites in Norway" differ only in these).
+GENERIC = frozenset(
+    [
+        "internship",
+        "intern",
+        "fellowship",
+        "fellow",
+        "scholar",
+        "scholarship",
+        "program",
+        "specialized",
+        "research",
+        "summer",
+        "week",
+        "weeks",
+        "cohort",
+        "course",
+        "school",
+        "grant",
+        "award",
+        "opportunity",
+        "position",
+        "role",
+    ]
+)
+# Hosting shared by unrelated organisers: one registrable domain there is not one institution.
+_SHARED_DOMAINS = frozenset(
+    {"devpost.com", "github.io", "google.com", "notion.site", "substack.com", "wordpress.com"}
+)
+_DOMAIN_WORDS = 4
+
+
+def _same_title(a: Opportunity, b: Opportunity) -> bool:
+    """The very same title (case, accents and punctuation aside): "QUILL: Winter 2027" and
+    "QUILL Summer 2027" share a core name but are two cohorts."""
+    return title_words(a.title, keep_filler=True) == title_words(b.title, keep_filler=True)
+
+
+def _ai(item: Opportunity) -> bool:
+    return item.origin == "ai"
+
+
+def _distinct(title: str) -> set[str]:
+    """The title's words (brackets included) that say which program it is: ``core_tokens``
+    words that are not ``GENERIC`` and not numbers."""
+    words = core_tokens(_BRACKETS.sub(lambda m: " " + m.group(0)[1:-1] + " ", title))
+    return {w for w in words if w not in GENERIC and not w.isdigit()}
+
+
+def _ai_wording(a: Opportunity, b: Opportunity) -> bool:
+    """An AI wording of a program on the program's listing page: one of the two is AI-found,
+    both state the same date, and the words that say which program it is (at least two) of
+    one are all in the other's ("Kites - Norway Fellows (10-week kite internship)" and
+    "Redacted Program 2027)")."""
+    if not (_ai(a) or _ai(b)):
+        return False
+    da, db = _days(a), _days(b)
+    if not da or da != db:
+        return False
+    wa, wb = _distinct(a.title), _distinct(b.title)
+    small, large = (wa, wb) if len(wa) <= len(wb) else (wb, wa)
+    return len(small) >= MIN_DISTINCT and small <= large
+
+
+MIN_DISTINCT = 2
+
+
+def _domains(item: Opportunity) -> set[str]:
+    """Registrable domains of the item's own pages ("datascience.uchicago.edu" ->
+    "uchicago.edu"), shared hosting left out."""
+    out: set[str] = set()
+    for host in _hosts(item):
+        labels = host.split(".")
+        keep = 3 if len(labels) > 2 and len(labels[-1]) == 2 and len(labels[-2]) <= 3 else 2
+        domain = ".".join(labels[-keep:])
+        if domain not in _SHARED_DOMAINS:
+            out.add(domain)
+    return out
+
+
+def _other_institution(a: Opportunity, b: Opportunity) -> bool:
+    """Whether two items are known to be at different institutions or under different NSF
+    awards of no one institution (``normalize.merge_duplicates`` keeps such title matches
+    apart too)."""
+    oa, ob = _institution(a), _institution(b)
+    sa, sb = {oa} if oa else set(), {ob} if ob else set()
+    if _different_institutions(sa, sb):
+        return True
+    wa, wb = _award_ids(a), _award_ids(b)
+    return bool(wa and wb and not wa & wb and not (oa and oa == ob))
 
 
 def same_program(
@@ -163,17 +276,26 @@ def same_program(
     if ya and yb and not ya & yb:
         return False
     same_page = bool(_urls(a) & _urls(b))
-    one_site = same_page or bool(_hosts(a) & _hosts(b))
-    if not _same_name(core_tokens(a.title), core_tokens(b.title), one_site=one_site):
+    if not same_page and _other_institution(a, b):
         return False
+    one_site = same_page or bool(_hosts(a) & _hosts(b))
+    ca, cb = core_tokens(a.title), core_tokens(b.title)
+    if not _same_name(ca, cb, one_site=one_site):
+        return same_page and _ai_wording(a, b)
     da = _days(a) if days_a is None else days_a
     db = _days(b) if days_b is None else days_b
     if same_page:
         return True
     if one_site:
-        return not da or not db or _close(da, db)
+        return (
+            not da
+            or not db
+            or _close(da, db, EDITION_DAYS if _same_title(a, b) else TITLE_DEADLINE_DAYS)
+        )
     if da and db and _close(da, db):
         return True
+    if ca == cb and len(ca) >= _DOMAIN_WORDS and _domains(a) & _domains(b):
+        return not da or not db  # one university's two sites, one of them undated
     return bool(_org(a)) and _org(a) == _org(b)
 
 

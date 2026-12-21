@@ -5,8 +5,9 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
+from atelier.catalogue import SOURCE_NAME as CATALOGUE_SOURCE
 from atelier.models import (
     DeadlineClaim,
     DeadlineKind,
@@ -70,12 +71,29 @@ def _safer(a: DeadlineClaim, b: DeadlineClaim, today: date | None) -> bool:
     return (not a_up, a.deadline) < (not b_up, b.deadline)
 
 
+# The source name of claims read from programs' own pages (``programs.LABEL``; defined here
+# because programs imports this module).
+PROGRAM_PAGES = "program pages"
+# The AI steps' source names ("ai-discovery", "ai: <page>"): the least trusted dates.
+_AI_SOURCE = re.compile(r"^ai\b", re.IGNORECASE)
+
+
+def claim_trust(claim: DeadlineClaim) -> int:
+    """How far a claim's source is trusted when sources disagree: the curated catalogue or the
+    program's own page (2), another listing or feed (1), an AI reading (0)."""
+    if claim.source in (CATALOGUE_SOURCE, PROGRAM_PAGES):
+        return 2
+    return 0 if _AI_SOURCE.match(claim.source) else 1
+
+
 def _resolve(
     claims: tuple[DeadlineClaim, ...], today: date | None
 ) -> tuple[DeadlineClaim, DeadlineKind, tuple[DeadlineClaim, ...]] | None:
     """The shown claim, its kind and the claims to keep, when sources disagree: two sources
-    (source name and page) whose own safe dates differ. The safe date is the
-    earliest one (on or after ``today`` when one is), always unconfirmed. None when they
+    (source name and page) whose own safe dates differ. The shown date is the earliest
+    upcoming one (on or after ``today``) of the most trusted sources that have an upcoming
+    date (``claim_trust``: the catalogue or the program's page over feeds, feeds over the AI),
+    else the earliest; always unconfirmed, and every claim is kept as a note. None when they
     agree."""
     per_origin: dict[tuple[str, str], DeadlineClaim] = {}
     for claim in claims:  # one claim per source and page: its own safe (earliest) date
@@ -88,7 +106,11 @@ def _resolve(
         return None
     ordered = tuple(sorted(unique, key=lambda c: (c.deadline, -_KIND_RANK[c.kind], c.source)))
     upcoming = [c for c in ordered if today is None or c.deadline >= today]
-    shown = upcoming[0] if upcoming else ordered[0]
+    if upcoming:
+        best = max(claim_trust(c) for c in upcoming)
+        shown = next(c for c in upcoming if claim_trust(c) == best)
+    else:
+        shown = ordered[0]
     return shown, DeadlineKind.UNCONFIRMED, ordered
 
 
@@ -109,11 +131,6 @@ def with_claims(
         evidence_quote=shown.quote,
         deadline_claims=kept,
     )
-
-
-# The source name of claims read from programs' own pages (``programs.LABEL``; defined here
-# because programs imports this module).
-PROGRAM_PAGES = "program pages"
 
 
 def refresh_deadline(item: Opportunity, again: Opportunity, today: date) -> Opportunity:
@@ -256,14 +273,34 @@ def _with_identity(merged: Opportunity, copies: list[Opportunity]) -> Opportunit
     )
 
 
-def _url_keys(item: Opportunity) -> set[str]:
-    """Canonical URLs that identify the item. Labs only meet labs (their person page or
-    contact page); other types meet each other whatever type each collector gave them."""
+# Query parameters that only track a click (mailing lists, ads, shares), never name a page.
+_TRACKING = re.compile(
+    r"^(?:utm_\w+|mc_cid|mc_eid|gclid|fbclid|msclkid|igshid|ref|ref_src|rcm|trk|si|_hsenc|_hsmi"
+    r"|mkt_tok)$",
+    re.IGNORECASE,
+)
+
+
+def match_url(url: str) -> str:
+    """A page's address for matching copies: ``canonical_url`` without the scheme, a leading
+    "www.", the trailing slash and the tracking query parameters (``_TRACKING``); the path's
+    case and the other query parameters are kept. Never an id (ids use ``canonical_url``)."""
+    parts = urlsplit(url.strip())
+    host = parts.netloc.lower().removeprefix("www.")
+    query = urlencode([(k, v) for k, v in parse_qsl(parts.query) if not _TRACKING.match(k)])
+    return host + parts.path.rstrip("/") + (f"?{query}" if query else "")
+
+
+def _url_keys(item: Opportunity, *, loose: bool = False) -> set[str]:
+    """Canonical URLs that identify the item (``match_url`` forms when ``loose``). Labs only
+    meet labs (their person page or contact page); other types meet each other whatever type
+    each collector gave them."""
     space = "lab" if item.type is OppType.LAB else "item"
     urls = [*item.source_urls]
     if item.type is OppType.LAB and item.contact_url:
         urls.append(item.contact_url)
-    return {f"{space}:{canonical_url(u)}" for u in urls}
+    key = match_url if loose else canonical_url
+    return {f"{space}:{key(u)}" for u in urls}
 
 
 _ACRONYM_LABEL = re.compile(r"\(\s*[A-Z][A-Z0-9&.]{1,7}\s*\)")
@@ -328,13 +365,13 @@ def _title_keys(item: Opportunity) -> set[str]:
     return keys
 
 
-def _listing_keys(items: list[Opportunity]) -> set[str]:
+def _listing_keys(items: list[Opportunity], *, loose: bool = False) -> set[str]:
     """URL keys that one source attaches to two or more distinct items: a listing page."""
     seen: dict[tuple[str, str], str] = {}
     shared: set[str] = set()
     for item in items:
         for source in item.sources:
-            for key in _url_keys(item):
+            for key in _url_keys(item, loose=loose):
                 first = seen.setdefault((source, key), item.id)
                 if first != item.id:
                     shared.add(key)
@@ -344,8 +381,10 @@ def _listing_keys(items: list[Opportunity]) -> set[str]:
 def merge_duplicates(
     items: list[Opportunity], *, listing_urls: Iterable[str] = (), today: date | None = None
 ) -> list[Opportunity]:
-    """Merge items sharing an id, then items sharing a canonical item-level URL, then programs
-    with the same significant title words on the same site (``_title_keys``).
+    """Merge items sharing an id, then items sharing a canonical item-level URL, then items
+    sharing a ``match_url`` (the same page with or without "www.", a trailing slash or tracking
+    parameters; only when the organisations are compatible or the titles share a word), then
+    programs with the same significant title words on the same site (``_title_keys``).
 
     Listing-page URLs never merge anything: those in ``listing_urls`` (e.g. the registry's
     page URLs) and any URL one source attaches to several distinct items. Order follows each
@@ -363,8 +402,14 @@ def merge_duplicates(
     merged = list(by_id.values())
     members = [copies[m.id] for m in merged]
 
-    excluded = {f"{space}:{canonical_url(u)}" for u in listing_urls for space in ("lab", "item")}
-    excluded |= _listing_keys(merged)
+    listing = tuple(listing_urls)
+    excluded = {
+        f"{space}:{key(u)}"
+        for u in listing
+        for space in ("lab", "item")
+        for key in (canonical_url, match_url)
+    }
+    excluded |= _listing_keys(merged) | _listing_keys(merged, loose=True)
     parent = list(range(len(merged)))
     # Per union-find root: the dates of the group's EVENT members. Occurrences of a recurring
     # event share a page but not a date, so two groups whose event-date sets are both non-empty
@@ -395,10 +440,20 @@ def merge_duplicates(
     # and under one award; a shared URL is still proof enough.
     orgs = [{o} if (o := _institution(item)) else set() for item in merged]
     awards = [set(_award_ids(item)) for item in merged]
+    # Per root: the significant title words of the group (a URL variant checks them).
+    names = [set(title_words(item.title)) for item in merged]
 
-    def unite(i: int, j: int, *, by_title: bool = False) -> None:
+    def unite(i: int, j: int, *, by_title: bool = False, variant: bool = False) -> None:
         ri, rj = find(i), find(j)  # equal roots fall through harmlessly
         if dates[ri] and dates[rj] and dates[ri] != dates[rj]:
+            return
+        # a URL variant (www, tracking) is one page only for a compatible organisation or name
+        if (
+            variant
+            and ri != rj
+            and _different_institutions(orgs[ri], orgs[rj])
+            and not names[ri] & names[rj]
+        ):
             return
         if by_title and ri != rj:
             if _different_institutions(orgs[ri], orgs[rj]):
@@ -414,6 +469,7 @@ def merge_duplicates(
         orgs[root] |= orgs[child]
         awards[root] |= awards[child]
         dates[root] |= dates[child]
+        names[root] |= names[child]
 
     owners: dict[str, list[int]] = {}
     for i, item in enumerate(merged):  # pages first, so title checks see whole URL groups
@@ -421,6 +477,11 @@ def merge_duplicates(
             for j in owners.setdefault(key, []):
                 unite(j, i)
             owners[key].append(i)
+    for i, item in enumerate(merged):  # then the same pages written differently
+        for key in sorted(_url_keys(item, loose=True) - excluded):
+            for j in owners.setdefault(f"~{key}", []):
+                unite(j, i, variant=True)
+            owners[f"~{key}"].append(i)
     for i, item in enumerate(merged):
         for key in sorted(_title_keys(item)):
             for j in owners.setdefault(key, []):

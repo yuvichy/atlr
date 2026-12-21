@@ -948,7 +948,7 @@ td.relevance .mine-mark { display: inline-block; width: 0; overflow: visible; ma
 td.ug { color: var(--ink-2); }
 td.ug.good { color: var(--green); }
 td.signal { color: var(--ink-3); }
-td.dept .lab-name { color: var(--ink-3); }
+td.dept .lab-name { color: var(--ink); }
 .grid td.labmark { text-align: center; padding: 0; color: var(--ink-3); }
 /* a lab is a row like a professor; opened, its professors sit under it, indented */
 .grid tr.lab-child > td.name { padding-left: 24px; }

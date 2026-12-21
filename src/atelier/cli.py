@@ -82,7 +82,13 @@ from atelier.me.service import DEFAULT_CALIBRATE, DEFAULT_WORKERS, MeError, Runn
 from atelier.me.suggest import SuggestError
 from atelier.me.wiring import build_service
 from atelier.meaning_search import MeaningSearch
-from atelier.model_config import MODEL_ALIASES, MODELS_FILE, is_model_name, load_models
+from atelier.model_config import (
+    MODEL_ALIASES,
+    MODELS_FILE,
+    Models,
+    is_model_name,
+    load_models,
+)
 from atelier.models import Status
 from atelier.netguard import pinned_transport
 from atelier.normalize import apply_status
@@ -130,6 +136,8 @@ from atelier.tls import ssl_context
 from atelier.web_fallback import WEB_TIMEOUT, WEB_TOOLS
 
 _ID = re.compile(r"[0-9a-f]{16}")
+# Commands that go on with the built-in models when local/models.toml is broken.
+KEEP_RUNNING = ("run", "serve")
 
 
 # ---- real implementations of the hooks ----------------------------------------------------
@@ -151,6 +159,11 @@ def real_env(args: argparse.Namespace) -> Env:
         if getattr(args, "ai_timeout", None):
             extra["timeout"] = args.ai_timeout
         runner = partial(default_runner, executable=executable, **extra)
+    # One-liners get their own no-tools runner on the one_liners model, in every command.
+    lines_model = getattr(args, "one_liner_model", None) if runner is not None else None
+    lines_runner = None
+    if lines_model is not None:
+        lines_runner = partial(default_runner, executable=executable, model=lines_model, tools=())
     web_runner = None
     if runner is not None and getattr(args, "web", False):
         web_runner = partial(
@@ -171,6 +184,7 @@ def real_env(args: argparse.Namespace) -> Env:
     root = Path(getattr(args, "root", None) or ROOT)
     key_path = Paths.under(root).openalex_key
     key = load_api_key(key_path, warnings=warnings)
+    warnings += getattr(args, "config_warnings", [])
     for warning in warnings:
         print(f"atelier: {warning}", file=sys.stderr)
     return Env(
@@ -186,7 +200,8 @@ def real_env(args: argparse.Namespace) -> Env:
         browser=_browser(args, root),
         fresh_client=page_client,
         web_runner=web_runner,
-        model=getattr(args, "model", None),
+        one_liner_runner=lines_runner,
+        one_liner_model=lines_model,
     )
 
 
@@ -995,7 +1010,9 @@ def build_parser() -> argparse.ArgumentParser:
     reading.add_argument(
         "--no-browser", dest="browser", action="store_false", help="skip the browser step"
     )
-    run.set_defaults(func=cmd_run, model_steps={"model": "pipeline"})
+    run.set_defaults(
+        func=cmd_run, model_steps={"model": "pipeline", "one_liner_model": "one_liners"}
+    )
     health.set_defaults(func=cmd_health)
 
     login = sub.add_parser(
@@ -1021,7 +1038,9 @@ def build_parser() -> argparse.ArgumentParser:
     profile = sub.add_parser("profile", help="backfill professor profiles, then rewrite the site")
     profile.add_argument("--budget", type=int, default=60, help="people profiled this time")
     profile.add_argument("--claude", help="absolute path of the claude CLI")
-    profile.set_defaults(func=cmd_profile, model_steps={"model": "pipeline"})
+    profile.set_defaults(
+        func=cmd_profile, model_steps={"model": "pipeline", "one_liner_model": "one_liners"}
+    )
 
     ol = sub.add_parser("one-liners", help="fill missing one-liners only, saving as it goes")
     ol.add_argument(
@@ -1221,9 +1240,18 @@ def main(argv: list[str] | None = None, *, hooks: Hooks | None = None) -> int:
         try:
             args.models = load_models(Path(args.root) / MODELS_FILE)
         except ValueError as exc:
-            return _err(str(exc))
+            if args.command not in KEEP_RUNNING:
+                return _err(str(exc))
+            # The daily refresh and the server must not stop on a typo: say so, and go on
+            # with the built-in models (validated, the top model everywhere).
+            warning = f"{exc}; using the built-in models"
+            print(f"atelier: warning: {warning}", file=sys.stderr)
+            args.models = Models()
+            args.config_warnings = [warning]
         for attr, step in args.model_steps.items():
             if getattr(args, attr, None) is None:  # a --model flag wins
                 setattr(args, attr, getattr(args.models, step))
+        if args.command == "one-liners":
+            args.one_liner_model = args.model
     func: Callable[[argparse.Namespace, Hooks], int] = args.func
     return func(args, hooks or Hooks())

@@ -456,12 +456,20 @@ class Env:
     """The web-enabled model call (WebFetch only, scoped per call to the item's host through its
     ``allowed`` option) that ``atelier confirm`` uses for pages atlr cannot read itself
     (``atelier.web_fallback``); None: off."""
-    model: str | None = None
-    """The model behind ``runner`` (``local/models.toml``), part of each one-liner's key so a
-    new model writes every line again once; None: unnamed (dry runs, tests)."""
+    one_liner_runner: Runner | None = None
+    """The no-tools runner on the ``one_liners`` model that writes one-liners in full runs and
+    profile backfills; None: ``runner`` writes them (dry runs, tests)."""
+    one_liner_model: str | None = None
+    """The model one-liners are written with (``one_liners`` of ``local/models.toml``), saved
+    with each line so a new model writes every line again once; None: unrecorded."""
 
 
 # ---- AI runner guard -------------------------------------------------------------------------
+
+
+def _one_liner_ai(env: "Env", ai: "GuardedRunner") -> "GuardedRunner":
+    """The guarded one-liner runner: ``env.one_liner_runner`` when set, else ``ai``."""
+    return ai if env.one_liner_runner is None else GuardedRunner(env.one_liner_runner)
 
 
 class GuardedRunner:
@@ -1920,16 +1928,18 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.warnings,
     )
     run.step(FULL_STEPS[17])
+    lines_ai = _one_liner_ai(run.env, run.ai)
     profiled, before = run.items, cache
     (run.items, cache), _ = _guard(
         "One-liners",
         lambda: write_one_liners(
-            run.ai,
+            lines_ai,
             profiled,
             before,
-            budget=ONE_LINER_BUDGET if run.ai.available else 0,
+            budget=ONE_LINER_BUDGET if lines_ai.available else 0,
             warnings=run.warnings,
-            model=run.env.model,
+            model=run.env.one_liner_model,
+            log=run.env.log,
         ),
         (profiled, before),
         run.failed,
@@ -2074,7 +2084,7 @@ def regenerate_site(
 def run_light(paths: Paths, env: Env) -> Path:
     """Re-check the public program pages, update deadlines, regenerate the site."""
     today = env.today
-    warnings: list[str] = []
+    warnings: list[str] = list(env.setup_warnings)
     failed: list[str] = []
     sources = load_sources(paths.sources)
     profile = load_profile(paths.profile)
@@ -2212,7 +2222,13 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
     (items, cache), _ = _guard(
         "One-liners",
         lambda: write_one_liners(
-            ai, profiled, before, budget=ONE_LINER_BUDGET, warnings=warnings, model=env.model
+            _one_liner_ai(env, ai),
+            profiled,
+            before,
+            budget=ONE_LINER_BUDGET,
+            warnings=warnings,
+            model=env.one_liner_model,
+            log=env.log,
         ),
         (profiled, before),
         failed,
@@ -2293,7 +2309,8 @@ def run_one_liners(
             budget=chunk,
             thin_min_works=thin_min_works,
             warnings=warnings,
-            model=env.model,
+            model=env.one_liner_model,
+            log=env.log,
         )
         changed = {pid: p for pid, p in new.items() if cache.get(pid) != p}
         loaded = cache
@@ -2315,7 +2332,12 @@ def run_one_liners(
                 merged[pid] = (
                     mine
                     if theirs is None
-                    else replace(theirs, one_liner=mine.one_liner, one_liner_key=mine.one_liner_key)
+                    else replace(
+                        theirs,
+                        one_liner=mine.one_liner,
+                        one_liner_key=mine.one_liner_key,
+                        one_liner_model=mine.one_liner_model,
+                    )
                 )
             disk.update(merged)
             save_profiles(paths.profiles, disk)

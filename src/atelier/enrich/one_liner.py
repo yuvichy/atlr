@@ -43,7 +43,7 @@ at this step (enrichment runs after it).
 import hashlib
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import replace
 from datetime import date
 from typing import Any
@@ -57,6 +57,7 @@ from atelier.collectors.discovery import (
     _untrusted_block,
 )
 from atelier.collectors.profiles import ProfileCache, _display
+from atelier.model_config import canonical_model
 from atelier.models import LabProfile, Opportunity, OppType
 
 LABEL = "ai-one-liners"
@@ -279,10 +280,10 @@ def _names_the_person(text: str, parts: set[str]) -> bool:
     return False
 
 
-def one_liner_key(item: Opportunity, profile: LabProfile, model: str | None = None) -> str:
+def one_liner_key(item: Opportunity, profile: LabProfile) -> str:
     """Stable hash of what the line is written from (the person's name, summary, lab-page
-    words and recent works), of the rules it is checked by and of the ``model`` that writes it
-    (so a new model writes every line again once; None, an unnamed model, leaves it out)."""
+    words and recent works) and of the rules it is checked by. The model that wrote the line
+    is kept apart, in ``one_liner_model``."""
     parts: list[object] = [
         item.contact_name or item.title,
         profile.summary,
@@ -294,8 +295,6 @@ def one_liner_key(item: Opportunity, profile: LabProfile, model: str | None = No
     works = sorted({" ".join(w.casefold().split()) for w in item.recent_works} - {""})
     if works:
         parts.append(works)
-    if model is not None:
-        parts.append({"model": model})
     body = json.dumps(parts, ensure_ascii=False)
     return hashlib.sha256(body.encode()).hexdigest()[:16]
 
@@ -480,16 +479,21 @@ def write_one_liners(
     thin_min_works: int = 0,
     warnings: list[str],
     model: str | None = None,
+    log: Callable[[str], None] = lambda _line: None,
 ) -> tuple[list[Opportunity], ProfileCache]:
     """Write missing or outdated one-liners for profiled LAB items with a summary; return the
     items (same order, each profiled one carrying its updated cached profile) and the cache.
     Call after ``profile_people``; ``budget`` 0 only re-attaches what is cached. ``model``
-    names the model behind ``runner``; it is part of each line's key."""
+    names the model behind ``runner`` and is saved with each line; a line by another model
+    (aliases count as their ids; a line saved before models were recorded counts as another)
+    is written again, once. None (an unnamed model) ignores the recorded model."""
+    want = canonical_model(model) if model is not None else None
     if batch_size < 1:
         raise ValueError("batch_size must be at least 1")
     cache = dict(cache)
     labs = [i for i in items if i.type is OppType.LAB]
     due: list[tuple[Opportunity, LabProfile, str]] = []
+    redo = 0
     seen: set[str] = set()
     for item in labs:
         cached = cache.get(item.id)
@@ -500,9 +504,14 @@ def write_one_liners(
                 continue
             cached = cached or _stub(item)
         seen.add(item.id)
-        key = one_liner_key(item, cached, model)
+        key = one_liner_key(item, cached)
         if cached.one_liner_key != key:
             due.append((item, cached, key))
+        elif want is not None and canonical_model(str(cached.one_liner_model)) != want:
+            due.append((item, cached, key))
+            redo += 1
+    if redo:
+        log(f"{redo} one-liners were written by another model; writing them again")
     due.sort(key=lambda d: (-d[0].score, d[0].id))
     chosen = due[: max(budget, 0)]
     if len(due) > len(chosen):
@@ -531,7 +540,9 @@ def write_one_liners(
         for pid, line in found.items():
             if line is None:
                 line = olds.get(pid)
-            cache[pid] = replace(cache[pid], one_liner=line, one_liner_key=keys[pid])
+            cache[pid] = replace(
+                cache[pid], one_liner=line, one_liner_key=keys[pid], one_liner_model=model
+            )
     out = [
         replace(i, profile=cache[i.id])
         if i.type is OppType.LAB and i.id in cache and i.profile != cache[i.id]

@@ -33,6 +33,7 @@ from atelier.collectors.discovery import (
 from atelier.fit import FitConfig
 from atelier.me.ratings import Busy, Rating, RatingStore
 from atelier.me.text import redact, squash
+from atelier.model_config import canonical_model
 from atelier.models import Opportunity, OppType
 
 RATE_VERSION = 1  # bump when the prompt or scale changes: everyone is rated again
@@ -288,19 +289,30 @@ def run_rating(
     (``candidate`` calibrated against ``reference``)."""
     pkey = profile_key(profile, fit)
     saved = store.load()
-    # A rating by another model counts as stale (rated again once); auto accepts either model
-    # of the pair, since its calibration may pick either.
-    models = {reference, candidate} if mode == "auto" else {mode}
+    pair = (reference, candidate)
+    calibration = saved["calibration"] if saved["profile_key"] == pkey else None
+    if calibration is not None and not _fits(calibration, pair):
+        calibration = None  # another pair, or a choice outside the pair: calibrate again
+    # A rating by another model counts as stale (rated again once). Auto accepts either model
+    # of the pair, since its calibration may pick either; a named model also accepts the
+    # current calibration's choice, so switching modes does not redo that work.
+    models = {canonical_model(m) for m in (pair if mode == "auto" else (mode,))}
+    if calibration is not None:
+        models.add(canonical_model(str(calibration["chosen"])))
 
-    def fresh(p: Person) -> bool:
-        entry = saved["ratings"].get(p.id, {})
-        return entry.get("key") == person_key(p, pkey) and entry.get("model") in models
+    def same_input(p: Person) -> bool:
+        return bool(saved["ratings"].get(p.id, {}).get("key") == person_key(p, pkey))
 
-    todo = [p for p in people if not fresh(p)]
+    def by_model(p: Person) -> bool:
+        return canonical_model(str(saved["ratings"][p.id].get("model"))) in models
+
+    todo = [p for p in people if not (same_input(p) and by_model(p))]
+    redo = sum(1 for p in todo if same_input(p))
+    if redo:
+        log(f"{redo} ratings were written by another model; rating them again")
     if limit is not None:
         todo = todo[:limit]
     report = Report()
-    calibration = saved["calibration"] if saved["profile_key"] == pkey else None
     report.calibration = calibration
     if not todo:
         log("nothing to rate: every person is up to date")
@@ -352,8 +364,7 @@ def run_rating(
 
     model = mode
     if mode == "auto":
-        pair = (reference, candidate)
-        if calibration is not None and (calibration["reference"], calibration["candidate"]) == pair:
+        if calibration is not None:
             model = str(calibration["chosen"])
             log(f"using {model} (calibrated {calibration['date']})")
         else:
@@ -372,6 +383,17 @@ def run_rating(
             log(f"{len(pending)} ratings could not be saved (a run holds the lock); rerun to redo")
         pending.clear()
     return report
+
+
+def _fits(calibration: dict[str, Any], pair: tuple[str, str]) -> bool:
+    """True when ``calibration`` compared ``pair`` (reference, candidate; aliases count as
+    their ids) and chose one of them."""
+    want = tuple(canonical_model(m) for m in pair)
+    had = (
+        canonical_model(str(calibration["reference"])),
+        canonical_model(str(calibration["candidate"])),
+    )
+    return had == want and canonical_model(str(calibration["chosen"])) in want
 
 
 def _calibrate(

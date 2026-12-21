@@ -198,6 +198,7 @@ class LabProfile:
     digest_checked: date | None = None
     one_liner: str | None = None
     one_liner_key: str | None = None
+    one_liner_model: str | None = None  # the model that wrote ``one_liner`` (None: unrecorded)
 
 
 LAB_SIGNALS = (

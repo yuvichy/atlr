@@ -20,6 +20,10 @@ MODELS_FILE = Path("local") / "models.toml"
 TOP_MODEL = "claude-opus-5-6"
 SECOND_MODEL = "claude-sonnet-5-6"
 MODEL_ALIASES = ("opus", "sonnet", "haiku")
+# What each alias resolved to, observed 2026-12-21 from the ``modelUsage`` of one
+# ``claude -p --model <alias>`` call each. Used only to compare saved work ("opus" and
+# "claude-opus-5-6" wrote the same rating), never to choose a model.
+_RESOLVED = {"opus": TOP_MODEL, "sonnet": SECOND_MODEL, "haiku": "claude-haiku-5-5"}
 
 # The same shape ``collectors.discovery.runner_command`` accepts (no leading dash, so a name
 # can never read as a flag), so a name accepted here never fails later at the runner.
@@ -31,12 +35,17 @@ def is_model_name(value: object) -> bool:
     return isinstance(value, str) and _NAME.fullmatch(value) is not None
 
 
+def canonical_model(name: str) -> str:
+    """The full id an alias stands for (``opus`` -> ``claude-opus-5-6``); other names as given."""
+    return _RESOLVED.get(name, name)
+
+
 @dataclass(frozen=True)
 class Models:
     """The model for each AI step."""
 
-    pipeline: str = TOP_MODEL  # atelier run / profile: discovery, profiles, one-liners
-    one_liners: str = TOP_MODEL  # atelier one-liners
+    pipeline: str = TOP_MODEL  # atelier run / profile: discovery, profiles
+    one_liners: str = TOP_MODEL  # one-liners, in run, profile and atelier one-liners
     labcrawl: str = TOP_MODEL  # lab-site sentences code cannot classify
     page_reader: str = TOP_MODEL  # atelier confirm: deadlines and eligibility from a page
     web_fallback: str = TOP_MODEL  # atelier confirm: domain-scoped WebFetch fallback
@@ -53,19 +62,32 @@ STEPS = tuple(f.name for f in fields(Models))
 
 def load_models(path: Path) -> Models:
     """Read and validate ``path`` (``local/models.toml``); missing means the defaults.
-    Raises ValueError naming the file and the bad setting."""
+    Raises ValueError naming the file and the bad setting (``auto`` is a mode of
+    ``atelier me rate``, never a step's model; ``rate`` and ``rate_candidate`` must differ,
+    or the calibration would compare a model with itself)."""
     if not path.exists():
         return Models()
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ValueError(f"{path}: could not be read ({type(exc).__name__})") from exc
+    try:
+        data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path}: invalid TOML: {exc}") from exc
     unknown = sorted(set(data) - {"default", *STEPS})
     if unknown:
         raise ValueError(f"models.toml: unknown settings: {', '.join(unknown)}")
     for key, value in data.items():
-        if not is_model_name(value):
+        if not is_model_name(value) or value == "auto":
             raise ValueError(f"models.toml: {key} must be a model alias or id, e.g. {TOP_MODEL}")
     default = data.get("default")
     chosen = {s: data.get(s, default) for s in STEPS}
-    return Models(**{s: v for s, v in chosen.items() if v is not None})
+    models = Models(**{s: v for s, v in chosen.items() if v is not None})
+    if canonical_model(models.rate) == canonical_model(models.rate_candidate):
+        raise ValueError(
+            f"models.toml: rate_candidate must differ from rate (both {models.rate}); "
+            "name a second model, e.g. rate_candidate = "
+            f'"{SECOND_MODEL if canonical_model(models.rate) != SECOND_MODEL else TOP_MODEL}"'
+        )
+    return models

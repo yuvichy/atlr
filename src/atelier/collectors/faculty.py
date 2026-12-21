@@ -899,9 +899,9 @@ def link_publications(
     initials author ("E. E. Redacted") whose initials fit exactly one directory person's full
     name is merged only when it shares a work title or coauthor with what that person already
     has (``_related``), so a student "M. Li" never joins professor "Melisende Li". The author's own
-    id follows through ``carry_over``'s URL match (a former id); the ids of variants folded
-    into it stay ``merged_ids``, so their stars and notes follow but a not-for-me on a variant
-    never hides the person. A name shared by two or more directory people is ambiguous:
+    id and the ids of variants folded into it become ``merged_ids`` (``carry_over``'s URL match
+    cannot carry them when the person already had a record), so their stars and notes follow but
+    a not-for-me on a variant never hides the person. A name shared by two or more directory people is ambiguous:
     nothing is merged and both people and the author are kept. Unmatched and ambiguous
     authors are returned after the directory, in input order, with ``in_directory=False``
     ("found via publications").
@@ -976,5 +976,5 @@ def _attach(person: Opportunity, author: Opportunity) -> Opportunity:
         fields=_union([*person.fields, *author.fields]),
         source_urls=_union([*person.source_urls, *author.source_urls]),
         sources=_union([*person.sources, *author.sources]),
-        merged_ids=_union([*person.merged_ids, *author.merged_ids]),
+        merged_ids=_union([*person.merged_ids, author.id, *author.former_ids, *author.merged_ids]),
     )

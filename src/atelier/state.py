@@ -701,7 +701,8 @@ def carry_over(
     id, by a former id or via the matched previous item) always wins. A previous item whose id
     is a current item's former id (a merged duplicate) is not carried on its own; one whose id
     is a current item's merged id is neither matched nor carried, and its dismissal never
-    reaches that item (``merged_ids`` are kept from the matched previous item). Current items are never stale.
+    reaches that item (unless that item matched no previous item by id or former id and the URL
+    match below is unambiguous: then it is the item's earlier record, as a re-keyed person) (``merged_ids`` are kept from the matched previous item). Current items are never stale.
     Unmatched previous items are handled by ``_vanished``; a stale one that is an earlier AI
     wording of a current item (``_retitled_copy``) becomes that item's former id instead. Order: current items as given,
     then vanished items in previous order.
@@ -726,7 +727,8 @@ def carry_over(
     # A merged duplicate (a merged id) lives on in its item, but hands over nothing here: it
     # is never matched (its dismissal must not reach the item) and never carried on its own.
     merged = {m for c in current for m in c.merged_ids}
-    taken |= {i for i, p in enumerate(previous) if p.id in merged and i not in taken}
+    merged_only = {i for i, p in enumerate(previous) if p.id in merged and i not in taken}
+    taken |= merged_only
     # Then a former id: a copy merged into this item last run or this run hands over its
     # first_seen and dismissal (newest former id first).
     for ci, c in enumerate(current):
@@ -750,7 +752,7 @@ def carry_over(
             if (
                 cur_count[k] == 1
                 and pi is not None
-                and pi not in taken
+                and (pi not in taken or (pi in merged_only and previous[pi].id in c.merged_ids))
                 and _compatible(previous[pi], c)
             ):
                 pairs.add((ci, pi))

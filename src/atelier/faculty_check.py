@@ -109,15 +109,21 @@ def _union(values: Iterable[str]) -> tuple[str, ...]:
 
 
 def _merge(person: Opportunity, author: Opportunity) -> Opportunity:
-    """``author``'s works, fields, sources and URLs join ``person``. The author's own id
-    follows through ``carry_over``'s URL match; its folded variants stay merged ids."""
+    """``author``'s works, fields, sources and URLs join ``person``. The author's own id and
+    its older and folded ids become merged ids: carry_over's URL match cannot carry them when
+    the person already had a record of its own, so stars and notes saved under them follow
+    through the merged ids instead (a not-for-me on them never hides the person)."""
     return replace(
         person,
         recent_works=_union([*person.recent_works, *author.recent_works])[:RECENT_WORKS_CAP],
         fields=_union([*person.fields, *author.fields]),
         source_urls=_union([*person.source_urls, *author.source_urls]),
         sources=_union([*person.sources, *author.sources]),
-        merged_ids=_union(i for i in (*person.merged_ids, *author.merged_ids) if i != person.id),
+        merged_ids=_union(
+            i
+            for i in (*person.merged_ids, author.id, *author.former_ids, *author.merged_ids)
+            if i != person.id
+        ),
     )
 
 

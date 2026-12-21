@@ -221,6 +221,7 @@ from atelier.models import (
 )
 from atelier.netguard import public_url, safe_url
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
+from atelier.orphans import repair_tracking_orphans
 from atelier.people_dedupe import (
     Merge,
     PeopleReport,
@@ -2018,6 +2019,15 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     )
     items, carried_hidden = hide_unchecked(
         items, config=profile.faculty_check, tracked=run.tracked, today=today
+    )
+    items, _ = _guard(
+        "Saved-record repair",
+        lambda: repair_tracking_orphans(
+            items, paths.tracking, paths.tracking.with_name("backups"), run.warnings
+        ),
+        items,
+        run.failed,
+        run.warnings,
     )
     hidden = run.hidden + carried_hidden
     summary = _hidden_summary(hidden, items)

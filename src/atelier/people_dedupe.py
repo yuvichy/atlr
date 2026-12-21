@@ -155,7 +155,9 @@ ROLE_ADDRESSES = frozenset(
 
 
 def _role_address(email: str) -> bool:
-    return email.partition("@")[0] in ROLE_ADDRESSES
+    """A shared address (office, lab or group mailbox), not one person's."""
+    local = email.partition("@")[0]
+    return local in ROLE_ADDRESSES or local.endswith(("group", "lab"))
 
 
 def _emails(item: Opportunity) -> set[str]:
@@ -260,12 +262,14 @@ def _conflict(a: Opportunity, b: Opportunity) -> str | None:
 # ---- context: rosters, department families -------------------------------------------------
 
 # Department families: rosters in one family often list the same person (a statistician on the
-# CS, Statistics and DSI rosters). First match wins; order matters ("neuro" before "medicine").
+# CS and Statistics rosters). A unit can be in two families (the Neuroscience Institute is
+# neuro and life sciences; the Chicago Quantum Exchange physical and computing). Rosters in no
+# family (the Neubauer Collegium, the Data Science Institute) gather people from every field.
 _FAMILY_WORDS: dict[str, tuple[str, ...]] = {
     "neuro": ("neuro", "psycholog"),
     "computing": (
-        "computer", "data science", r"\bttic\b", "statistic", "computational and applied",
-        "mathemat", r"\bmpcs\b",
+        "computer", r"\bttic\b", "statistic", "computational and applied", "mathemat",
+        r"\bmpcs\b", "quantum",
     ),
     "physical": (
         "physic", "fermi", "kavli", "franck", "astro", "quantum", "molecular engineering",
@@ -276,6 +280,7 @@ _FAMILY_WORDS: dict[str, tuple[str, ...]] = {
         "patholog", "pediatric", "surg", "anesthes", "radiolog", "radiation", "oncolog",
         "obstetric", "ophthalm", "biochem", "cancer", "nephrolog", "cardiolog", "endocrin",
         "gastro", "rheumat", "infectious", "pulmonary", "hematolog", "organismal",
+        "neurobio", "neurosci", "neurolog", "neurosurg",
     ),
     "economics": (
         "econom", "becker friedman", "harris", "public policy", r"\blaw\b", r"\bepic\b",
@@ -286,7 +291,7 @@ _FAMILY_WORDS: dict[str, tuple[str, ...]] = {
         "political",
     ),
     "humanities": (
-        "humanit", "neubauer", "language", "literatur", "english", "philosoph", "histor",
+        "humanit", "language", "literatur", "english", "philosoph", "histor",
         "classic", r"\bart\b", "cinema", "music", "divinity", "linguist", "creative writing",
         "ancient", "isac", "slavic", "asian", "romance", "theater", "theatre", "religio",
     ),
@@ -307,9 +312,9 @@ _NOT_ROSTER = re.compile(r"^(?:openalex|nih reporter|ai-discovery|ccrf)", re.IGN
 _ROSTER_ORIGINS = frozenset({"directory", "ai"})
 
 
-def family(unit: str) -> str | None:
-    """The department family of a roster or department name (``FAMILIES``), if any."""
-    return next((name for name, rx in FAMILIES if rx.search(unit)), None)
+def families_of(unit: str) -> frozenset[str]:
+    """The department families of a roster or department name (``FAMILIES``)."""
+    return frozenset(name for name, rx in FAMILIES if rx.search(unit))
 
 
 @dataclass(frozen=True)
@@ -319,7 +324,8 @@ class _Rec:
     with a UChicago affiliation or a name on a UChicago page; not lab staff elsewhere);
     ``roster``: read off a roster or directory; ``families``: the department families of its
     rosters; ``explicit``: those of its home departments (rosters that are not affiliate
-    lists, and a department named in its title)."""
+    lists, and a department named in its title); ``broad``: on rosters, none of them in a
+    family (an interdisciplinary list such as the Neubauer Collegium's)."""
 
     item: Opportunity
     name: PersonName
@@ -328,10 +334,7 @@ class _Rec:
     roster: bool
     families: frozenset[str]
     explicit: frozenset[str]
-
-    @property
-    def affiliate(self) -> bool:
-        return bool(self.families) and not self.explicit
+    broad: bool
 
 
 def _record(item: Opportunity, name: PersonName, lab: bool, hints: tuple[str, ...]) -> _Rec:
@@ -340,15 +343,16 @@ def _record(item: Opportunity, name: PersonName, lab: bool, hints: tuple[str, ..
     if not roster:
         units = []
     home = [u for u in units if not _AFFILIATE.search(u)]
-    named = [h for h in hints if family(h)]
-    families = {f for u in (*units, *named) if (f := family(u))}
-    explicit = {f for u in (*home, *named) if (f := family(u))}
+    named = [h for h in hints if families_of(h)]
+    families = {f for u in (*units, *named) for f in families_of(u)}
+    explicit = {f for u in (*home, *named) for f in families_of(u)}
     uchicago = (
         roster
         or item.origin == "reporter"
         or (item.origin == "openalex" and item.faculty_check in ("listed", "affiliation"))
     )
-    return _Rec(item, name, lab, uchicago, roster, frozenset(families), frozenset(explicit))
+    broad = bool(units) and not families
+    return _Rec(item, name, lab, uchicago, roster, frozenset(families), frozenset(explicit), broad)
 
 
 def _dept_clash(a: Iterable[_Rec], b: Iterable[_Rec]) -> bool:
@@ -367,8 +371,10 @@ def _dept_clash(a: Iterable[_Rec], b: Iterable[_Rec]) -> bool:
 def _context(a: _Rec, b: _Rec) -> tuple[str | None, str | None]:
     """The context rule that joins two UChicago records of one uncommon name, or why not:
     ``(rule, None)`` or ``(None, reason)``. Rules: "department family" (their rosters share a
-    family), "affiliate roster" (one is on an institute or center's affiliate list, or names no
-    department at all: NIH RePORTER, OpenAlex)."""
+    family), "profile path" (one profile path on two UChicago hosts), "affiliate roster" (one
+    is on an interdisciplinary roster, or names no department at all: NIH RePORTER, OpenAlex).
+    Rosters in different families (an English professor and a Neuroscience Institute member)
+    never join on context."""
     if not (a.uchicago and b.uchicago and (a.roster or b.roster)):
         return None, None
     agree = names_agree(a.name, b.name)
@@ -380,11 +386,14 @@ def _context(a: _Rec, b: _Rec) -> tuple[str | None, str | None]:
         return None, "common name, no shared identifier"
     if _dept_clash([a], [b]):
         return None, "different departments and topics"
+    overlap = a.families & b.families
+    if a.families and b.families and not overlap:
+        return None, "different department families"
     if _profile_paths(a.item) & _profile_paths(b.item):
         return "profile path", None
-    if a.families & b.families:
+    if overlap:
         return "department family", None
-    if not (a.roster and b.roster) or (a.affiliate and b.explicit) or (b.affiliate and a.explicit):
+    if not (a.roster and b.roster) or a.broad or b.broad:
         return "affiliate roster", None
     return None, None
 
@@ -577,6 +586,10 @@ def _components(
             continue
         both = groups.members()
         left, right = both[groups.find(i)], both[groups.find(j)]
+        lf = {f for x in left for f in bucket[x].families}
+        rf = {f for y in right for f in bucket[y].families}
+        if lf and rf and not lf & rf:
+            continue  # joined through a department-less record, rosters in different families
         if not _dept_clash([bucket[x] for x in left], [bucket[y] for y in right]) and all(
             (min(x, y), max(x, y)) not in blocked
             and names_agree(bucket[x].name, bucket[y].name) == "same"

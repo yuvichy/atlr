@@ -674,6 +674,63 @@ def _related(
     return len(shared) >= MIN_SHARED_COAUTHORS
 
 
+_STOP_WORDS = frozenset(
+    {"about", "after", "between", "from", "into", "their", "there", "these", "through", "under"}
+    | {"using", "with", "without", "which", "study", "based", "approach", "analysis", "case"}
+)
+MIN_SHARED_WORDS = 2
+
+
+def _title_words(item: Opportunity) -> set[str]:
+    words = (w for t in item.recent_works for w in re.findall(r"[a-z]{5,}", t.casefold()))
+    return {w for w in words if w not in _STOP_WORDS}
+
+
+def _same_author(
+    one: Opportunity, two: Opportunity, coauthors: Mapping[str, Collection[str]]
+) -> bool:
+    """Evidence that two OpenAlex author ids with one name are one person (different people
+    share names: "Name Redacted" in particle physics and in materials). All of them are UChicago
+    authors by construction, so the institution holds; what is needed is topic evidence: a
+    shared work title, a shared coauthor, or a shared topic with at least ``MIN_SHARED_WORDS``
+    content words in common between their work titles. Two records listed together on one
+    work are two people."""
+    mine, theirs = set(one.source_urls), set(two.source_urls)
+    if any(t in coauthors.get(m, ()) for m in mine for t in theirs):
+        return False
+    titles = {" ".join(w.casefold().split()) for w in one.recent_works}
+    if titles & {" ".join(w.casefold().split()) for w in two.recent_works}:
+        return True
+    near = {c for m in mine for c in coauthors.get(m, ())} - mine - theirs
+    if near & {c for t in theirs for c in coauthors.get(t, ())}:
+        return True
+    if not set(one.fields) & set(two.fields):
+        return False
+    return len(_title_words(one) & _title_words(two)) >= MIN_SHARED_WORDS
+
+
+def _clusters(
+    group: list[tuple[int, Opportunity]], coauthors: Mapping[str, Collection[str]]
+) -> list[list[tuple[int, Opportunity]]]:
+    """The records of one name split into people (``_same_author``, transitively)."""
+    parent = list(range(len(group)))
+
+    def find(i: int) -> int:
+        while parent[i] != i:
+            parent[i] = parent[parent[i]]
+            i = parent[i]
+        return i
+
+    for i, (_, a) in enumerate(group):
+        for j in range(i + 1, len(group)):
+            if _same_author(a, group[j][1], coauthors):
+                parent[find(j)] = find(i)
+    out: dict[int, list[tuple[int, Opportunity]]] = {}
+    for i, entry in enumerate(group):
+        out.setdefault(find(i), []).append(entry)
+    return list(out.values())
+
+
 def _fold(group: list[Opportunity], previous_ids: Collection[str] = ()) -> Opportunity:
     """One record for OpenAlex records of one person, named by (first match): the record
     whose id was last run's id (``previous_ids``, so a new variant never re-keys the person),
@@ -711,7 +768,9 @@ def dedupe_authors(
     initials record joins the one full name it resolves to (``name_resolver`` over the
     authors' own names plus ``known_keys``, e.g. directory names) only with evidence
     (``_related``: a shared work title or coauthor; ``coauthors``: coauthor URLs per author
-    URL). Empty and placeholder names ("Anonymous") never merge. The folded record keeps last
+    URL). Records of one name merge only with topic evidence (``_same_author``: a shared work
+    or coauthor, or shared topic and title words); otherwise they are different people with
+    the same name. Empty and placeholder names ("Anonymous") never merge. The folded record keeps last
     run's id when one of its records had it (``_fold``). Output order: each person at the
     position of their first record.
     """
@@ -732,7 +791,10 @@ def dedupe_authors(
         if full not in groups or not _related(author, [a for _, a in groups[full]], links):
             key = normalized_name(author.title)
         groups.setdefault(key, []).append((n, author))
-    ordered = sorted(groups.values(), key=lambda g: min(n for n, _ in g))
+    people: list[list[tuple[int, Opportunity]]] = []
+    for g in groups.values():
+        people.extend(_clusters(g, links) if len(g) > 1 else [g])
+    ordered = sorted(people, key=lambda g: min(n for n, _ in g))
     return [_fold([a for _, a in sorted(g, key=lambda x: x[0])], previous_ids) for g in ordered]
 
 
@@ -769,6 +831,8 @@ def link_publications(
     resolve = name_resolver([*index, *(normalized_name(a.title) for a in authors)])
     unlinked: list[tuple[int, Opportunity]] = []
     deferred: list[tuple[int, Opportunity]] = []
+    claims: dict[int, list[tuple[int, Opportunity]]] = {}
+    proven: set[int] = set()  # initials authors with evidence against the directory person
     for n, author in enumerate(authors):
         if resolve(author.title) != normalized_name(author.title):
             deferred.append((n, author))  # initials expanded to a full name: needs evidence
@@ -777,14 +841,45 @@ def link_publications(
         if len(matches) != 1:
             unlinked.append((n, replace(author, in_directory=False)))
             continue
-        people[matches[0]] = _attach(people[matches[0]], author)
+        claims.setdefault(matches[0], []).append((n, author))
     for n, author in deferred:
         matches = index.get(resolve(author.title), [])
         if len(matches) != 1 or not _related(author, [people[matches[0]]], links):
             unlinked.append((n, replace(author, in_directory=False)))
             continue
-        people[matches[0]] = _attach(people[matches[0]], author)
+        claims.setdefault(matches[0], []).append((n, author))
+        proven.add(n)
+    for at, found in claims.items():
+        found = sorted(
+            found, key=lambda c: (tuple(-v for v in _match_score(people[at], c[1])), c[0])
+        )
+        (_, best), rest = found[0], found[1:]
+        people[at] = _attach(people[at], best)
+        for n, author in rest:
+            if n in proven or _same_author(best, author, links):
+                people[at] = _attach(people[at], author)
+            else:  # another person of the same name: never attached to this one
+                unlinked.append((n, replace(author, in_directory=False)))
     return people + [a for _, a in sorted(unlinked, key=lambda x: x[0])]
+
+
+def _match_score(person: Opportunity, author: Opportunity) -> tuple[int, int, int]:
+    """How well an OpenAlex author fits a directory person: topic words shared between the
+    author's work titles and fields and the person's fields and departments, shared fields,
+    and number of works."""
+    own = {
+        w
+        for text in (*person.fields, *person.departments, *person.recent_works)
+        for w in re.findall(r"[a-z]{4,}", text.casefold())
+    }
+    theirs = _title_words(author) | {
+        w for f in author.fields for w in re.findall(r"[a-z]{4,}", f.casefold())
+    }
+    return (
+        len(own & theirs),
+        len(set(person.fields) & set(author.fields)),
+        len(author.recent_works),
+    )
 
 
 def _attach(person: Opportunity, author: Opportunity) -> Opportunity:

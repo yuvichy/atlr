@@ -54,6 +54,9 @@ found, so a link that comes back is restored by the next check):
 * a broken or wrong-landing ``contact_url`` of a lab falls back to the next source URL that is
   not broken or wrong-landing and not an OpenAlex page, preferring links checked healthy. With
   no fallback a broken contact page is dropped (None) and a wrong-landing one kept;
+* a broken source URL is not shown (it stays in ``link_status``), and a person whose every
+  UChicago page is broken is marked "moved" when found off the directories, or keeps "core"
+  with a note to check (``appointments.apply_link_status``);
 * a broken ``profile.lab_url`` is dropped; suspect links and other quote, award, grant and
   digest links are only marked (they cite where a quote was found);
 * ``link_status`` lists every shown or dropped URL that is broken, suspect, wrong-landing or
@@ -76,6 +79,7 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx
 
+from atelier.appointments import apply_link_status
 from atelier.challenge import challenge_page
 from atelier.collectors.fetch import USER_AGENT
 from atelier.models import Enrichment, LabProfile, Opportunity, OppType, Quote
@@ -701,10 +705,13 @@ def _extras(x: Enrichment | None, a: _Applier) -> Enrichment | None:
 def _apply(item: Opportunity, cache: LinkCache) -> Opportunity:
     a = _Applier(cache)
     contact = _contact(item, a)
+    sources = tuple(dict.fromkeys(a.fix(u) for u in item.source_urls))
+    shown = tuple(dict.fromkeys(a.fix(u) for u in item.source_urls if a.status(u) != "broken"))
+    checked = apply_link_status(replace(item, link_status=tuple(sorted(a.marks.items()))))
     return replace(
-        item,
+        checked,
         contact_url=contact,
-        source_urls=tuple(dict.fromkeys(a.fix(u) for u in item.source_urls)),
+        source_urls=shown if len(shown) < len(sources) else sources,
         profile=_profile(item.profile, a),
         extras=_extras(item.extras, a),
         link_status=tuple(sorted(a.marks.items())),

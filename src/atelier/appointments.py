@@ -518,6 +518,20 @@ def link_departure(item: Opportunity) -> Status | None:
     return None
 
 
+def apply_link_status(item: Opportunity) -> Opportunity:
+    """``item`` after the link check (``link_status`` filled, see ``atelier.links``): a core
+    person whose every UChicago page is broken becomes "moved" when found off the
+    directories, or keeps "core" with a note to check. Other statuses are left alone."""
+    if item.type is not OppType.LAB or item.faculty_status not in (None, CORE):
+        return item
+    moved = link_departure(item)
+    if moved is not None:
+        return replace(item, faculty_status=moved[0], faculty_note=moved[1])
+    if item.faculty_note is None and _profiles_gone(item):
+        return replace(item, faculty_note=PROFILE_GONE_NOTE)
+    return item
+
+
 # Origins with no page of their own: a model's suggestion, an NIH grant record. (A "parser"
 # person comes from a UChicago lab listing, which is a UChicago page.)
 _DIRECTORYLESS = frozenset({"ai", "reporter"})

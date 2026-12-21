@@ -441,6 +441,11 @@ def _opt_str(value: object, limit: int) -> str | None:
     return " ".join(value.split())[:limit]
 
 
+# A "lab" item whose title names a directory or list page ("Student Research Directory",
+# "Partial Faculty List of ...") is the page the AI read, not a lab to contact.
+_LIST_TITLE = re.compile(r"\b(?:directory|directories|list|listing|listings)\b", re.IGNORECASE)
+
+
 @dataclass(frozen=True)
 class _Raw:
     """One validated model item, before ids and verification."""
@@ -484,6 +489,9 @@ def _validate(
     title = _opt_str(item.get("title"), MAX_TITLE)
     if title is None:
         warnings.append(f"{where}: missing title; rejected")
+        return None
+    if type_text == OppType.LAB.value and _LIST_TITLE.search(title):
+        warnings.append(f"{where}: title names a list, not a lab; rejected")
         return None
     source_url = item.get("source_url")
     if source_url is not None and not url_ok(source_url):

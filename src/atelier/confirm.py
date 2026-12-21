@@ -85,6 +85,7 @@ DEFAULT_WEB_BUDGET = 25  # web-enabled fallback calls per run (slow; quotes cann
 KEEP_PAGE_DAYS = 30  # a page reading this young survives a failed fetch of the page
 NOT_NAMED = "page does not name the program"
 HUB_NOTE = "date confirmed on a page that does not name the program; its time is not read"
+RESEARCH_SUFFIX = "@research"  # readings key of an item's verified deep-research reading
 RESEARCH_MAX_AGE = 45  # days an imported deep-research reading is trusted before asking again
 MAX_NOTE = 700
 MAX_URL = 2000
@@ -250,10 +251,21 @@ def _find_dates(text: str, today: date) -> list[tuple[int, int, date]]:
     return found
 
 
+# a loose date (only to step over the first date of a range; ``_find_dates`` reads the end)
+_LOOSE_DATE = (
+    rf"(?:(?:{_MON})\.?\s+\d{{1,2}}(?:st|nd|rd|th)?(?:,?\s+20\d\d)?"
+    rf"|\d{{1,2}}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:{_MON})\.?(?:,?\s+20\d\d)?"
+    r"|20\d\d-\d\d-\d\d|\d{1,2}/\d{1,2}/20\d\d)"
+)
 _CUE = re.compile(
     r"\b(?:(?:application|applications|apply|applicants?|submission|submit|nomination)s?"
     r"\b[^.;!?]{0,50}?\b(?:deadline|due|close[sd]?|by|until|before|no\s+later\s+than|received)"
-    r"|deadlines?|apply\s+by|due(?:\s+date)?)\b",
+    r"|deadlines?|apply\s+by|due(?:\s+date)?)\b"
+    # "the application period is from <date> to <date>": the cue ends where the end date starts
+    rf"|\bapplications?\s+(?:period|window)\b[^.;!?]{{0,30}}?{_LOOSE_DATE}"
+    r"\s*(?:\bto\b|\buntil\b|\btill\b|\bthrough\b|[-\u2013\u2014])"
+    # "applications are accepted (on a rolling basis) through <date>"
+    r"|\bapplications?\b[^.;!?]{0,30}?\baccepted\b[^.;!?]{0,30}?\b(?:through|thru|till)\b",
     re.IGNORECASE,
 )
 _NOT_DEADLINE = re.compile(
@@ -858,24 +870,90 @@ def apply_readings(
     """``items`` with the cached reading of each applied (``apply_reading``), when the reading is
     no older than ``max_age`` days and was read from a page the item still lists."""
     out: list[Opportunity] = []
+    shared = _shared_pages(items)
     for item in items:
         reading = readings.get(item.id)
         pages = {*item.source_urls, item.apply_url}
         if reading is not None and fresh(reading, today, max_age) and reading.url in pages:
-            reading = timed_from_quote(reading, named=_named_reading(item, reading))
+            reading = timed_from_quote(reading, named=_named_reading(item, reading, shared))
             item = apply_reading(item, reading, today)
         else:
             reading = None
-        out.append(item if item.type in _SKIPPED else assessed(item, reading))
+        if item.type in _SKIPPED:
+            out.append(item)
+            continue
+        research = readings.get(research_key(item.id))
+        if research is not None and not (
+            research.provenance == "deep research"
+            and fresh(research, today, max_age)
+            and research.url in pages
+        ):
+            research = None
+        out.append(with_research(assessed(item, reading), research))
     return out
 
 
-def _named_reading(item: Opportunity, reading: PageReading) -> bool:
+def research_key(item_id: str) -> str:
+    """The readings key of the verified deep-research reading of the item ``item_id``
+    (``atelier confirm --import-research FILE --verified``), kept beside its page reading."""
+    return f"{item_id}{RESEARCH_SUFFIX}"
+
+
+def _pretty_day(day: date) -> str:
+    return f"{day:%b} {day.day}, {day.year}"
+
+
+def with_research(item: Opportunity, research: PageReading | None) -> Opportunity:
+    """``item`` (already assessed) with what its verified deep-research reading adds, which is
+    never more than the deadline's instant and a note. The item's date, its kind, its reading
+    and its facts are never changed. When the research read the date the item shows, its
+    instant fills in a missing ``deadline_at`` (a page's own instant wins); when it read
+    another date (or the item has none), the note says what the official page says."""
+    found = item.assessment
+    if research is None or research.deadline is None or found is None:
+        return item
+    if research.deadline != item.deadline:
+        note = f"the official page says {_pretty_day(research.deadline)} (deep research)"
+        joined = f"{found.deadline_note}; {note}" if found.deadline_note else note
+        return replace(item, assessment=replace(found, deadline_note=joined))
+    if (
+        found.deadline_at is not None
+        or instant_from_iso(research.deadline_at, item.deadline) is None
+    ):
+        return item
+    note = f"{research.deadline_note}; from a deep-research reading of the official page"
+    return replace(
+        item,
+        assessment=replace(
+            found,
+            deadline_at=research.deadline_at,
+            deadline_text=research.deadline_text,
+            deadline_note=note,
+        ),
+    )
+
+
+def _shared_pages(items: Iterable[Opportunity]) -> frozenset[str]:
+    """The pages more than one item lists (as a source or its apply link): hub pages."""
+    seen: set[str] = set()
+    shared: set[str] = set()
+    for item in items:
+        for url in {*item.source_urls, item.apply_url}:
+            if url:
+                (shared if url in seen else seen).add(url)
+    return frozenset(shared)
+
+
+def _named_reading(item: Opportunity, reading: PageReading, shared: frozenset[str]) -> bool:
     """Whether ``reading`` is known to come from a page that names ``item``: any non-catalogue
-    item's (a page that does not name one is never read for it), or one that holds more than a
-    confirmed date (a hub page's reading holds nothing else)."""
-    return item.origin != "catalogue" or bool(
-        reading.facts or reading.first_year_quote or reading.standing or reading.perks
+    item's (a page that does not name one is never read for it), one that holds more than a
+    confirmed date (a hub page's reading holds nothing else), or one of a curated page no other
+    item lists (the program's own page, even when its heading does not name it). A reading
+    marked ``HUB_NOTE`` is never timed whatever this says (``timed_from_quote``)."""
+    return (
+        item.origin != "catalogue"
+        or bool(reading.facts or reading.first_year_quote or reading.standing or reading.perks)
+        or reading.url not in shared
     )
 
 
@@ -1034,7 +1112,8 @@ def confirm_pages(
     listing = {canonical_url(u) for u in listing_urls}
     pages = curated or {}
     ids = {i.id for i in items}
-    readings = {k: v for k, v in readings.items() if k in ids}  # no reading of a gone item
+    # no reading of a gone item (an item's verified deep-research reading goes with it)
+    readings = {k: v for k, v in readings.items() if k.removesuffix(RESEARCH_SUFFIX) in ids}
     out = dict(readings)
     failed = 0
     web_used = 0

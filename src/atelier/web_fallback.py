@@ -18,7 +18,9 @@ call per item (``make_fallback``):
 Whatever remains unreadable is listed by ``atelier confirm --unreadable`` as a ready-to-paste
 deep-research prompt (``unreadable_prompt``); the TOML it asks for comes back through
 ``atelier confirm --import-research FILE`` (``import_research``), with
-``provenance="deep research"`` and the same checks.
+``provenance="deep research"`` and the same checks. ``--import-research FILE --verified`` takes
+answers a second pass checked on the official pages for any item, kept beside its page reading:
+they may time the date the item shows or note a different one, and change nothing else.
 """
 
 import contextlib
@@ -39,6 +41,7 @@ from atelier.confirm import (
     Fallback,
     _object,
     first_year_of,
+    research_key,
     time_fields,
     validate_ai,
 )
@@ -311,11 +314,19 @@ def import_research(
     today: date,
     *,
     warnings: list[str],
+    verified: bool = False,
 ) -> dict[str, PageReading]:
     """``readings`` plus the deep-research answers in the TOML file at ``path``. Only items whose
     current reading is unreadable (the ones ``--unreadable`` lists) take an answer; a block for
     any other id, or one with nothing usable, is skipped with a warning. Raises ValueError for a
-    file that is not TOML or is larger than ``MAX_IMPORT_BYTES``."""
+    file that is not TOML or is larger than ``MAX_IMPORT_BYTES``.
+
+    ``verified`` (``--import-research FILE --verified``, for answers a second pass checked on
+    the official pages): any item may take an answer, kept as a separate reading beside its
+    page reading (``confirm.research_key``) and attached to the item's current page, or its
+    first listed page when it has no reading. Such a reading never replaces a page reading and
+    never moves the item's date; it may only time the date the item shows, or note a different
+    one (``confirm.with_research``)."""
     if path.stat().st_size > MAX_IMPORT_BYTES:
         raise ValueError(f"{path.name} is too large (over {MAX_IMPORT_BYTES // 1024 // 1024} MB)")
     try:
@@ -335,14 +346,20 @@ def import_research(
             skipped += 1
             continue
         old = readings.get(item.id)
-        if old is None or old.unreadable is None or not old.url:
-            skipped += 1  # only the items --unreadable lists; a page reading is never replaced
-            continue
-        reading = reading_from_answer(_answer(block), old.url, today, RESEARCH_PROVENANCE)
+        if verified:
+            page = old.url if old is not None and old.url else next(iter(item.source_urls), "")
+            key = research_key(item.id)
+        elif old is not None and old.unreadable is not None:
+            page, key = old.url, item.id
+        else:
+            page, key = "", item.id  # only the items --unreadable lists; never a page reading
+        reading = (
+            reading_from_answer(_answer(block), page, today, RESEARCH_PROVENANCE) if page else None
+        )
         if reading is None:
             skipped += 1
             continue
-        out[item.id] = reading
+        out[key] = reading
     if skipped:
         warnings.append(f"Deep research: {skipped} block{'s' if skipped > 1 else ''} skipped")
     return out

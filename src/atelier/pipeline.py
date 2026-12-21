@@ -2586,17 +2586,21 @@ def unreadable_report(paths: Paths, today: date) -> tuple[str, int]:
     return (unreadable_prompt(rows, today) if rows else ""), len(rows)
 
 
-def run_import_research(paths: Paths, env: Env, source: Path) -> tuple[Path, int]:
+def run_import_research(
+    paths: Paths, env: Env, source: Path, *, verified: bool = False
+) -> tuple[Path, int]:
     """``atelier confirm --import-research FILE``: fold the deep-research TOML answers into the
     readings (provenance "deep research"), then regenerate the site; (index, readings added).
-    The load, merge and save run under the run lock (a ``confirm`` run cannot interleave).
-    Raises ValueError for a file that is not TOML or is too large."""
+    ``verified`` (``--verified``): answers a second pass checked, kept beside any item's page
+    reading (``web_fallback.import_research``). The load, merge and save run under the run lock
+    (a ``confirm`` run cannot interleave). Raises ValueError for a file that is not TOML or is
+    too large."""
     warnings: list[str] = []
     today = env.today
     with run_lock(paths.lock, holder="confirm"):
         items = load_state(paths.state, today=today, warnings=warnings)
         before = load_readings(paths.readings, today=today, warnings=warnings)
-        after = import_research(source, items, before, today, warnings=warnings)
+        after = import_research(source, items, before, today, warnings=warnings, verified=verified)
         added = sum(1 for k, v in after.items() if before.get(k) is not v)
         for w in warnings:
             env.log(f"warning: {w}")

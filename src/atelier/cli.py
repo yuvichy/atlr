@@ -509,11 +509,16 @@ def cmd_confirm(args: argparse.Namespace, hooks: Hooks) -> int:
                     file=sys.stderr,
                 )
             return 0
+        if args.verified and not args.import_research:
+            return _err("--verified needs --import-research FILE")
         env = _env(args, hooks)
         try:
             if args.import_research:
-                index, added = run_import_research(paths, env, Path(args.import_research))
-                print(f"deep research: {added} readings imported")
+                index, added = run_import_research(
+                    paths, env, Path(args.import_research), verified=args.verified
+                )
+                kind = " verified" if args.verified else ""
+                print(f"deep research: {added}{kind} readings imported")
             else:
                 index = run_confirm(
                     paths,
@@ -1133,6 +1138,15 @@ def build_parser() -> argparse.ArgumentParser:
         "--import-research",
         metavar="FILE",
         help="import the TOML a deep-research run returned for --unreadable",
+    )
+    confirm.add_argument(
+        "--verified",
+        action="store_true",
+        help=(
+            "with --import-research: the answers were checked on the official pages, so any "
+            "item may take one, kept beside its page reading; it only times the date the item "
+            "shows or notes a different one, and never changes the date or the page's facts"
+        ),
     )
     confirm.set_defaults(
         func=cmd_confirm,

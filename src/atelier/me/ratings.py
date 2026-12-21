@@ -6,6 +6,7 @@ depend on the pipeline), the file is read fresh and only the given people's entr
 replaced, so a second rating process or an interrupted run never loses the other's results.
 A busy lock is retried a few times, then ``Busy`` is raised and the caller keeps the results."""
 
+import re
 import time
 from collections.abc import Callable
 from contextlib import AbstractContextManager
@@ -35,6 +36,24 @@ FIELDS = (
 )
 CALIBRATION_KEYS = ("n", "haiku_misses", "sonnet_high", "chosen", "date")
 
+_WHAT = r"(?:works?|research|projects?|papers?|publications?|description|details|information|text)"
+_NO_WORK = re.compile(
+    rf"\bno (?:specific |actual |concrete |research |further )?(?:described |listed |stated )?{_WHAT}\b"
+    rf"|\bno {_WHAT} (?:is |are |was |were )?(?:described|given|listed|stated|provided)\b"
+    rf"|\bwithout (?:any )?(?:described |specific )?{_WHAT}\b|\bwithout details\b"
+    r"|\b(?:does not|doesn't|do not|don't) describe\b"
+    r"|\bno description\b"
+    r"|\b(?:text|listing|entry|page) (?:gives|names|lists) (?:only|no)\b"
+    r"|\b(?:listed|appears) only\b",
+    re.IGNORECASE,
+)
+
+
+def says_no_work(why: str) -> bool:
+    """True when a why justifies itself by the text describing no work ("listed only in a
+    directory with no described work"): absence of evidence, not a judgement of the work."""
+    return bool(_NO_WORK.search(why))
+
 
 class Busy(Exception):
     """The run lock is held by another command."""
@@ -51,19 +70,25 @@ def _valid(entry: object) -> bool:
     )
 
 
+def _valid_fit(entry: dict[str, Any]) -> bool:
+    """A fit of 1-5, or null together with ``insufficient: true`` (the text described no work)."""
+    fit = entry.get("fit")
+    if entry.get("insufficient") is True:
+        return fit is None
+    return isinstance(fit, int) and not isinstance(fit, bool) and 1 <= fit <= 5
+
+
 def _valid_evidence(entry: object) -> bool:
     if not (
         isinstance(entry, dict)
-        and isinstance(entry.get("fit"), int)
-        and not isinstance(entry.get("fit"), bool)
-        and 1 <= entry["fit"] <= 5
+        and _valid_fit(entry)
         and isinstance(entry.get("why"), str)
         and isinstance(entry.get("key"), str)
         and isinstance(entry.get("signals"), dict)
         and entry.get("ai_role") in AI_ROLES
         and isinstance(entry.get("ai_evidence"), str)
         and isinstance(entry.get("fields"), list)
-        and 1 <= len(entry["fields"]) <= 3
+        and (0 if entry.get("insufficient") is True else 1) <= len(entry["fields"]) <= 3
         and all(f in FIELDS for f in entry["fields"])
     ):
         return False
@@ -168,11 +193,21 @@ class RatingStore:
                 self.sleep(1.0)
 
 
+def _shown_insufficient(e: dict[str, Any]) -> bool:
+    """Insufficient, or an old (pre-``insufficient``) low score whose why only says the text
+    described no work: shown as "not enough public info" until it is rated again."""
+    if "insufficient" in e:
+        return e["insufficient"] is True
+    return e["fit"] <= 2 and says_no_work(e["why"])
+
+
 def export_evidence(path: Path) -> dict[str, dict[str, Any]]:
-    """What the site data carries: ``{person id: {fit, why, signals}}``."""
+    """What the site data carries: ``{person id: {fit, insufficient, why, signals, ...}}``;
+    ``fit`` is null and ``insufficient`` true when there was not enough public information."""
     return {
         pid: {
-            "fit": e["fit"],
+            "fit": None if _shown_insufficient(e) else e["fit"],
+            "insufficient": _shown_insufficient(e),
             "why": e["why"],
             "signals": e["signals"],
             "ai_role": e["ai_role"],

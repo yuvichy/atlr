@@ -1574,7 +1574,9 @@ def _dedupe_people(run: _Run, previous: list[Opportunity], *, last: bool = False
         )
 
 
-THIN_BUDGET = 60  # people with no summary looked up per refresh (the rest wait)
+THIN_BUDGET = (
+    200  # people with no summary looked up per refresh (the rest wait; `me thin` does more)
+)
 
 
 def _thin_people(run: _Run) -> None:

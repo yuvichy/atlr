@@ -26,6 +26,7 @@ from atelier.me.corrections import (
 )
 from atelier.me.evidence import (
     EvidencePerson,
+    count_insufficient,
     distribution,
     load_rubric,
     run_evidence,
@@ -69,11 +70,13 @@ class MeService:
         calibrate: int = DEFAULT_CALIBRATE,
         corrections: Callable[[], list[Correction]] = list,
         evidence_people: Callable[[], Sequence[EvidencePerson]] = list,
+        evidence_waiting: Callable[[], int] = lambda: 0,
         rubric_files: Sequence[Path] = (),
         areas_path: Path | None = None,
     ) -> None:
         self.areas_path = areas_path
         self.evidence_people = evidence_people
+        self.evidence_waiting = evidence_waiting
         self.rubric_files = tuple(rubric_files)
         self.root = root
         self.fit_path = fit_path
@@ -309,10 +312,18 @@ class MeService:
         )
         with contextlib.suppress(OSError, ValueError):
             self.refresh()
-        counts = distribution(self.store.load()["evidence"])
+        saved = self.store.load()["evidence"]
+        counts = distribution(saved)
         text = f"rated {report.rated} with {model}; fit counts " + ", ".join(
             f"{k}: {v}" for k, v in counts.items()
         )
+        text += f"; not enough public info: {count_insufficient(saved)}"
+        pending = self.evidence_waiting()
+        if pending:
+            text += (
+                f"; {pending} people with no summary wait for their lookup "
+                "(`atelier me thin`) before they are rated"
+            )
         if report.failed_chunks:
             text += f"; {report.failed_chunks} chunks failed (run again to retry)"
         if report.rejected:

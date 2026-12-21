@@ -7,7 +7,7 @@ from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from datetime import date, datetime
 
-from atelier.enrich.thin import extra_for
+from atelier.enrich.thin import extra_for, waiting
 from atelier.enrich.thin import load_cache as load_thin
 from atelier.fit import annotate, load_fit, tier_counts
 from atelier.me.areas import FILE_NAME
@@ -16,7 +16,7 @@ from atelier.me.evidence import EvidencePerson, evidence_person
 from atelier.me.rate import Person, sort_people
 from atelier.me.ratings import Busy
 from atelier.me.service import MeService, RunnerFor
-from atelier.models import OppType, Status
+from atelier.models import Opportunity, OppType, Status
 from atelier.pipeline import LockBusy, Paths, regenerate_site, run_lock
 from atelier.state import load_dismissed, load_state
 
@@ -35,16 +35,29 @@ def rateable(paths: Paths, today: date) -> list[Person]:
     return sort_people(items)
 
 
-def evidence_people(paths: Paths, today: date) -> list[EvidencePerson]:
-    """Researchers with a profile summary, minus what the user dismissed."""
+def _candidates(paths: Paths, today: date) -> list[Opportunity]:
     dismissed = load_dismissed(paths.dismissed, today=today, warnings=[])
-    thin = load_thin(paths.thin)
-    found = (
-        evidence_person(i, extra_for(thin, i.id))
+    return [
+        i
         for i in load_state(paths.state, today=today, warnings=[])
         if i.id not in dismissed and i.status is Status.ACTIVE
-    )
+    ]
+
+
+def evidence_people(paths: Paths, today: date) -> list[EvidencePerson]:
+    """Researchers with any text about their work, minus what the user dismissed and minus the
+    people with no summary whose lookup (``atelier me thin``) has not been tried yet: they are
+    rated after it, on what it found, never first on nothing."""
+    thin = load_thin(paths.thin)
+    items = _candidates(paths, today)
+    pending = {i.id for i in waiting(items, thin)}
+    found = (evidence_person(i, extra_for(thin, i)) for i in items if i.id not in pending)
     return sorted((p for p in found if p), key=lambda p: p.id)
+
+
+def evidence_waiting(paths: Paths, today: date) -> int:
+    """How many people ``evidence_people`` leaves out until their lookup has been tried."""
+    return len(waiting(_candidates(paths, today), load_thin(paths.thin)))
 
 
 def build_service(
@@ -103,6 +116,7 @@ def build_service(
         workers=workers,
         corrections=lambda: read_corrections(paths.tracking),
         evidence_people=lambda: evidence_people(paths, clock().date()),
+        evidence_waiting=lambda: evidence_waiting(paths, clock().date()),
         rubric_files=(
             paths.me.parent / "fit-profile.md",
             paths.me / "summaries" / "interests.md",

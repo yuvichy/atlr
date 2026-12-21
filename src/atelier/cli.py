@@ -1078,7 +1078,7 @@ def build_parser() -> argparse.ArgumentParser:
     me_thin = me_sub.add_parser(
         "thin", help="find what people with no profile summary work on (OpenAlex, home pages)"
     )
-    me_thin.add_argument("--budget", type=_ranged(1, 2000), default=300)
+    me_thin.add_argument("--budget", type=_ranged(1, 2000), default=1000)
     me_thin.set_defaults(func=cmd_me_thin)
     me_ev = me_sub.add_parser(
         "evidence",

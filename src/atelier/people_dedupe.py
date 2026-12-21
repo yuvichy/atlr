@@ -26,7 +26,8 @@ Matching (never on a name alone):
   two UChicago hosts, rosters in one department family (``FAMILIES``: CS, Statistics and TTIC;
   Physics, JFI and PME), or an interdisciplinary roster (Neubauer Collegium, DSI) or a
   department-less record (NIH RePORTER, OpenAlex with a UChicago affiliation) listing someone
-  on a department roster. Rosters in different families never join on context, nor do home
+  on a department roster. Rosters in different families never join on context (except through
+  one profile path: divisions publish one central directory on several hosts), nor do home
   departments in different families without a shared topic, an ambiguous nickname ("Sam" and
   "Samuel") or different middle initials. Shared topics alone never merge two records; they
   are only noted in the report.
@@ -408,13 +409,18 @@ def _dept_clash(a: Iterable[_Rec], b: Iterable[_Rec]) -> bool:
     )
 
 
+# Divisions publish one central directory on several department hosts, so one profile path on
+# two UChicago hosts is one directory entry: it joins across department families.
+PROFILE_PATH = "profile path"
+
+
 def _context(a: _Rec, b: _Rec) -> tuple[str | None, str | None]:
     """The context rule that joins two UChicago records of one uncommon name, or why not:
     ``(rule, None)`` or ``(None, reason)``. Rules: "department family" (their rosters share a
     family), "profile path" (one profile path on two UChicago hosts), "affiliate roster" (one
     is on an interdisciplinary roster, or names no department at all: NIH RePORTER, OpenAlex).
     Rosters in different families (an English professor and a Neuroscience Institute member)
-    never join on context."""
+    never join on context, except through one profile path (``PROFILE_PATH``)."""
     if not (a.uchicago and b.uchicago and (a.roster or b.roster)):
         return None, None
     agree = names_agree(a.name, b.name)
@@ -426,13 +432,13 @@ def _context(a: _Rec, b: _Rec) -> tuple[str | None, str | None]:
         return None, "leading initial, no shared identifier"
     if a.name.common:
         return None, "common name, no shared identifier"
+    if _profile_paths(a.item) & _profile_paths(b.item):
+        return PROFILE_PATH, None
     if _dept_clash([a], [b]):
         return None, "different departments and topics"
     overlap = a.families & b.families
     if a.families and b.families and not overlap:
         return None, "different department families"
-    if _profile_paths(a.item) & _profile_paths(b.item):
-        return "profile path", None
     if overlap:
         return "department family", None
     if not (a.roster and b.roster) or a.broad or b.broad:
@@ -633,9 +639,11 @@ def _components(
         left, right = both[groups.find(i)], both[groups.find(j)]
         lf = {f for x in left for f in bucket[x].families}
         rf = {f for y in right for f in bucket[y].families}
-        if lf and rf and not lf & rf:
+        path = rule == PROFILE_PATH
+        if lf and rf and not lf & rf and not path:
             continue  # joined through a department-less record, rosters in different families
-        if not _dept_clash([bucket[x] for x in left], [bucket[y] for y in right]) and all(
+        far = not path and _dept_clash([bucket[x] for x in left], [bucket[y] for y in right])
+        if not far and all(
             (min(x, y), max(x, y)) not in blocked
             and names_agree(bucket[x].name, bucket[y].name) == "same"
             for x in left

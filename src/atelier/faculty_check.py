@@ -18,7 +18,13 @@ passes (``check_people``):
    institution lags a move, so they probably left (a student graduating, a professor going
    elsewhere); they are still shown, labelled so and sorted below the rest.
 
-Everyone else is hidden, never deleted: hidden people are written to
+Everyone else is hidden, never deleted. One kind of hidden person is not silent: an author
+with an AI/ML field (``AI_FIELDS``) whom OpenAlex places at UChicago, with enough UChicago works
+and one dated in the last ``REVIEW_MONTHS`` months, who fails only the h-index floor (a new
+assistant professor looks like this, and so does a strong student). They carry
+``NEEDS_REVIEW`` and ``review_queue`` lists the top ``REVIEW_CAP`` of them as "needs a check"
+rows for the coverage panel (adding a confirmed person to a roster brings them in). Everyone
+hidden is written to
 ``data/openalex_unmatched.json`` (``save_unmatched``) so a later run or the user can recover
 them. User state wins over the check: a hidden person the user tracks (star, status, note,
 dates, follow-up; ``tracked_ids``) stays visible as "tracked", labelled unverified. A
@@ -56,6 +62,12 @@ NOT_VERIFIED = "not on a UChicago people page; OpenAlex affiliation test failed"
 LOW_H_INDEX = "OpenAlex h-index below [faculty_check] min_h_index"
 HIDDEN_UNVERIFIED = "passed only the OpenAlex affiliation test (show_unverified = false)"
 NOT_CHECKED = "carried from an earlier run without a faculty check"
+NEEDS_REVIEW = "AI/ML author at UChicago with recent UChicago work; h-index below the floor"
+
+AI_FIELDS = frozenset({"artificial intelligence", "machine learning", "deep learning"})
+REVIEW_MONTHS = 24
+REVIEW_CAP = 25
+REVIEW_NOTE = "AI/ML author with recent UChicago work"
 
 
 def is_openalex_only(item: Opportunity) -> bool:
@@ -163,6 +175,26 @@ def _moved(item: Opportunity, latest: Mapping[str, str], config: FacultyCheck, t
     return (today - newest).days > config.moved_after_months * 30.44
 
 
+def _review(item: Opportunity, latest: Mapping[str, str], today: date) -> bool:
+    """An AI/ML author whose latest UChicago-affiliated work is dated within ``REVIEW_MONTHS``."""
+    if not AI_FIELDS & {f.casefold() for f in item.fields}:
+        return False
+    dates = [latest[u] for u in author_urls(item) if u in latest]
+    try:
+        newest = date.fromisoformat(max(dates)[:10]) if dates else None
+    except ValueError:
+        return False
+    return newest is not None and (today - newest).days <= REVIEW_MONTHS * 30.44
+
+
+def review_queue(hidden: Iterable[Hidden], cap: int = REVIEW_CAP) -> list[tuple[str, str]]:
+    """``(label, OpenAlex URL)`` "needs a check" rows for hidden ``NEEDS_REVIEW`` people, most
+    UChicago works first (then by name), at most ``cap`` so the panel stays readable."""
+    picks = [h for h in hidden if h.reason == NEEDS_REVIEW and h.openalex_urls]
+    picks.sort(key=lambda h: (-h.uchicago_works, h.title))
+    return [(f"{h.title}: {REVIEW_NOTE}", h.openalex_urls[0]) for h in picks[:cap]]
+
+
 def needs_institutions(
     items: Iterable[Opportunity],
     author_works: Mapping[str, Collection[str]],
@@ -239,7 +271,7 @@ def check_people(
         elif last and enough:
             reason = HIDDEN_UNVERIFIED
         elif last and works >= config.min_uchicago_works:
-            reason = LOW_H_INDEX
+            reason = NEEDS_REVIEW if _review(item, latest, today) else LOW_H_INDEX
         else:
             reason = NOT_VERIFIED
         if check is None:

@@ -44,7 +44,7 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from atelier.catalogue import SOURCE_NAME
 from atelier.models import Opportunity, OppType
@@ -156,6 +156,31 @@ def ats_hosts(item: Opportunity) -> set[str]:
     """The applicant-tracking hosts (``ATS_HOSTS``) among the item's pages."""
     hosts = {(urlsplit(u).hostname or "").lower() for u in item.source_urls}
     return {h for h in hosts if any(h == s or h.endswith(f".{s}") for s in ATS_HOSTS)}
+
+
+# Query keys an applicant-tracking link adds to say where the click came from.
+_ATS_REFERRAL = re.compile(
+    r"^(?:utm_\w+|src|source|gh_src|gh_jid_src|lever-source|lever-origin|ref|ref_src|trk)$",
+    re.IGNORECASE,
+)
+# Path ends that lead to a posting's own application form.
+_ATS_FORM = re.compile(r"(?:/apply|/application|/applications)+$", re.IGNORECASE)
+
+
+def ats_postings(item: Opportunity) -> set[str]:
+    """The item's applicant-tracking postings (``ATS_HOSTS``), each as host, path and the
+    meaningful query: "acme.rippling-ats.com/job/123" for ".../job/123/apply?src=li", so URL
+    variants of one posting match and postings with other ids do not."""
+    out: set[str] = set()
+    for url in item.source_urls:
+        parts = urlsplit(url.strip())
+        host = (parts.hostname or "").lower().removeprefix("www.")
+        if not any(host == s or host.endswith(f".{s}") for s in ATS_HOSTS):
+            continue
+        path = _ATS_FORM.sub("", parts.path.rstrip("/"))
+        query = sorted((k, v) for k, v in parse_qsl(parts.query) if not _ATS_REFERRAL.match(k))
+        out.add(host + path + (f"?{urlencode(query)}" if query else ""))
+    return out
 
 
 def _shared_suffix(host: str) -> bool:

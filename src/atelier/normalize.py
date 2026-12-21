@@ -565,12 +565,14 @@ def _closed_on(rest: str, today: date) -> date | None:
 def is_closed(item: Opportunity, today: date) -> bool:
     """Whether the item's description or evidence says in so many words that applications
     are closed (``_CLOSED``) and nothing says they will open again: never a catalogue entry
-    (its curated ``open_status`` rules), an item with a deadline claim on or after ``today``,
-    a text naming a next opening (``_REOPENS``), or a closing date stated right after the
+    (its curated ``open_status`` rules), an item with a deadline claim or a confirmed date on
+    or after ``today`` (an event has no claims: a full one still happens), a text naming a next opening (``_REOPENS``), or a closing date stated right after the
     wording that is still ahead."""
     if CATALOGUE_SOURCE in item.sources:
         return False
     if any(c.deadline >= today for c in claims_of(item)):
+        return False
+    if item.deadline_kind == DeadlineKind.REAL and item.deadline and item.deadline >= today:
         return False
     for text in (item.description, item.evidence_quote):
         if not text or _REOPENS.search(text):

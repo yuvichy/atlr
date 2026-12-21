@@ -11,6 +11,8 @@ spreads to the program), plus ``fold_hackathons``: one hackathon listed by MLH a
 under the very same title, dated at most ``HACKATHON_DAYS`` apart (start vs submission end),
 by organisers that may be one (the listers' own names are not organisers). Labs are never
 touched (``people_dedupe`` owns them).
+Last, ids of live items are dropped from every other item's former and merged ids
+(``drop_live_aliases``).
 """
 
 from collections.abc import Iterable
@@ -78,6 +80,23 @@ def _members(item: Opportunity) -> set[str]:
     return {item.id, *item.former_ids, *item.merged_ids}
 
 
+def drop_live_aliases(items: list[Opportunity]) -> list[Opportunity]:
+    """``items`` with every former or merged id that is another item's own id dropped: an old,
+    later split merge left it there, and the site and calendar would otherwise show that live
+    item's rating, evidence or entries on this one. Untouched items come back as they were."""
+    own = {item.id for item in items}
+
+    def keep(ids: tuple[str, ...]) -> tuple[str, ...]:
+        return tuple(i for i in ids if i not in own)
+
+    return [
+        replace(item, former_ids=keep(item.former_ids), merged_ids=keep(item.merged_ids))
+        if (set(item.former_ids) | set(item.merged_ids)) & own
+        else item
+        for item in items
+    ]
+
+
 def fold_repeats(
     items: list[Opportunity], *, today: date, listing_urls: Iterable[str] = ()
 ) -> list[Opportunity]:
@@ -92,7 +111,7 @@ def fold_repeats(
     folded, _ = fold_programs(folded, today=today)
     folded = fold_hackathons(folded, today=today)
     if len(folded) == len(pool):
-        return items
+        return drop_live_aliases(items)
     # An item's own id outranks every id it lists: a live item that an old, later split merge
     # left in another's former or merged ids is still its own row.
     own = {item.id: n for n, item in enumerate(folded)}
@@ -111,4 +130,4 @@ def fold_repeats(
             out.append(folded[n])
     # never lose a folded item that no input copy points at
     out.extend(f for n, f in enumerate(folded) if n not in placed)
-    return out
+    return drop_live_aliases(out)

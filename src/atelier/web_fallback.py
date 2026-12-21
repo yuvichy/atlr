@@ -34,6 +34,7 @@ from atelier.assess import first_year_from
 from atelier.collectors.discovery import INBOX_SCHEME, RunnerError
 from atelier.confirm import (
     MAX_URL,
+    NOT_NAMED,
     AiReading,
     Fallback,
     _object,
@@ -227,7 +228,9 @@ def unreadable_items(
     out: list[tuple[Opportunity, str, str]] = []
     for item in items:
         reading = readings.get(item.id)
-        if reading is None or reading.unreadable is None or not may_send(item, reading.url):
+        if reading is None or reading.unreadable in (None, NOT_NAMED):
+            continue  # a page that does not name the program is no case for deep research
+        if not may_send(item, reading.url):
             continue
         out.append((item, reading.url, reading.unreadable))
     return sorted(out, key=lambda t: (t[0].title.lower(), t[0].id))

@@ -83,6 +83,7 @@ DEFAULT_BUDGET = 150
 DEFAULT_WEB_BUDGET = 25  # web-enabled fallback calls per run (slow; quotes cannot be re-checked)
 KEEP_PAGE_DAYS = 30  # a page reading this young survives a failed fetch of the page
 NOT_NAMED = "page does not name the program"
+HUB_NOTE = "date confirmed on a page that does not name the program; its time is not read"
 RESEARCH_MAX_AGE = 45  # days an imported deep-research reading is trusted before asking again
 MAX_NOTE = 700
 MAX_URL = 2000
@@ -684,12 +685,15 @@ def time_fields(timed: DeadlineTime | None) -> tuple[str | None, str | None, str
     return timed.at, text, timed.note[:MAX_NOTE]
 
 
-def timed_from_quote(reading: PageReading) -> PageReading:
+def timed_from_quote(reading: PageReading, *, named: bool) -> PageReading:
     """``reading`` with the instant its own deadline quote states, when it is a page reading
-    saved before instants were read (or a hub reading that only confirmed the date): a deadline
-    and its quote but no deadline note. Any other reading is returned as is."""
+    saved before instants were read (a deadline and its quote but no deadline note) of a page
+    known to name the program (``named``). A hub page's reading (one that does not name the
+    program, marked with ``HUB_NOTE`` since) is never timed: its time may be another program's.
+    Any other reading is returned as is."""
     if (
-        reading.provenance != "page"
+        not named
+        or reading.provenance != "page"
         or reading.deadline is None
         or not reading.deadline_quote
         or reading.deadline_note is not None
@@ -720,7 +724,9 @@ def read_text(
     if not named:
         scan = scan_deadlines(text, today)
         if current is not None and current in scan.strong:
-            return PageReading(today, url, current, scan.strong[current], "code")
+            return PageReading(
+                today, url, current, scan.strong[current], "code", deadline_note=HUB_NOTE
+            )
         return PageReading(today, url)
     scan = scan_deadlines(text, today)
     facts = code_facts(text)
@@ -855,12 +861,21 @@ def apply_readings(
         reading = readings.get(item.id)
         pages = {*item.source_urls, item.apply_url}
         if reading is not None and fresh(reading, today, max_age) and reading.url in pages:
-            reading = timed_from_quote(reading)
+            reading = timed_from_quote(reading, named=_named_reading(item, reading))
             item = apply_reading(item, reading, today)
         else:
             reading = None
         out.append(item if item.type in _SKIPPED else assessed(item, reading))
     return out
+
+
+def _named_reading(item: Opportunity, reading: PageReading) -> bool:
+    """Whether ``reading`` is known to come from a page that names ``item``: any non-catalogue
+    item's (a page that does not name one is never read for it), or one that holds more than a
+    confirmed date (a hub page's reading holds nothing else)."""
+    return item.origin != "catalogue" or bool(
+        reading.facts or reading.first_year_quote or reading.standing or reading.perks
+    )
 
 
 def fresh(reading: PageReading, today: date, max_age: int) -> bool:
@@ -943,9 +958,10 @@ def _recent_page(reading: PageReading, today: date) -> bool:
 
 
 def _kept(reading: PageReading, today: date, max_age: int) -> bool:
-    """Whether ``reading`` is still young enough not to read the page again."""
+    """Whether ``reading`` is still young enough not to read the page again (counted from the
+    last time atlr tried the page, which may be after the reading itself)."""
     age = RESEARCH_MAX_AGE if reading.provenance == "deep research" else max_age
-    return reading.checked > today - timedelta(days=age)
+    return (reading.tried or reading.checked) > today - timedelta(days=age)
 
 
 def due_for_reading(
@@ -1063,7 +1079,10 @@ def confirm_pages(
                 break
         old = readings.get(item.id)
         if best is None and (why or off_topic) and old is not None and _recent_page(old, today):
-            continue  # a failed fetch never replaces what atlr itself read lately
+            # a failed fetch never replaces what atlr itself read lately; marked as tried so
+            # the page is not fetched again on every run
+            out[item.id] = replace(old, tried=today)
+            continue
         if best is None and why:
             if fallback is not None and web_used < web_budget:
                 web_used += 1
@@ -1164,6 +1183,7 @@ def reading_to_json(r: PageReading) -> dict[str, Any]:
         "provenance": r.provenance,
         "source_url": r.source_url,
         "unreadable": r.unreadable,
+        "tried": r.tried.isoformat() if r.tried else None,
     }
 
 
@@ -1261,6 +1281,10 @@ def reading_from_json(raw: object, today: date | None = None) -> PageReading:
         and instant_from_iso(at, date.fromisoformat(deadline) if deadline else None) is None
     ):
         raise ValueError("deadline_at is not an instant on the deadline date")
+    tried_raw = raw.get("tried")
+    tried = date.fromisoformat(str(tried_raw)) if tried_raw is not None else None
+    if tried is not None and (tried < checked or (today is not None and tried > today)):
+        raise ValueError("tried is before the reading or in the future")
     provenance = raw.get("provenance", "page")
     if provenance not in PROVENANCES:
         raise ValueError("provenance")
@@ -1288,6 +1312,7 @@ def reading_from_json(raw: object, today: date | None = None) -> PageReading:
         provenance=provenance,
         source_url=source,
         unreadable=_text_or_none(raw, "unreadable", MAX_SHORT),
+        tried=tried,
     )
 
 

@@ -131,7 +131,8 @@ class PageReading:
     quote on it), "web-fetch (Claude)" (atlr could not read the page; a web-enabled model call
     read ``source_url`` and atlr could not re-check its quotes) or "deep research" (imported
     from a deep-research answer). ``unreadable`` says why no page could be read (then nothing
-    else is known)."""
+    else is known). ``tried`` is the last day atlr tried the page again and kept this reading
+    (a failed fetch, or a page that no longer names the program); None: not since ``checked``."""
 
     checked: date
     url: str
@@ -150,6 +151,7 @@ class PageReading:
     provenance: str = "page"
     source_url: str | None = None
     unreadable: str | None = None
+    tried: date | None = None
 
 
 @dataclass(frozen=True)

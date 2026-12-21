@@ -48,6 +48,7 @@ from atelier.dedupe import (
     STOP_WORDS,
     _hosts,
     _urls,
+    ats_hosts,
     name_tokens,
 )
 from atelier.models import DeadlineClaim, DeadlineKind, Opportunity, OppType
@@ -276,8 +277,8 @@ def same_program(
     if ya and yb and not ya & yb:
         return False
     same_page = bool(_urls(a) & _urls(b))
-    if not same_page and _other_institution(a, b):
-        return False
+    if not same_page and (_other_institution(a, b) or ats_hosts(a) & ats_hosts(b)):
+        return False  # other institutions, or two postings on one applicant-tracking site
     one_site = same_page or bool(_hosts(a) & _hosts(b))
     ca, cb = core_tokens(a.title), core_tokens(b.title)
     if not _same_name(ca, cb, one_site=one_site):

@@ -13,7 +13,8 @@ and stay as they are. Nothing here moves a date to another year.
 Junk (``is_junk``; labs are never junk, ``people_dedupe`` owns them) is narrow on purpose, like
 ``discovery._LIST_TITLE``: a page that lists other opportunities (a title starting "List of",
 naming a job, jobs, opportunities or career board, or a talent directory to submit a profile
-to), and a hackathon whose title is a test ("hacks test") or a single lowercase word without
+to), and a hackathon whose title is only a test marker ("hacks test", "Testing hackathon";
+never "Turing Test Hackathon") or a single lowercase word without
 "hack" or "jam" in it ("plus", "evensonarisnord": Devpost drafts left public).
 
 A gathering (``is_gathering``) is a page on an event platform (``EVENT_HOSTS``: Luma, Partiful,
@@ -47,7 +48,20 @@ _LIST_PAGE = re.compile(
     r"|\btalent\s+directory\b",
     re.IGNORECASE,
 )
-_TEST_TITLE = re.compile(r"\btest(?:ing)?\b", re.IGNORECASE)
+# A test page's title is "test" or "testing" plus at most two generic words ("hacks test",
+# "Testing hackathon", "My Test Event"); "Turing Test Hackathon" names a real event.
+_TEST_WORD = re.compile(r"test(?:ing)?")
+_TEST_FILLER = frozenset(
+    {"a", "my", "the", "hack", "hacks", "hackathon", "event", "page", "draft", "demo", "devpost"}
+)
+
+
+def _test_title(title: str) -> bool:
+    words = re.findall(r"[a-z0-9]+", title.casefold())
+    tests = [w for w in words if _TEST_WORD.fullmatch(w)]
+    return len(tests) == 1 and len(words) <= 3 and set(words) - set(tests) <= _TEST_FILLER
+
+
 _PLACEHOLDER = re.compile(r"[a-z]+")
 _NAMED = re.compile(r"hack|jam")
 
@@ -63,7 +77,7 @@ def is_junk(item: Opportunity) -> bool:
     if item.opp_type != "hackathon":
         return False
     placeholder = _PLACEHOLDER.fullmatch(title) and not _NAMED.search(title)
-    return bool(_TEST_TITLE.search(title) or placeholder)
+    return bool(_test_title(title) or placeholder)
 
 
 # About eleven months: a feed's date further ahead is more likely a wrong year than a plan.

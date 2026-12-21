@@ -525,19 +525,68 @@ _CLOSED = re.compile(
     r"|\bno\s+longer\s+accepting\b",
     re.IGNORECASE,
 )
+# A next opening named alongside ("the next opens June 30", "cycle opens Mar 9", "interest
+# form for future sessions", "will reopen", "the next round"): a watchlist item, never past.
+_REOPENS = re.compile(
+    r"\b(?:re-?)?opens\b|\bwill\s+(?:re-?)?open\b|\breopen"
+    r"|\b(?:next|future|upcoming)\s+(?:[\w-]+\s+){0,2}"
+    r"(?:cycles?|rounds?|sessions?|cohorts?|calls?|years?|deadlines?|windows?)\b",
+    re.IGNORECASE,
+)
+_MONTH_NUMBERS = {
+    m: n
+    for n, m in enumerate(
+        ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"), 1
+    )
+}
+# The date right after the closed wording, in its clause: "24 Nov 2026", "in November 2026",
+# "on December 4th, 2026", "1 December" (no year: this year).
+_CLOSED_ON = re.compile(
+    r"\A[\s,:]*(?:on\s+|in\s+)?(?:(?P<d1>\d{1,2})\s+)?"
+    r"(?P<month>jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?"
+    r"(?:\s+(?P<d2>\d{1,2})(?:st|nd|rd|th)?)?,?(?:\s+(?P<year>(?:19|20)\d\d))?",
+    re.IGNORECASE,
+)
 
 
-def is_closed(item: Opportunity) -> bool:
+def _closed_on(rest: str, today: date) -> date | None:
+    """The date ``rest`` opens with (``_CLOSED_ON``), or None."""
+    m = _CLOSED_ON.match(rest)
+    if m is None:
+        return None
+    day = int(m["d1"] or m["d2"] or 1)
+    year = int(m["year"]) if m["year"] else today.year
+    try:
+        return date(year, _MONTH_NUMBERS[m["month"][:3].lower()], day)
+    except ValueError:
+        return None
+
+
+def is_closed(item: Opportunity, today: date) -> bool:
     """Whether the item's description or evidence says in so many words that applications
-    are closed (``_CLOSED``)."""
-    return any(_CLOSED.search(t) for t in (item.description, item.evidence_quote) if t)
+    are closed (``_CLOSED``) and nothing says they will open again: never a catalogue entry
+    (its curated ``open_status`` rules), an item with a deadline claim on or after ``today``,
+    a text naming a next opening (``_REOPENS``), or a closing date stated right after the
+    wording that is still ahead."""
+    if CATALOGUE_SOURCE in item.sources:
+        return False
+    if any(c.deadline >= today for c in claims_of(item)):
+        return False
+    for text in (item.description, item.evidence_quote):
+        if not text or _REOPENS.search(text):
+            continue
+        for m in _CLOSED.finditer(text):
+            when = _closed_on(text[m.end() :], today)
+            if when is None or when < today:
+                return True
+    return False
 
 
 def _status_for(item: Opportunity, today: date) -> Status:
     if item.status == Status.DISMISSED:
         return Status.DISMISSED
-    if item.type is not OppType.LAB and item.deadline_kind != DeadlineKind.REAL and is_closed(item):
-        return Status.PAST  # stated closed, and no confirmed date says otherwise
+    if item.type is not OppType.LAB and is_closed(item, today):
+        return Status.PAST  # stated closed, and nothing says it opens again
     if item.deadline_kind == DeadlineKind.PLACEHOLDER:
         return Status.ACTIVE
     if item.deadline is not None and item.deadline < today:
@@ -547,5 +596,5 @@ def _status_for(item: Opportunity, today: date) -> Status:
 
 def apply_status(items: list[Opportunity], today: date) -> list[Opportunity]:
     """Recompute status: past for dated, non-placeholder, elapsed items, and for items stated
-    closed (``is_closed``) without a confirmed date."""
+    stated closed (``is_closed``)."""
     return [replace(item, status=_status_for(item, today)) for item in items]

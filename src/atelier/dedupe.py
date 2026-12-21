@@ -62,6 +62,28 @@ SHARED_HOSTS = frozenset(
         "linktr.ee",
     }
 )
+# Applicant-tracking systems: each organisation gets a subdomain (acme.rippling-ats.com,
+# acme.wd5.myworkdayjobs.com) holding all its separate postings, so the host says nothing about
+# two postings being one program; only the same page does.
+ATS_HOSTS = (
+    "applytojob.com",
+    "ashbyhq.com",
+    "bamboohr.com",
+    "breezy.hr",
+    "greenhouse.io",
+    "icims.com",
+    "jobvite.com",
+    "lever.co",
+    "myworkdayjobs.com",
+    "paylocity.com",
+    "pinpointhq.com",
+    "recruitee.com",
+    "rippling-ats.com",
+    "rippling.com",
+    "smartrecruiters.com",
+    "teamtailor.com",
+    "workable.com",
+)
 STOP_WORDS = frozenset(
     [
         "a",
@@ -127,7 +149,17 @@ def base_tokens(text: str) -> set[str]:
 
 def _hosts(item: Opportunity) -> set[str]:
     hosts = {(urlsplit(u).hostname or "").lower().removeprefix("www.") for u in item.source_urls}
-    return {h for h in hosts if h and h not in SHARED_HOSTS and not h.endswith(".substack.com")}
+    return {h for h in hosts if h and h not in SHARED_HOSTS and not _shared_suffix(h)}
+
+
+def ats_hosts(item: Opportunity) -> set[str]:
+    """The applicant-tracking hosts (``ATS_HOSTS``) among the item's pages."""
+    hosts = {(urlsplit(u).hostname or "").lower() for u in item.source_urls}
+    return {h for h in hosts if any(h == s or h.endswith(f".{s}") for s in ATS_HOSTS)}
+
+
+def _shared_suffix(host: str) -> bool:
+    return any(host == s or host.endswith(f".{s}") for s in ("substack.com", *ATS_HOSTS))
 
 
 def _stems(item: Opportunity) -> set[str]:

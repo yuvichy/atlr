@@ -93,7 +93,11 @@ def fold_repeats(
     folded = fold_hackathons(folded, today=today)
     if len(folded) == len(pool):
         return items
-    owner = {i: n for n, item in enumerate(folded) for i in _members(item)}
+    # An item's own id outranks every id it lists: a live item that an old, later split merge
+    # left in another's former or merged ids is still its own row.
+    own = {item.id: n for n, item in enumerate(folded)}
+    owner = {i: n for n, item in enumerate(folded) for i in _members(item) if i not in own}
+    owner |= own
     placed: set[int] = set()
     out: list[Opportunity] = []
     in_pool = {id(i) for i in pool}
@@ -105,4 +109,6 @@ def fold_repeats(
         if n is not None and n not in placed:
             placed.add(n)
             out.append(folded[n])
+    # never lose a folded item that no input copy points at
+    out.extend(f for n, f in enumerate(folded) if n not in placed)
     return out

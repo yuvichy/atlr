@@ -11,7 +11,7 @@
   --rule: #e3e0da;     /*  header rule, panel edge */
   --rule-soft: #efede9;/*  row separators */
   /* v9 cursor (DESIGN.md 12, "the place you are"), calmed in v18 (DESIGN.md 18): the focused cell
-     is a soft fill, --focus (1.41:1 off the page, 1.32:1 off its row), with a 2px ink-3 rule along its
+     is a soft fill, --focus (1.47:1 off the page, 1.37:1 off its row; v18 QA), with a 2px ink-3 rule along its
      foot (--cursor-mark); the row under it is a whisper, --cursor-row (1.07:1). No bar. */
   --hover: #faf9f6;    /*  the outline cursor style's quiet fill (nothing changes on hover) */
   --cursor-row: #f8f7f4;
@@ -26,7 +26,7 @@
   --here: #f5f3ee;     /*  a quiet tint: chosen rows, the page you are on in the sidebar, chips, the current stage */
   --rule-under: inset 0 -1px 0 var(--ink-3); /* focus on a toolbar control: 1px ink-3, quieter than the
                                                 selected tab's bold text + 2px ink-2 line (v7c) */
-  --focus: #dcd9d1;    /*  the focused cell or link slot, filled edge to edge: ink 10.0:1, ink-2 6.3, on-cursor ink-3 5.3, red 5.9, green 5.7, ochre 5.7 */
+  --focus: #d8d5cd;    /*  the focused cell or link slot, filled edge to edge (v18 QA: was #dcd9d1, 1.32 off its row): ink 9.7:1, ink-2 6.0, on-cursor ink-3 5.1, red 5.7, green 5.4, ochre 5.5 */
   --red: #a3302a;      /*  7.0:1  closing soon / follow-up due (v8), always with words */
   --red-bg: #f9e4e0;   /*  the red highlight; red on it 5.71:1 */
   --yellow: #7a5600;   /*  6.65:1  worth a look (v8): ochre text, always with words */
@@ -77,8 +77,8 @@ body { --cursor-fill: var(--focus); --cursor-line: none; --cursor-mark: inset 0 
   --rule-soft: #2e2d2b;
   --hover: #2c2b29;    /*  the outline cursor style's quiet fill */
   --here: #383634;     /*  a quiet tint: chosen rows, the page you are on, chips */
-  --focus: #3e3d3b;    /*  v18: the focused cell, 1.50:1 off the page, 1.33 off its row (was 2.16, "too stark"); ink 8.7, ink-2 7.1, on-cursor ink-3 7.0 */
-  --cursor-row: #2b2a28; /*  v18: the row under the cell, 1.14:1 off the page, so the eye finds the row first, then the cell */
+  --focus: #3e3d3b;    /*  v18: the focused cell, 1.50:1 off the page, 1.36 off its row (was 2.16, "too stark"); ink 8.7, ink-2 7.1, on-cursor ink-3 7.0 */
+  --cursor-row: #292826; /*  v18 QA: the row under the cell, 1.11:1 off the page (was 1.14), so the cell is 1.36:1 off its row, as in light */
   --cursor-strong: #5f5d5a; /* the strong-tint style: one step lighter than the cell */
   /* on the lighter cell the dim and signal text steps one shade lighter: ink-3 4.9:1, red 4.6, green 5.1, gold 5.2 */
   --on-cursor-ink-3: #d2d0cd; --on-cursor-red: #ffb9ad; --on-cursor-green: #b0e0bb; --on-cursor-yellow: #f2d382;
@@ -108,8 +108,8 @@ body { --cursor-fill: var(--focus); --cursor-line: none; --cursor-mark: inset 0 
   --rule-soft: #2e2d2b;
   --hover: #2c2b29;    /*  the outline cursor style's quiet fill */
   --here: #383634;     /*  a quiet tint: chosen rows, the page you are on, chips */
-  --focus: #3e3d3b;    /*  v18: the focused cell, 1.50:1 off the page, 1.33 off its row (was 2.16, "too stark"); ink 8.7, ink-2 7.1, on-cursor ink-3 7.0 */
-  --cursor-row: #2b2a28; /*  v18: the row under the cell, 1.14:1 off the page, so the eye finds the row first, then the cell */
+  --focus: #3e3d3b;    /*  v18: the focused cell, 1.50:1 off the page, 1.36 off its row (was 2.16, "too stark"); ink 8.7, ink-2 7.1, on-cursor ink-3 7.0 */
+  --cursor-row: #292826; /*  v18 QA: the row under the cell, 1.11:1 off the page (was 1.14), so the cell is 1.36:1 off its row, as in light */
   --cursor-strong: #5f5d5a; /* the strong-tint style: one step lighter than the cell */
   /* on the lighter cell the dim and signal text steps one shade lighter: ink-3 4.9:1, red 4.6, green 5.1, gold 5.2 */
   --on-cursor-ink-3: #d2d0cd; --on-cursor-red: #ffb9ad; --on-cursor-green: #b0e0bb; --on-cursor-yellow: #f2d382;
@@ -203,7 +203,7 @@ html.in-mac-app .side-head { padding-top: 34px; }
 .tab-n { margin-left: auto; color: var(--ink-3); font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
 .side-sep { display: block; height: 1px; margin: 6px 14px; background: var(--rule); }
 /* v17: Due soon fills the rest of the column; app.js shows as many whole rows as fit */
-.due { flex: 1 1 0; min-height: 0; overflow: hidden; margin: 8px 0 0; padding-top: 4px; border-top: 1px solid var(--rule); }
+.due-soon { flex: 1 1 0; min-height: 0; overflow: hidden; margin: 8px 0 0; padding-top: 4px; border-top: 1px solid var(--rule); }
 .side-label { margin: 0; padding: 0 14px; height: 26px; line-height: 26px; font-size: 12px; font-weight: 400; color: var(--ink-3); }
 .due-row, .due-more {
   display: flex; align-items: center; gap: 1ch; width: 100%; height: 26px; padding: 0 10px 0 14px;
@@ -215,6 +215,9 @@ html.in-mac-app .side-head { padding-top: 34px; }
 .due-when.urgent { color: var(--red); }
 .due-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .due-row:focus-visible, .due-more:focus-visible { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); color: var(--ink); }
+/* v18 QA: the "Closing this week" label under Due soon keeps the 26px row (app.js counts whole
+   rows) but sets its words on the row's foot, so it reads as a new group, not one more row */
+.due-sub { display: flex; align-items: flex-end; line-height: 1; padding-bottom: 5px; box-sizing: border-box; }
 .due-empty { margin: 0; padding: 0 14px; line-height: 26px; font-size: 12px; color: var(--ink-3); }
 /* 29px is the key line's height, so the sidebar's foot rule meets the key line's rule. v17: the
    data's date (or the refresh health) and "?" share it, one line that never wraps. */
@@ -662,11 +665,13 @@ td.fit.fit-off-topic { font-style: italic; }
    columns; the names and counts come back from 1180px. */
 @media (max-width: 1179px) {
   :root { --side-w: 56px; }
-  .side-head { padding: 10px 8px 8px; }
+  /* v18 QA: centred like the icons below it (left-aligned it sat 8px off their axis in the
+     78px Mac column, and centred it also sits under the window buttons' group) */
+  .side-head { padding: 10px 8px 8px; text-align: center; }
   .side-health { font-size: 0; text-align: center; flex: 0 0 auto; }
   .side-health[data-state="fresh"], .side-health[data-state="running"], .side-health[data-state="unknown"] { display: none; }
   .side-health::before { font-size: 14px; }
-  .side-updated, .tab-name, .tab-n, .jump-open > span:first-child, .side-sep, .due { display: none; }
+  .side-updated, .tab-name, .tab-n, .jump-open > span:first-child, .side-sep, .due-soon { display: none; }
   .jump-open { justify-content: center; margin: 2px 6px 10px; padding: 3px 0; }
   .tab { justify-content: center; padding: 0; }
   .side-foot { padding: 0 6px; justify-content: center; }
@@ -919,6 +924,9 @@ tr.sel td.check:not(.on)::after { content: "\2713"; color: var(--faint); }
    "hover for more" underline); the band explains it once, the details panel in words */
 .unc::before { content: "~"; display: inline-block; width: 1ch; margin-left: -1ch; color: var(--ink-3); }
 .todo-row td.date, .todo-row td.left { color: var(--ink-2); }
+/* v18 QA: on To do the date column follows the wide title cell, so the hung "~" touched the
+   focused title's fill; 16px of left padding (header included) keeps 8px clear. */
+#panel-todo .grid td.date, #panel-todo .grid th.h-date { padding-left: 16px; }
 td.left .t-why { color: var(--ink-3); }
 
 /* ---- v16 People: the narrow fit number, the undergrads label, lab rows ---------------------------- */
@@ -936,7 +944,9 @@ td.dept .lab-name { color: var(--ink-3); }
 /* the undergrads key under the toolbar (u): one muted line, only where the column is */
 .legend { padding: 0 var(--pad-x, 16px) 6px 16px; color: var(--ink-3); font-size: 0.92em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .legend[hidden] { display: none; }
-td.ug, th.h-ug { padding-left: 0; padding-right: 0; white-space: nowrap; }
+/* v18 QA: 8px on the left (was 0), so "open" no longer touches the focused name cell's fill;
+   the 52px column still holds its longest word ("open", 34px) */
+td.ug, th.h-ug { padding-left: 8px; padding-right: 0; white-space: nowrap; }
 
 /* To do: the next-7-days strip above the list (one compact block, no bold, no pills) */
 .td-week { padding: 6px 8px 8px; font-size: 13px; }

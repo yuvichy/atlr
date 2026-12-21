@@ -860,6 +860,7 @@ class _Run:
     items: list[Opportunity] = field(default_factory=list)
     coauthors: dict[str, set[str]] = field(default_factory=dict)
     author_works: dict[str, set[str]] = field(default_factory=dict)
+    author_latest: dict[str, str] = field(default_factory=dict)
     tracked: set[str] | None = field(default_factory=set)
     hidden: list[Hidden] = field(default_factory=list)
     seen: list[InboxMessage] = field(default_factory=list)
@@ -1037,6 +1038,7 @@ def _collect_people(run: _Run, previous: list[Opportunity]) -> None:
             coauthors=run.coauthors,
             max_pages=MAX_PAGES_WITH_KEY if env.openalex_keyed else MAX_PAGES,
             author_works=run.author_works,
+            author_latest=run.author_latest,
         ),
         no_labs,
         [],
@@ -1481,6 +1483,7 @@ def _check_faculty(run: _Run, previous: list[Opportunity]) -> None:
         lambda: check_people(
             items,
             author_works=run.author_works,
+            author_latest=run.author_latest,
             institutions=institutions,
             h_indexes=h_indexes,
             config=config,

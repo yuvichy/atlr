@@ -20,7 +20,7 @@ from enum import Enum
 from pathlib import Path
 from typing import Any
 
-from atelier.appointments import group
+from atelier.appointments import add_status_tiebreak, group
 from atelier.labname import clean_lab_name
 from atelier.me.evidence import add_lab_fit, add_tiebreak
 from atelier.models import LAB_FROM_SEARCH, Coverage, Enrichment, Opportunity
@@ -176,6 +176,7 @@ def build_payload(
         item["rating"] = (ratings or {}).get(item["id"])
         item["evidence"] = (evidence or {}).get(item["id"])
     add_tiebreak(payload["items"])
+    add_status_tiebreak(payload["items"])
     add_lab_fit(payload["items"])
     if fit is not None:
         payload["fit"] = fit

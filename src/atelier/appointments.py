@@ -6,6 +6,9 @@ to pin non-core people in a separate group at the bottom, whatever the sort.
 
 Values (``STATUSES``), decided from data only, first match wins:
 
+* "moved": found only through OpenAlex, passed its affiliation test, but has no UChicago work
+  in the last ``[faculty_check] moved_after_months`` (``faculty_check`` "moved"); sorts with
+  the unverified people;
 * "unverified": found only through OpenAlex and passed only its affiliation test, or kept for
   the user's tracking (``faculty_check`` "affiliation", "tracked" or "kept");
 * "elsewhere": the profile summary names another institution as the primary academic home
@@ -36,7 +39,9 @@ marks no one except "unverified" (the faculty check's own label).
 """
 
 import re
+from collections.abc import Sequence
 from dataclasses import replace
+from typing import Any
 
 from atelier.collectors.labstaff import JOINT_DEPARTMENT, is_lab_staff
 from atelier.models import Opportunity, OppType
@@ -49,7 +54,8 @@ EMERITUS = "emeritus"
 VISITING = "visiting"
 NON_TENURE_LINE = "non_tenure_line"
 UNVERIFIED = "unverified"
-STATUSES = (CORE, ELSEWHERE, ADJUNCT, EMERITUS, VISITING, NON_TENURE_LINE, UNVERIFIED)
+MOVED = "moved"
+STATUSES = (CORE, ELSEWHERE, ADJUNCT, EMERITUS, VISITING, NON_TENURE_LINE, UNVERIFIED, MOVED)
 # Sort group: core first, then appointments elsewhere, part-time or off the tenure line, then
 # unverified.
 GROUP = {
@@ -60,10 +66,12 @@ GROUP = {
     VISITING: 1,
     NON_TENURE_LINE: 1,
     UNVERIFIED: 2,
+    MOVED: 2,
 }
 
-UNVERIFIED_CHECKS = frozenset({"affiliation", "tracked", "kept"})
+UNVERIFIED_CHECKS = frozenset({"affiliation", "moved", "tracked", "kept"})
 UNVERIFIED_NOTE = "unverified: not in a UChicago faculty directory"
+MOVED_NOTE = "probably moved on: no recent UChicago work; not in a UChicago faculty directory"
 
 _HOME = re.compile(
     r"\b(?:main|primary)\s+(?:academic\s+)?(?:home|appointment|affiliation|position)"
@@ -228,6 +236,8 @@ def classify(item: Opportunity, config: FacultyStatus) -> tuple[str | None, str 
     """``(faculty_status, faculty_note)`` for one item; ``(None, None)`` for non-people."""
     if item.type is not OppType.LAB:
         return None, None
+    if item.faculty_check == "moved":
+        return MOVED, MOVED_NOTE
     if item.faculty_check in UNVERIFIED_CHECKS:
         return UNVERIFIED, UNVERIFIED_NOTE
     if not config.enabled:
@@ -261,3 +271,23 @@ def group(item: Opportunity) -> int:
     """0 core (and non-people), 1 appointment elsewhere, part-time or off the tenure line,
     2 unverified."""
     return GROUP.get(item.faculty_status or CORE, 0)
+
+
+# A person's ``tiebreak`` (``me.evidence.add_tiebreak``: activity, undergrad openness, prestige:
+# at most about 111) is lowered by this much per sort group, so at equal fit a verified core
+# person always sorts above one with an appointment elsewhere, and above an unverified or moved
+# OpenAlex-only person, whatever their activity or prestige.
+GROUP_TIEBREAK_PENALTY = 1000.0
+
+
+def add_status_tiebreak(items: Sequence[dict[str, Any]]) -> None:
+    """Lower each site item's ``tiebreak`` by ``GROUP_TIEBREAK_PENALTY`` times its sort
+    ``group`` (``faculty_status``): 0 core, 1 appointment elsewhere / part-time, 2 unverified
+    or moved. Items without a tiebreak (no evidence rating) are left alone. Run after
+    ``add_tiebreak``; it never changes ``fit``. Every item also gets ``rank_group``."""
+    for item in items:
+        tiebreak = item.get("tiebreak")
+        rank_group = GROUP.get(str(item.get("faculty_status") or CORE), 0)
+        item["rank_group"] = rank_group  # for a site sort that ranks group before fit
+        if isinstance(tiebreak, int | float) and not isinstance(tiebreak, bool):
+            item["tiebreak"] = round(tiebreak - GROUP_TIEBREAK_PENALTY * rank_group, 4)

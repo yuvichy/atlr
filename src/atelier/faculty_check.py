@@ -13,7 +13,10 @@ passes (``check_people``):
    this run, and an OpenAlex h-index of at least ``FacultyCheck.min_h_index`` (the best of
    the person's author ids). This is not proof of faculty status (trainees pass it too), so these people carry
    ``UNVERIFIED_LABEL`` and sort to the bottom; ``FacultyCheck.show_unverified = false`` hides
-   them.
+   them. Such a person whose latest UChicago-affiliated work is older than
+   ``FacultyCheck.moved_after_months`` (``author_latest``) is ``MOVED``: OpenAlex's last known
+   institution lags a move, so they probably left (a student graduating, a professor going
+   elsewhere); they are still shown, labelled so and sorted below the rest.
 
 Everyone else is hidden, never deleted: hidden people are written to
 ``data/openalex_unmatched.json`` (``save_unmatched``) so a later run or the user can recover
@@ -43,8 +46,9 @@ from atelier.state import STATE_VERSION, atomic_write_json, load_versioned
 LISTED = "listed"
 AFFILIATION = "affiliation"
 TRACKED = "tracked"
+MOVED = "moved"  # passed the affiliation test but has no recent UChicago work: probably left
 KEPT = "kept"  # the tracking file could not be read: nobody is hidden this run
-CHECKS = (LISTED, AFFILIATION, TRACKED, KEPT)
+CHECKS = (LISTED, AFFILIATION, MOVED, TRACKED, KEPT)
 UNVERIFIED_LABEL = "unverified: not in a UChicago faculty directory"
 
 NO_NAME = "no usable name"
@@ -140,6 +144,19 @@ def _affiliation(
     return len(works), any(ours & insts for insts in known)
 
 
+def _moved(item: Opportunity, latest: Mapping[str, str], config: FacultyCheck, today: date) -> bool:
+    """The person's latest UChicago-affiliated work among those fetched is older than
+    ``moved_after_months`` (30.44-day months). No known date never marks anyone."""
+    dates = [latest[u] for u in author_urls(item) if u in latest]
+    if not config.moved_after_months or not dates:
+        return False
+    try:
+        newest = date.fromisoformat(max(dates)[:10])
+    except ValueError:
+        return False
+    return (today - newest).days > config.moved_after_months * 30.44
+
+
 def needs_institutions(
     items: Iterable[Opportunity],
     author_works: Mapping[str, Collection[str]],
@@ -163,6 +180,7 @@ def check_people(
     author_works: Mapping[str, Collection[str]],
     institutions: Mapping[str, frozenset[str]],
     h_indexes: Mapping[str, int | None],
+    author_latest: Mapping[str, str] | None = None,
     config: FacultyCheck,
     tracked: Collection[str] | None,
     previous: Mapping[str, str | None],
@@ -179,6 +197,7 @@ def check_people(
     be read: nobody is hidden, see ``KEPT``).
     """
     out = list(items)
+    latest = author_latest or {}
     index: dict[str, set[int]] = {}
     for i, item in enumerate(out):
         if item.type is OppType.LAB and not is_openalex_only(item):
@@ -199,7 +218,7 @@ def check_people(
             continue
         works, last = _affiliation(item, author_works, institutions)
         h = max((h_indexes.get(u) or 0 for u in author_urls(item)), default=0)
-        if last is None and previous.get(item.id) == AFFILIATION:
+        if last is None and previous.get(item.id) in (AFFILIATION, MOVED):
             # OpenAlex did not answer this run: last run's verdict (h-index included) stands
             last, h = True, config.min_h_index
         enough = works >= config.min_uchicago_works and h >= config.min_h_index
@@ -207,7 +226,8 @@ def check_people(
         if matches:
             check = LISTED
         elif usable and last and enough:
-            check = AFFILIATION if config.show_unverified else None
+            moved = _moved(item, latest, config, today)
+            check = (MOVED if moved else AFFILIATION) if config.show_unverified else None
         if not usable:
             reason = NO_NAME
         elif last and enough:
@@ -249,7 +269,7 @@ def hide_unchecked(
     hidden: list[Hidden] = []
     for item in items:
         stale = item.faculty_check is None or (
-            item.faculty_check == AFFILIATION and not config.show_unverified
+            item.faculty_check in (AFFILIATION, MOVED) and not config.show_unverified
         )
         check = _keep(item, tracked)
         if not is_openalex_only(item) or not stale:

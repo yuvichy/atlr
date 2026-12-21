@@ -52,12 +52,16 @@ class FacultyCheck:
       unverified bottom group. A floor of 15 separated faculty from trainees best (2026-12-18
       data: h >= 15 kept 243 of 466; sampled students had h 1-7) but hid junior faculty
       (h 5-14), and losing a real chance is worse than some noise at the bottom. Directory
-      people are never filtered.
+      people are never filtered;
+    * ``moved_after_months``: an OpenAlex-only person whose latest UChicago-affiliated work
+      (among those fetched) is older than this is marked "moved" (probably left UChicago;
+      OpenAlex's last known institution lags). 0 switches the mark off.
     """
 
     min_uchicago_works: int = 3
     show_unverified: bool = True
     min_h_index: int = 5
+    moved_after_months: int = 18
 
 
 def _default_outside() -> dict[str, str]:
@@ -263,7 +267,15 @@ def _faculty_check(value: object) -> FacultyCheck:
     floor = value.get("min_h_index", FacultyCheck.min_h_index)
     if isinstance(floor, bool) or not isinstance(floor, int) or floor < 0:
         raise ValueError("[faculty_check] min_h_index must be a whole number of at least 0")
-    return FacultyCheck(min_uchicago_works=works, show_unverified=show, min_h_index=floor)
+    months = value.get("moved_after_months", FacultyCheck.moved_after_months)
+    if isinstance(months, bool) or not isinstance(months, int) or months < 0:
+        raise ValueError("[faculty_check] moved_after_months must be a whole number of at least 0")
+    return FacultyCheck(
+        min_uchicago_works=works,
+        show_unverified=show,
+        min_h_index=floor,
+        moved_after_months=months,
+    )
 
 
 def _faculty_status(value: object) -> FacultyStatus:

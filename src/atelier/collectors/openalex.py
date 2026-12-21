@@ -301,6 +301,7 @@ def collect_labs(
     coauthors: dict[str, set[str]] | None = None,
     max_pages: int = MAX_PAGES,
     author_works: dict[str, set[str]] | None = None,
+    author_latest: dict[str, str] | None = None,
 ) -> list[Opportunity]:
     """One LAB opportunity per UChicago-affiliated author with works on the topics.
 
@@ -318,7 +319,9 @@ def collect_labs(
     its labs as unavailable rather than vanished. ``coauthors`` (when given) receives, for each
     UChicago author, the other UChicago authors on the same fetched works (author URLs).
     ``author_works`` (when given) receives each UChicago author's fetched work ids (over all
-    topics): the works on which that author lists a UChicago affiliation.
+    topics): the works on which that author lists a UChicago affiliation. ``author_latest``
+    (when given) receives the ISO date of each author's latest such work (``moved`` people
+    have none recent; see ``atelier.faculty_check``).
     """
     if since_years < 1:
         raise ValueError(f"since_years must be at least 1, got {since_years}")
@@ -367,6 +370,9 @@ def collect_labs(
         if author_works is not None:
             for url, _, wid, _, _ in hits:
                 author_works.setdefault(url, set()).add(wid)
+        if author_latest is not None:
+            for url, _, _, when, _ in hits:
+                author_latest[url] = max(when, author_latest.get(url, ""))
         if limited:
             _skip_rest(topics[index + 1 :], errors, warnings, failed)
             break

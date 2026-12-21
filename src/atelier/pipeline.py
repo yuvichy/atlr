@@ -174,6 +174,7 @@ from atelier.confirm import (
 from atelier.confirm import (
     DEFAULT_MINUTES as CONFIRM_MINUTES,
 )
+from atelier.confirm import DEFAULT_WEB_BUDGET as CONFIRM_WEB_BUDGET
 from atelier.confirm import apply_readings, confirm_pages, load_readings, save_readings
 from atelier.dedupe import fold_cycles, fold_into_catalogue
 from atelier.enrich import labcrawl
@@ -244,6 +245,12 @@ from atelier.state import (
     load_dismissed,
     load_state,
     save_state,
+)
+from atelier.web_fallback import (
+    import_research,
+    make_fallback,
+    unreadable_items,
+    unreadable_prompt,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -438,6 +445,9 @@ class Env:
     clock: Callable[[], float] = time.monotonic
     fresh_client: Callable[[], httpx.Client] | None = None
     """A client that keeps no response bodies (the lab crawl reads thousands of pages)."""
+    web_runner: Runner | None = None
+    """The web-enabled model call (WebFetch and WebSearch only) that ``atelier confirm`` uses
+    for pages atlr cannot read itself (``atelier.web_fallback``); None: off."""
 
 
 # ---- AI runner guard -------------------------------------------------------------------------
@@ -2396,6 +2406,7 @@ def run_confirm(
     max_age: int = CONFIRM_MAX_AGE,
     only: str | None = None,
     minutes: float = CONFIRM_MINUTES,
+    web_budget: int = CONFIRM_WEB_BUDGET,
 ) -> Path:
     """``atelier confirm``: re-read the own page of every program (polite fetcher, robots.txt,
     address guard on every hop), confirm its deadline and who can apply from the page text (code
@@ -2403,15 +2414,19 @@ def run_confirm(
     cache the readings and regenerate the site. Readings younger than ``max_age`` days are
     kept; at most ``budget`` pages are read and the run stops after ``minutes``. Readings are
     saved at once (every few pages, and at the end), and the state is read again under the run
-    lock just before the site is written."""
-    if budget < 0 or max_age < 0 or not math.isfinite(minutes) or minutes <= 0:
-        raise ValueError("--budget and --max-age cannot be negative; --minutes must be positive")
+    lock just before the site is written. A program none of whose pages can be read goes to
+    the web-enabled fallback (``env.web_runner``, at most ``web_budget`` per run)."""
+    if budget < 0 or max_age < 0 or web_budget < 0 or not math.isfinite(minutes) or minutes <= 0:
+        raise ValueError(
+            "--budget, --max-age and --web-budget cannot be negative; --minutes must be positive"
+        )
     warnings: list[str] = []
     today = env.today
     items = load_state(paths.state, today=today, warnings=warnings)
     sources = load_sources(paths.sources)
     readings = load_readings(paths.readings, today=today, warnings=warnings)
     ai = GuardedRunner(env.runner)
+    web = GuardedRunner(env.web_runner)
     fetcher = Fetcher(env.client, env.delay, sleep=env.sleep)
     env.log("page re-read")
     end = env.clock() + minutes * 60
@@ -2433,6 +2448,8 @@ def run_confirm(
         warnings=warnings,
         log=env.log,
         checkpoint=lambda part: save_readings(paths.readings, part),
+        fallback=make_fallback(web, today) if web.enabled else None,
+        web_budget=web_budget,
     )
     for w in warnings:
         env.log(f"warning: {w}")
@@ -2442,6 +2459,35 @@ def run_confirm(
         items = load_state(paths.state, today=today, warnings=[])
         index, _ = regenerate_site(paths, items, [], today=today, now=env.now)
     return index
+
+
+def unreadable_report(paths: Paths, today: date) -> tuple[str, int]:
+    """``atelier confirm --unreadable``: (the deep-research prompt for every program whose page
+    neither atlr nor the web fallback could read, how many there are). Nothing is fetched."""
+    warnings: list[str] = []
+    items = load_state(paths.state, today=today, warnings=warnings)
+    readings = load_readings(paths.readings, today=today, warnings=warnings)
+    rows = unreadable_items(items, readings)
+    return (unreadable_prompt(rows, today) if rows else ""), len(rows)
+
+
+def run_import_research(paths: Paths, env: Env, source: Path) -> tuple[Path, int]:
+    """``atelier confirm --import-research FILE``: fold the deep-research TOML answers into the
+    readings (provenance "deep research"), then regenerate the site; (index, readings added).
+    Raises ValueError for a file that is not TOML."""
+    warnings: list[str] = []
+    today = env.today
+    items = load_state(paths.state, today=today, warnings=warnings)
+    before = load_readings(paths.readings, today=today, warnings=warnings)
+    after = import_research(source, items, before, today, warnings=warnings)
+    added = sum(1 for k, v in after.items() if before.get(k) is not v)
+    for w in warnings:
+        env.log(f"warning: {w}")
+    save_readings(paths.readings, after)
+    with run_lock(paths.lock, holder="confirm"):
+        items = load_state(paths.state, today=today, warnings=[])
+        index, _ = regenerate_site(paths, items, [], today=today, now=env.now)
+    return index, added
 
 
 def _stale_contacts(warning: str) -> bool:

@@ -5,7 +5,7 @@ writes the same text for people who would rather import the file. No account is 
 feed is read from ``site/data.json`` (the deadlines) and ``local/tracking.json`` (what the user
 tracks), and is only served on 127.0.0.1.
 
-One all-day event per dated item that is
+One event per dated item that is
 
 * starred or given an application status (planning, applied, ...) by the user, or
 * one of the user's chosen applications (``recommend.toml``), or
@@ -20,6 +20,11 @@ whose status is "emailed" and who is not marked not-for-me, on their own follow-
 date. ``follow: "off"`` or any status past "emailed" removes it. The rule is the site's
 ``followInfo`` (site/app.js, "follow-ups"); the site's days-after setting is a browser
 preference the server cannot see, so the default (``FOLLOW_DEFAULT``, 7) is used.
+A deadline whose page states the exact time (``assessment.deadline_at``, e.g. 11:59 PM AoE)
+gets a timed event at that instant (in UTC, so every calendar shows it in its own zone: AoE
+23:59 on Jan 10 is 06:59 on Jan 11 in US Eastern) lasting ``TIMED_MINUTES``, with a third alarm
+``TIMED_ALARM_HOURS`` hours before; every other deadline, and every follow-up, is an all-day
+event on its date.
 Each event has a stable UID (a hash of the item id, so a changed date updates the event), the
 summary "<program> deadline", the apply link and stage in the description, and two display
 alarms, 7 days and 1 day before.
@@ -31,11 +36,15 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any, NamedTuple
 from urllib.parse import urlsplit
 
+from atelier.deadline_time import instant_from_iso
+
 CALENDAR_PATH = "/calendar.ics"
 KEEP_PAST_DAYS = 30
 MAX_EVENTS = 500  # a feed holds at most this many events (the soonest deadlines)
 PRODID = "-//research-atelier//deadlines//EN"
 ALARM_DAYS = (7, 1)
+TIMED_MINUTES = 15
+TIMED_ALARM_HOURS = 3
 FOLD_AT = 75  # octets per line, excluding the CRLF (RFC 5545 section 3.1)
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f\u2028\u2029]")
 _DATED = ("real", "unconfirmed")
@@ -105,6 +114,14 @@ def _day(value: object) -> date | None:
         return date.fromisoformat(value[:10])
     except ValueError:
         return None
+
+
+def deadline_instant(item: dict[str, Any], due: date) -> datetime | None:
+    """The exact deadline instant of ``item`` (``assessment.deadline_at``) when it is an aware
+    ISO-8601 instant whose own date is the item's deadline ``due``; else None (all-day)."""
+    found = item.get("assessment")
+    value = found.get("deadline_at") if isinstance(found, dict) else None
+    return instant_from_iso(value, due)
 
 
 def _record(state: dict[str, Any] | None, item: dict[str, Any]) -> dict[str, Any]:
@@ -234,6 +251,10 @@ def description_lines(
     lines.append(f"Stage: {stage[:_MAX_TEXT]}")
     if item.get("deadline_kind") == "unconfirmed":
         lines.append("The date is not confirmed; check the official page.")
+    found = item.get("assessment")
+    note = found.get("deadline_note") if isinstance(found, dict) else None
+    if isinstance(note, str) and note:
+        lines.append(f"Deadline time: {note[:_MAX_TEXT]}")
     return lines
 
 
@@ -242,12 +263,21 @@ def _event(ev: Event, stamp: str) -> list[str]:
     title = event_title(item)
     link = event_link(item, ev.kind)
     lines = description_lines(item, stage, link, ev.kind)
+    instant = deadline_instant(item, due) if ev.kind == "deadline" else None
+    if instant is not None:
+        start = instant.astimezone(UTC)
+        end = start + timedelta(minutes=TIMED_MINUTES)
+        when = [f"DTSTART:{start:%Y%m%dT%H%M%S}Z", f"DTEND:{end:%Y%m%dT%H%M%S}Z"]
+    else:
+        when = [
+            f"DTSTART;VALUE=DATE:{due:%Y%m%d}",
+            f"DTEND;VALUE=DATE:{due + timedelta(days=1):%Y%m%d}",
+        ]
     out = [
         "BEGIN:VEVENT",
         f"UID:{_uid(item['id'] if ev.kind == 'deadline' else item['id'] + '|' + ev.kind)}",
         f"DTSTAMP:{stamp}",
-        f"DTSTART;VALUE=DATE:{due:%Y%m%d}",
-        f"DTEND;VALUE=DATE:{due + timedelta(days=1):%Y%m%d}",
+        *when,
         f"SUMMARY:{escape_text(event_summary(item, ev.kind))}",
         f"DESCRIPTION:{escape_text(chr(10).join(lines))}",
         "TRANSP:TRANSPARENT",
@@ -260,6 +290,14 @@ def _event(ev: Event, stamp: str) -> list[str]:
             "ACTION:DISPLAY",
             f"DESCRIPTION:{escape_text(title + f' deadline in {days} day' + ('s' if days > 1 else ''))}",
             f"TRIGGER:-P{days}D",
+            "END:VALARM",
+        ]
+    if instant is not None:
+        out += [
+            "BEGIN:VALARM",
+            "ACTION:DISPLAY",
+            f"DESCRIPTION:{escape_text(title + f' deadline in {TIMED_ALARM_HOURS} hours')}",
+            f"TRIGGER:-PT{TIMED_ALARM_HOURS}H",
             "END:VALARM",
         ]
     out.append("END:VEVENT")

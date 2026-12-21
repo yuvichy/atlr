@@ -68,6 +68,7 @@ from atelier.confirm import CALL_TIMEOUT
 from atelier.confirm import DEFAULT_BUDGET as CONFIRM_BUDGET
 from atelier.confirm import DEFAULT_MAX_AGE as CONFIRM_MAX_AGE
 from atelier.confirm import DEFAULT_MINUTES as CONFIRM_MINUTES
+from atelier.confirm import DEFAULT_WEB_BUDGET as CONFIRM_WEB_BUDGET
 from atelier.enrich.thin import enrich_thin
 from atelier.enrich.thin import load_cache as load_thin
 from atelier.enrich.thin import save_cache as save_thin
@@ -96,11 +97,13 @@ from atelier.pipeline import (
     run_confirm,
     run_contacts,
     run_full,
+    run_import_research,
     run_labcrawl,
     run_light,
     run_lock,
     run_one_liners,
     run_profiles,
+    unreadable_report,
 )
 from atelier.refresh_health import (
     REFRESH_FILE,
@@ -121,6 +124,7 @@ from atelier.server import (
 from atelier.smart_filters import EXPAND_TIMEOUT, SmartFilters
 from atelier.state import atomic_write_bytes, load_dismissed, load_state, save_dismissed, save_state
 from atelier.tls import ssl_context
+from atelier.web_fallback import WEB_TIMEOUT, WEB_TOOLS
 
 _ID = re.compile(r"[0-9a-f]{16}")
 
@@ -144,6 +148,15 @@ def real_env(args: argparse.Namespace) -> Env:
         if getattr(args, "ai_timeout", None):
             extra["timeout"] = args.ai_timeout
         runner = partial(default_runner, executable=executable, **extra)
+    web_runner = None
+    if runner is not None and getattr(args, "web", False):
+        web_runner = partial(
+            default_runner,
+            executable=getattr(args, "claude", None) or shutil.which("claude") or "claude",
+            tools=WEB_TOOLS,
+            model=args.web_model,
+            timeout=WEB_TIMEOUT,
+        )
     client = httpx.Client(
         headers={"User-Agent": USER_AGENT},
         timeout=30.0,
@@ -169,6 +182,7 @@ def real_env(args: argparse.Namespace) -> Env:
         setup_warnings=warnings,
         browser=_browser(args, root),
         fresh_client=page_client,
+        web_runner=web_runner,
     )
 
 
@@ -457,22 +471,37 @@ def cmd_confirm(args: argparse.Namespace, hooks: Hooks) -> int:
     try:
         if not paths.state.exists():
             return _err("no results yet; run `atelier run` first")
+        if args.unreadable:
+            prompt, count = unreadable_report(paths, _today_now()[0])
+            print(prompt or "no unreadable programs: every page was read", end="\n" * (not prompt))
+            if count:
+                print(
+                    f"# {count} unreadable; paste the prompt above into a deep-research run, save "
+                    "its TOML answer and run `atelier confirm --import-research FILE`",
+                    file=sys.stderr,
+                )
+            return 0
         env = _env(args, hooks)
         try:
-            index = run_confirm(
-                paths,
-                env,
-                budget=args.budget,
-                max_age=args.max_age,
-                only=args.only,
-                minutes=args.minutes,
-            )
+            if args.import_research:
+                index, added = run_import_research(paths, env, Path(args.import_research))
+                print(f"deep research: {added} readings imported")
+            else:
+                index = run_confirm(
+                    paths,
+                    env,
+                    budget=args.budget,
+                    max_age=args.max_age,
+                    only=args.only,
+                    minutes=args.minutes,
+                    web_budget=args.web_budget,
+                )
         finally:
             env.client.close()
             env.openalex.close()
     except LockBusy as exc:
         return _err(f"skipped: {exc}")
-    except ValueError as exc:
+    except (ValueError, OSError) as exc:
         return _err(str(exc))
     print(f"site written: {index}")
     return 0
@@ -1027,7 +1056,35 @@ def build_parser() -> argparse.ArgumentParser:
         help="stop the run after this long",
     )
     confirm.add_argument("--only", help="read only the item with this id")
-    confirm.set_defaults(func=cmd_confirm, no_tools=True, ai_timeout=CALL_TIMEOUT)
+    confirm.add_argument(
+        "--no-web",
+        dest="web",
+        action="store_false",
+        help="no web-enabled fallback for pages atlr cannot read",
+    )
+    confirm.add_argument(
+        "--web-budget",
+        type=_non_negative,
+        default=CONFIRM_WEB_BUDGET,
+        help="web-enabled fallback calls this time (default: %(default)s)",
+    )
+    confirm.add_argument(
+        "--web-model",
+        type=_model_name,
+        default="sonnet",
+        help="claude model alias for the web-enabled fallback (default: %(default)s)",
+    )
+    confirm.add_argument(
+        "--unreadable",
+        action="store_true",
+        help="print a deep-research prompt for the programs no page could be read for",
+    )
+    confirm.add_argument(
+        "--import-research",
+        metavar="FILE",
+        help="import the TOML a deep-research run returned for --unreadable",
+    )
+    confirm.set_defaults(func=cmd_confirm, no_tools=True, ai_timeout=CALL_TIMEOUT, web=True)
 
     contacts = sub.add_parser(
         "contacts", help="read profile pages for emails and lab links, then rewrite the site"

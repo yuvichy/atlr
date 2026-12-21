@@ -35,24 +35,43 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
+from atelier.assess import (
+    MAX_REASON,
+    assess,
+    code_perks,
+    code_standing,
+    first_year_from,
+    merge_perks,
+    validate_perks,
+    validate_standing,
+)
+from atelier.challenge import challenge_page
 from atelier.collectors.discovery import (
     Runner,
     RunnerError,
     _untrusted_block,
 )
-from atelier.collectors.fetch import page_text
+from atelier.collectors.fetch import HttpFailure, RobotsDisallowed, page_text
 from atelier.collectors.programs import _content_text, _names, trusted
+from atelier.deadline_time import instant_from_iso, read_deadline_time
 from atelier.eligibility import _YEAR_TAG, _year_label, eligibility_tags
 from atelier.models import (
+    PERK_KINDS,
+    PROVENANCES,
+    TRAVEL_VALUES,
+    Assessment,
     DeadlineKind,
     Fact,
     Opportunity,
     OppType,
     PageReading,
+    Perk,
     SourceFailure,
+    Standing,
     Status,
     canonical_url,
 )
+from atelier.netguard import public_url
 from atelier.quotes import MAX_QUOTE, on_page, page_quote  # noqa: F401 (re-export)
 from atelier.quotes import norm as _norm
 from atelier.state import atomic_write_json, back_up_corrupt
@@ -61,6 +80,10 @@ from atelier.verify import _quote_mentions_date
 READINGS_VERSION = 1
 DEFAULT_MAX_AGE = 7  # days a reading is kept before the page is read again
 DEFAULT_BUDGET = 150
+DEFAULT_WEB_BUDGET = 25  # web-enabled fallback calls per run (slow; quotes cannot be re-checked)
+RESEARCH_MAX_AGE = 45  # days an imported deep-research reading is trusted before asking again
+MAX_NOTE = 700
+MAX_SHORT = 80
 DEFAULT_MINUTES = 45.0  # the whole run stops after this long
 CALL_TIMEOUT = 60.0  # seconds for one AI call
 MAX_TEXT = 200_000  # characters of a page that are read; the rest is ignored
@@ -424,9 +447,13 @@ def _years_in(tag: str) -> set[int]:
 
 # ---- the AI step --------------------------------------------------------------------------
 
+_PERK_WORDS = re.compile(
+    r"stipend|travel|housing|lodging|credits|prize|fee waiver|laptop|funded|\$\s?\d",
+    re.IGNORECASE,
+)
 _KEYWORDS = re.compile(
     r"deadline|due\b|apply|applications?|eligib|undergrad|first-year|freshm|citizen|resident|"
-    r"international|GPA|class year|open to|closed",
+    r"international|GPA|class year|open to|closed|stipend|travel|housing|credits|prize|funded",
     re.IGNORECASE,
 )
 
@@ -437,7 +464,12 @@ _SCHEMA = """Return ONLY one JSON object, with no prose before or after it:
  "citizenship": {"value": "us_citizens" | "us_citizens_or_permanent_residents" | "international_ok",
                  "quote": "..."} or null,
  "uchicago_only": {"quote": "..."} or null,
- "gpa": {"minimum": 3.5, "quote": "..."} or null}
+ "gpa": {"minimum": 3.5, "quote": "..."} or null,
+ "deadline_time": {"quote": "..."} or null,
+ "first_year_standing": {"score": 1, "reason": "...", "quote": "..."} or null,
+ "perks": [{"kind": "travel" | "stipend" | "housing" | "credits" | "prize" | "fee_waiver" |
+            "equipment", "value": "full" | "partial" | "none" | null, "amount": "..." or null,
+            "provider": "..." or null, "quote": "..."}]}
 Rules:
 - deadline: the date applications are due for the next or current cycle. Not event dates, start
   dates, notification dates or dates for letters. If the page gives several cycles, take the
@@ -446,6 +478,18 @@ Rules:
 - class_years: which undergraduate class years (1 = first-year) may apply, only if the text says.
 - citizenship: only if the text states a citizenship or residency requirement or says
   international students may apply.
+- deadline_time: the sentence that states the time of day or time zone of the deadline
+  ("11:59 PM AoE", "5 pm ET"), when the text states one.
+- first_year_standing: how open the program is to a current FIRST-YEAR undergraduate at a US
+  university. 5 = explicitly open to first-years or all undergraduates; 4 = open to
+  undergraduates, no class year limit stated; 3 = unclear, or eligible but aimed at older
+  students; 2 = strongly favours juniors, seniors or graduate students, or requires experience
+  a first-year rarely has; 1 = excludes them (graduate/PhD students only, professionals only,
+  a finished degree required). Ignore citizenship here. reason: one short line. Quote the
+  sentence about who may apply.
+- perks: what the program gives regardless of fit: travel (value full, partial or none),
+  stipend or pay, housing, API/compute/cloud credits (provider), prizes, fee waivers,
+  equipment. amount and provider only as written in the quote. [] when none are stated.
 - Every "quote" must be copied EXACTLY, character for character, from the text: one sentence
   that states the fact. Do not paraphrase. If you cannot quote it, use null for that field.
 - Use null for anything the text does not state. Never guess."""
@@ -532,6 +576,9 @@ class AiReading:
         self.deadline: tuple[date, str] | None = None
         self.closed: str | None = None
         self.facts: list[Fact] = []
+        self.time_quote: str | None = None
+        self.standing: Standing | None = None
+        self.perks: list[Perk] = []
 
 
 def _obj(value: object, key: str) -> dict[str, Any] | None:
@@ -603,6 +650,11 @@ def validate_ai(answer: dict[str, Any], page: str, today: date) -> AiReading:
             and re.search(rf"(?<![\d.]){re.escape(f'{minimum:g}')}(?!\d)", quote)
         ):
             out.facts.append(Fact("gpa", f"min GPA {minimum:g}", quote, "ai"))
+    told = _obj(answer, "deadline_time")
+    if told is not None:
+        out.time_quote = _quote(told.get("quote"), page)
+    out.standing = validate_standing(answer.get("first_year_standing"), page)
+    out.perks = validate_perks(answer.get("perks"), page)
     return out
 
 
@@ -642,6 +694,8 @@ def read_text(
         return PageReading(today, url)
     scan = scan_deadlines(text, today)
     facts = code_facts(text)
+    sentences = [text[a:b].strip() for a, b in _spans(text)]
+    perks = code_perks(sentences)
     upcoming = {d: q for d, q in scan.strong.items() if d >= today}
     deadline: date | None = None
     quote: str | None = None
@@ -653,8 +707,14 @@ def read_text(
     need_deadline = deadline is None and (len(upcoming) > 1 or scan.maybe or not scan.strong)
     kinds = {f.kind for f in facts}
     need_facts = "years" not in kinds
+    need_perks = not perks and _PERK_WORDS.search(text) is not None
     closed = scan.closed
-    if runner is not None and (need_deadline or need_facts) and _KEYWORDS.search(text):
+    ai: AiReading | None = None
+    if (
+        runner is not None
+        and (need_deadline or need_facts or need_perks)
+        and _KEYWORDS.search(text)
+    ):
         ai = ask_ai(runner, title, text, today)
         if ai is not None:
             if deadline is None and ai.deadline is not None:
@@ -668,6 +728,13 @@ def read_text(
     if deadline is not None and deadline >= today:
         closed = None  # the page shows an open cycle
     first, first_quote = first_year_of(facts)
+    standing = code_standing(sentences, first, first_quote) or (ai.standing if ai else None)
+    if standing is not None and standing.quote:
+        first, first_quote = first_year_from(standing), standing.quote
+    timed = None
+    if deadline is not None and quote:
+        also = (ai.time_quote,) if ai is not None and ai.time_quote else ()
+        timed = read_deadline_time(deadline, quote, sentences, also=also)
     return PageReading(
         today,
         url,
@@ -678,6 +745,11 @@ def read_text(
         first,
         first_quote,
         tuple(facts),
+        deadline_at=timed.at if timed else None,
+        deadline_text=timed.text if timed else None,
+        deadline_note=timed.note if timed else None,
+        standing=standing,
+        perks=merge_perks(perks, ai.perks if ai else ()),
     )
 
 
@@ -696,7 +768,9 @@ def _merge_restrictions(item: Opportunity, facts: tuple[Fact, ...]) -> tuple[str
 
 def apply_reading(item: Opportunity, reading: PageReading, today: date) -> Opportunity:
     """``item`` as its page reading shows it (see the module docstring); ``reading`` is kept on
-    the item for the site's details."""
+    the item for the site's details. A reading of a page atlr could not read changes nothing."""
+    if reading.unreadable is not None:
+        return replace(item, reading=reading)
     out = replace(
         item,
         reading=reading,
@@ -704,14 +778,15 @@ def apply_reading(item: Opportunity, reading: PageReading, today: date) -> Oppor
     )
     curated = item.open_status in CURATED_OPEN
     when, quote = reading.deadline, reading.deadline_quote
+    checked = reading.provenance == "page"  # atlr found the quote on the page itself
     if when is not None and quote and when >= today:
         out = replace(
             out,
             deadline=when,
-            deadline_kind=DeadlineKind.REAL,
+            deadline_kind=DeadlineKind.REAL if checked else DeadlineKind.UNCONFIRMED,
             evidence_quote=quote,
             status=Status.ACTIVE if out.status is Status.PAST else out.status,
-            verified=reading.checked.isoformat() if out.verified else out.verified,
+            verified=reading.checked.isoformat() if out.verified and checked else out.verified,
         )
     elif (
         not curated
@@ -739,18 +814,41 @@ def apply_readings(
 ) -> list[Opportunity]:
     """``items`` with the cached reading of each applied (``apply_reading``), when the reading is
     no older than ``max_age`` days and was read from a page the item still lists."""
-    oldest = today - timedelta(days=max_age)
     out: list[Opportunity] = []
     for item in items:
         reading = readings.get(item.id)
         pages = {*item.source_urls, item.apply_url}
-        if reading is not None and reading.checked >= oldest and reading.url in pages:
+        if reading is not None and fresh(reading, today, max_age) and reading.url in pages:
             item = apply_reading(item, reading, today)
-        out.append(item)
+        else:
+            reading = None
+        out.append(item if item.type in _SKIPPED else assessed(item, reading))
     return out
 
 
+def fresh(reading: PageReading, today: date, max_age: int) -> bool:
+    """Whether ``reading`` is young enough to use: ``max_age`` days, or ``RESEARCH_MAX_AGE``
+    for an imported deep-research reading (asking a person again is costly)."""
+    age = RESEARCH_MAX_AGE if reading.provenance == "deep research" else max_age
+    return reading.checked >= today - timedelta(days=age)
+
+
+def assessed(item: Opportunity, reading: PageReading | None) -> Opportunity:
+    """``item`` with its ``Assessment`` (``atelier.assess``) and a ``first_year`` that agrees
+    with the score: 4-5 "yes", 1 "no", else "unclear" (an item that had none and scores 3 keeps
+    none)."""
+    found: Assessment = assess(item, reading)
+    score = found.open_score
+    first = "yes" if score >= 4 else "no" if score == 1 else "unclear"
+    if item.first_year is None and first == "unclear":
+        return replace(item, assessment=found)
+    return replace(item, assessment=found, first_year=first)
+
+
 # ---- the step -----------------------------------------------------------------------------
+
+Fallback = Callable[[Opportunity, str], PageReading | None]
+"""Reads an item atlr could not fetch (the item, the page that failed); None when it cannot."""
 
 
 def _hosts_of(urls: Iterable[str]) -> frozenset[str]:
@@ -796,6 +894,12 @@ def _page_urls(
     return urls[:2]
 
 
+def _kept(reading: PageReading, today: date, max_age: int) -> bool:
+    """Whether ``reading`` is still young enough not to read the page again."""
+    age = RESEARCH_MAX_AGE if reading.provenance == "deep research" else max_age
+    return reading.checked > today - timedelta(days=age)
+
+
 def due_for_reading(
     items: list[Opportunity],
     readings: dict[str, PageReading],
@@ -814,7 +918,7 @@ def due_for_reading(
         and i.source_urls
         and (i.type is not OppType.EVENT or i.origin == "catalogue")
         and (only is None or i.id == only)
-        and (i.id not in readings or readings[i.id].checked <= today - timedelta(days=max_age))
+        and (i.id not in readings or not _kept(readings[i.id], today, max_age))
     ]
     wanted.sort(
         key=lambda i: (
@@ -845,12 +949,17 @@ def confirm_pages(
     log: Callable[[str], None] = lambda _m: None,
     checkpoint: Callable[[dict[str, PageReading]], None] | None = None,
     checkpoint_every: int = 10,
+    fallback: Fallback | None = None,
+    web_budget: int = DEFAULT_WEB_BUDGET,
 ) -> dict[str, PageReading]:
     """``readings`` plus a fresh reading of each due item's own page (at most ``budget``
     items). ``fetch`` returns a page's HTML (and raises ``SourceFailure`` for a page it must not
     or cannot read). The first page that names the item and gives a deadline or an eligibility
     fact is the reading; items off-topic for their page are skipped. ``checkpoint`` gets the
-    readings so far after every ``checkpoint_every`` new ones (an interruption loses little)."""
+    readings so far after every ``checkpoint_every`` new ones (an interruption loses little).
+    When no page of an item can be read (an error, robots.txt, a bot check or a JavaScript
+    wall), ``fallback`` (the web-enabled model call, at most ``web_budget`` times) may read it
+    instead; otherwise the item gets an ``unreadable`` reading (listed by ``--unreadable``)."""
     if budget < 0 or max_age < 0:
         raise ValueError("budget and max_age cannot be negative")
     listing = {canonical_url(u) for u in listing_urls}
@@ -859,6 +968,7 @@ def confirm_pages(
     readings = {k: v for k, v in readings.items() if k in ids}  # no reading of a gone item
     out = dict(readings)
     failed = 0
+    web_used = 0
     timed_out = False
     due = due_for_reading(items, readings, today, max_age=max_age, only=only)
     for item in due[:budget]:
@@ -866,11 +976,19 @@ def confirm_pages(
             timed_out = True
             break
         best: PageReading | None = None
-        for url in _page_urls(item, listing, blocked_hosts, source_hosts, pages):
+        urls = _page_urls(item, listing, blocked_hosts, source_hosts, pages)
+        why: list[str] = []
+        for url in urls:
             try:
                 html = fetch(url)
-            except SourceFailure:
+            except SourceFailure as exc:
                 failed += 1
+                why.append(failure_reason(exc))
+                continue
+            wall = walled(html)
+            if wall is not None:
+                failed += 1
+                why.append(wall)
                 continue
             named = _names(item, html)
             if not named and item.origin != "catalogue":
@@ -883,6 +1001,12 @@ def confirm_pages(
                 best = reading
             if reading.deadline is not None and reading.facts:
                 break
+        if best is None and why:
+            if fallback is not None and web_used < web_budget:
+                web_used += 1
+                best = fallback(item, urls[0])
+            if best is None:
+                best = PageReading(today, urls[0], unreadable=why[0])
         if best is not None:
             out[item.id] = best
             log(f"read {item.title[:60]}")
@@ -890,11 +1014,41 @@ def confirm_pages(
                 checkpoint(out)
     if failed:
         warnings.append(f"Page re-read: {failed} page{'s' if failed > 1 else ''} could not be read")
+    if web_used:
+        warnings.append(
+            f"Page re-read: {web_used} unreadable page{'s' if web_used > 1 else ''} sent to the "
+            "web-enabled fallback (its quotes cannot be re-checked)"
+        )
     if timed_out:
         warnings.append("Page re-read: stopped at the time limit; run it again to continue")
     if len(due) > budget:
         warnings.append(f"Page re-read: {len(due) - budget} items not read (budget)")
     return out
+
+
+_JS_WALL = re.compile(
+    r"enable\s+javascript|javascript\s+(?:is\s+)?(?:required|disabled|must\s+be\s+enabled)"
+    r"|requires\s+javascript|turn\s+on\s+javascript",
+    re.IGNORECASE,
+)
+
+
+def walled(html: str) -> str | None:
+    """Why a fetched page cannot be read ("bot check", "JavaScript wall"), or None."""
+    if challenge_page(html[:20_000]):
+        return "bot check"
+    if len(page_text(html)) < 500 and _JS_WALL.search(html[:200_000]):
+        return "JavaScript wall"
+    return None
+
+
+def failure_reason(exc: SourceFailure) -> str:
+    """A short label for why a page could not be fetched."""
+    if isinstance(exc, HttpFailure):
+        return f"HTTP {exc.status}"
+    if isinstance(exc, RobotsDisallowed):
+        return "robots.txt (disallowed or unreachable)"
+    return "unreachable"
 
 
 def _richer(r: PageReading) -> tuple[int, int]:
@@ -908,6 +1062,23 @@ def _fact_json(f: Fact) -> dict[str, str]:
     return {"kind": f.kind, "tag": f.tag, "quote": f.quote, "by": f.by}
 
 
+def _perk_json(p: Perk) -> dict[str, Any]:
+    return {
+        "kind": p.kind,
+        "quote": p.quote,
+        "by": p.by,
+        "value": p.value,
+        "amount": p.amount,
+        "provider": p.provider,
+    }
+
+
+def _standing_json(s: Standing | None) -> dict[str, Any] | None:
+    if s is None:
+        return None
+    return {"score": s.score, "reason": s.reason, "quote": s.quote, "by": s.by}
+
+
 def reading_to_json(r: PageReading) -> dict[str, Any]:
     return {
         "checked": r.checked.isoformat(),
@@ -919,6 +1090,14 @@ def reading_to_json(r: PageReading) -> dict[str, Any]:
         "first_year": r.first_year,
         "first_year_quote": r.first_year_quote,
         "facts": [_fact_json(f) for f in r.facts],
+        "deadline_at": r.deadline_at,
+        "deadline_text": r.deadline_text,
+        "deadline_note": r.deadline_note,
+        "standing": _standing_json(r.standing),
+        "perks": [_perk_json(p) for p in r.perks],
+        "provenance": r.provenance,
+        "source_url": r.source_url,
+        "unreadable": r.unreadable,
     }
 
 
@@ -944,6 +1123,56 @@ def _fact(raw: object) -> Fact:
     return Fact(kind, tag, quote, by)
 
 
+def _text_or_none(raw: dict[str, Any], key: str, limit: int) -> str | None:
+    """An optional string field (missing: None) of at most ``limit`` characters."""
+    value = raw.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise TypeError(f"{key} is not a string")
+    if not 0 < len(value) <= limit:
+        raise ValueError(f"{key} has a bad length")
+    return value
+
+
+def _standing(raw: object) -> Standing | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise TypeError("standing is not an object")
+    score = raw["score"]
+    if not isinstance(score, int) or isinstance(score, bool) or not 1 <= score <= 5:
+        raise ValueError("standing score")
+    if raw["by"] not in ("code", "ai"):
+        raise ValueError("standing by")
+    reason = _text_or_none(raw, "reason", MAX_REASON)
+    if reason is None:
+        raise ValueError("standing reason")
+    return Standing(score, reason, _text_or_none(raw, "quote", MAX_QUOTE), raw["by"])
+
+
+def _perk(raw: object) -> Perk:
+    if not isinstance(raw, dict):
+        raise TypeError("perk is not an object")
+    kind, by = raw["kind"], raw["by"]
+    if kind not in PERK_KINDS or by not in ("code", "ai"):
+        raise ValueError("unknown perk kind or source")
+    value = raw.get("value")
+    if value is not None and (kind != "travel" or value not in TRAVEL_VALUES):
+        raise ValueError("perk value")
+    quote = _text_or_none(raw, "quote", MAX_QUOTE)
+    if quote is None:
+        raise ValueError("perk quote")
+    return Perk(
+        kind,
+        quote,
+        by,
+        value=value,
+        amount=_text_or_none(raw, "amount", MAX_SHORT),
+        provider=_text_or_none(raw, "provider", MAX_SHORT),
+    )
+
+
 def reading_from_json(raw: object, today: date | None = None) -> PageReading:
     """Strict reader (raises KeyError, ValueError or TypeError on malformed data)."""
     if not isinstance(raw, dict):
@@ -960,6 +1189,21 @@ def reading_from_json(raw: object, today: date | None = None) -> PageReading:
     checked = date.fromisoformat(str(raw["checked"]))
     if today is not None and checked > today:
         raise ValueError("a reading cannot be from the future")
+    at = _text_or_none(raw, "deadline_at", MAX_SHORT)
+    if (
+        at is not None
+        and instant_from_iso(at, date.fromisoformat(deadline) if deadline else None) is None
+    ):
+        raise ValueError("deadline_at is not an instant on the deadline date")
+    provenance = raw.get("provenance", "page")
+    if provenance not in PROVENANCES:
+        raise ValueError("provenance")
+    source = _text_or_none(raw, "source_url", 2000)
+    if source is not None and not public_url(source, https_only=True):
+        raise ValueError("source_url")
+    perks = raw.get("perks", [])
+    if not isinstance(perks, list):
+        raise TypeError("perks is not a list")
     return PageReading(
         checked,
         raw["url"],
@@ -970,6 +1214,14 @@ def reading_from_json(raw: object, today: date | None = None) -> PageReading:
         raw["first_year"],
         _opt(raw, "first_year_quote"),
         tuple(_fact(f) for f in facts),
+        deadline_at=at,
+        deadline_text=_text_or_none(raw, "deadline_text", MAX_QUOTE),
+        deadline_note=_text_or_none(raw, "deadline_note", MAX_NOTE),
+        standing=_standing(raw.get("standing")),
+        perks=tuple(_perk(p) for p in perks),
+        provenance=provenance,
+        source_url=source,
+        unreadable=_text_or_none(raw, "unreadable", MAX_SHORT),
     )
 
 

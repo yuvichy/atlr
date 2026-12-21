@@ -8,8 +8,10 @@ produces a precise, idempotent plan and Claude applies it:
 3. Claude writes ``applied.json`` and runs ``atelier calendar --gcal-record applied.json``.
 
 The events are exactly the ones in the .ics feed (``calendar_feed.events``), with the same
-title, link and stage, and nothing more. Each has a stable key, ``atlr-`` plus a hash of the item
-id and the kind ("deadline" or "follow"); it is stored in the Google event's
+title, link and stage, and nothing more: a timed deadline (``dateTime`` in UTC) when the page
+states its exact time, else an all-day event (follow-ups are always all-day). Each has a stable
+key, ``atlr-`` plus a hash of the item id and the kind ("deadline" or "follow"); it is stored in
+the Google event's
 ``extendedProperties.private.atlrKey`` so a later sync finds the event again. The date is not
 in the key: a moved deadline updates the event. Follow-up reminders for people you have emailed
 are events of kind "follow" (summary "Follow up: <name>").
@@ -26,11 +28,19 @@ Applied file::
 
 import hashlib
 import json
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 from pathlib import Path
 from typing import Any
 
-from atelier.calendar_feed import Event, description_lines, event_link, event_summary, events
+from atelier.calendar_feed import (
+    TIMED_MINUTES,
+    Event,
+    deadline_instant,
+    description_lines,
+    event_link,
+    event_summary,
+    events,
+)
 from atelier.state import atomic_write_json
 
 CALENDAR_NAME = "atlr"
@@ -47,11 +57,23 @@ def event_key(item_id: str, kind: str = "deadline") -> str:
 def _body(ev: Event, key: str) -> dict[str, Any]:
     item, due = ev.item, ev.due
     lines = description_lines(item, ev.stage, event_link(item, ev.kind), ev.kind)
+    instant = deadline_instant(item, due) if ev.kind == "deadline" else None
+    if instant is not None:  # the exact moment, in UTC: Google shows it in the user's zone
+        start = instant.astimezone(UTC)
+        end = start + timedelta(minutes=TIMED_MINUTES)
+        when = {
+            "start": {"dateTime": start.isoformat(), "timeZone": "UTC"},
+            "end": {"dateTime": end.isoformat(), "timeZone": "UTC"},
+        }
+    else:
+        when = {
+            "start": {"date": due.isoformat(), "timeZone": TIME_ZONE},
+            "end": {"date": (due + timedelta(days=1)).isoformat(), "timeZone": TIME_ZONE},
+        }
     return {
         "summary": event_summary(item, ev.kind),
         "description": "\n".join(lines),
-        "start": {"date": due.isoformat(), "timeZone": TIME_ZONE},
-        "end": {"date": (due + timedelta(days=1)).isoformat(), "timeZone": TIME_ZONE},
+        **when,
         "transparency": "transparent",
         "reminders": {"useDefault": True},
         "extendedProperties": {"private": {"atlrKey": key}},

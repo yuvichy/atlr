@@ -7,7 +7,7 @@ check coverage, and install the background jobs.
     atelier unblock [--list] [--json]
     atelier ingest [DIR] [--json]
     atelier serve [--port N] [--no-ai] [--claude PATH]
-    atelier calendar --write PATH [--port N]
+    atelier calendar (--write PATH [--port N] | --gcal-plan | --gcal-record APPLIED.json)
     atelier profile [--budget N]
     atelier labcrawl [--budget N] [--workers N] [--max-age DAYS] [--force] [--no-ai]
     atelier dismiss [--undo] ID
@@ -71,6 +71,7 @@ from atelier.confirm import DEFAULT_MINUTES as CONFIRM_MINUTES
 from atelier.enrich.thin import enrich_thin
 from atelier.enrich.thin import load_cache as load_thin
 from atelier.enrich.thin import save_cache as save_thin
+from atelier.gcal_plan import build_plan, read_ledger, record_applied
 from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
@@ -109,7 +110,14 @@ from atelier.refresh_health import (
     summarize,
     tracked_run,
 )
-from atelier.server import DEFAULT_PORT, AtelierServer, TrackingStore, feed_text, make_server
+from atelier.server import (
+    DEFAULT_PORT,
+    AtelierServer,
+    TrackingStore,
+    feed_text,
+    load_items,
+    make_server,
+)
 from atelier.smart_filters import EXPAND_TIMEOUT, SmartFilters
 from atelier.state import atomic_write_bytes, load_dismissed, load_state, save_dismissed, save_state
 from atelier.tls import ssl_context
@@ -718,9 +726,30 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
     return 0
 
 
+def _cmd_gcal(args: argparse.Namespace, paths: Paths, store: TrackingStore) -> int:
+    ledger_path = paths.tracking.parent / "gcal-sync.json"
+    try:
+        if args.gcal_record:
+            done, gone = record_applied(ledger_path, Path(args.gcal_record))
+            print(f"recorded {done} event(s) and {gone} removal(s) in {ledger_path}")
+            return 0
+        plan = build_plan(
+            load_items(paths.site / "data.json"),
+            store.read(),
+            read_ledger(ledger_path),
+            _today_now()[0],
+        )
+    except (OSError, ValueError) as exc:
+        return _err(f"could not do the Google Calendar sync step: {exc}")
+    print(json.dumps(plan, indent=2, sort_keys=True))
+    return 0
+
+
 def cmd_calendar(args: argparse.Namespace, hooks: Hooks) -> int:
     paths = _paths(args)
     store = TrackingStore(paths.tracking, backups=paths.tracking.parent / "backups")
+    if args.gcal_plan or args.gcal_record:
+        return _cmd_gcal(args, paths, store)
     try:
         text = feed_text(paths.site / "data.json", store)
     except (OSError, ValueError) as exc:
@@ -1065,7 +1094,14 @@ def build_parser() -> argparse.ArgumentParser:
     me_ev.set_defaults(func=cmd_me_evidence)
 
     cal = sub.add_parser("calendar", help="write the deadline calendar (.ics) to a file")
-    cal.add_argument("--write", required=True, metavar="PATH", help="where to write the .ics file")
+    mode = cal.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--write", metavar="PATH", help="where to write the .ics file")
+    mode.add_argument(
+        "--gcal-plan", action="store_true", help="print the Google Calendar change set (JSON)"
+    )
+    mode.add_argument(
+        "--gcal-record", metavar="APPLIED.json", help="record what was applied to Google Calendar"
+    )
     cal.add_argument("--port", type=int, default=DEFAULT_PORT, help="port shown in the URL")
     cal.set_defaults(func=cmd_calendar)
 

@@ -658,16 +658,22 @@ class TrackingStore:
                 p.unlink()
 
 
+def load_items(data_json: Path) -> list[dict[str, Any]]:
+    """The items of the site data at ``data_json`` (none yet: no items); OSError or ValueError
+    when the file cannot be read."""
+    if not data_json.is_file():
+        return []
+    payload = json.loads(data_json.read_text(encoding="utf-8"))
+    if not isinstance(payload, dict):
+        raise ValueError("data.json is not an object")  # noqa: TRY004
+    raw = payload.get("items", [])
+    return [i for i in raw if isinstance(i, dict)] if isinstance(raw, list) else []
+
+
 def feed_text(data_json: Path, store: TrackingStore, *, now: datetime | None = None) -> str:
     """The calendar feed for the site data at ``data_json`` (none yet: no events) and the
     stored tracking state; OSError or ValueError when either file cannot be read."""
-    items: list[dict[str, Any]] = []
-    if data_json.is_file():
-        payload = json.loads(data_json.read_text(encoding="utf-8"))
-        if not isinstance(payload, dict):
-            raise ValueError("data.json is not an object")
-        raw = payload.get("items", [])
-        items = [i for i in raw if isinstance(i, dict)] if isinstance(raw, list) else []
+    items = load_items(data_json)
     text, _ = build_calendar(items, store.read(), now=now or datetime.now(UTC))
     return text
 

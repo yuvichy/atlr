@@ -130,18 +130,35 @@ def events(
     return sorted(found, key=lambda e: (e[1], e[0]["id"]))[:MAX_EVENTS]
 
 
-def _event(item: dict[str, Any], due: date, stage: str, stamp: str) -> list[str]:
-    title = str(item.get("title") or "Opportunity")[:_MAX_TEXT]
+def event_title(item: dict[str, Any]) -> str:
+    """The event summary, without the " deadline" suffix."""
+    return str(item.get("title") or "Opportunity")[:_MAX_TEXT]
+
+
+def event_link(item: dict[str, Any]) -> str | None:
+    """The apply link, else the first usable source link."""
     link = _web_url(item.get("apply_url"))
     if link is None:
         urls = item.get("source_urls") or []
         link = next((u for u in map(_web_url, urls) if u), None)
+    return link
+
+
+def description_lines(item: dict[str, Any], stage: str, link: str | None) -> list[str]:
+    """The lines of the event description (shared by the .ics feed and the Google plan)."""
     lines = []
     if link:
         lines.append(f"Apply: {link}")
     lines.append(f"Stage: {stage[:_MAX_TEXT]}")
     if item.get("deadline_kind") == "unconfirmed":
         lines.append("The date is not confirmed; check the official page.")
+    return lines
+
+
+def _event(item: dict[str, Any], due: date, stage: str, stamp: str) -> list[str]:
+    title = event_title(item)
+    link = event_link(item)
+    lines = description_lines(item, stage, link)
     out = [
         "BEGIN:VEVENT",
         f"UID:{_uid(item['id'])}",

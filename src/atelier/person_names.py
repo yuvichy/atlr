@@ -9,9 +9,10 @@ surname, all accent-folded).
 
 A few nicknames map to more than one given name ("Sam": Samuel or Samantha; "Alex": Alexander
 or Alexandra): they are *ambiguous*, and two names that only agree through one need a concrete
-shared identifier before they are merged (``names_agree``). So do a short form that starts the
-other given name ("Kris" and "Kristian") and a leading initial before the name a person goes by
-("Y. Quinn Doe" and "Yara Quinn Doe").
+shared identifier before they are merged (``names_agree``). So does a leading initial before
+the name a person goes by ("Y. Quinn Doe" and "Yara Quinn Doe"). Only listed short forms agree:
+a given name that merely starts another ("Yan" and "Yang", "Vusdol" and "Vakliklon", "Jean" and
+"Jeanne") is a different name.
 
 Lab rows ("Yevrandt Laboratory (Name Redacted)", "Name Redacted Lab", "Redacted Lab",
 "Name Redacted - Deep Harbor Imaging Laboratory") are read by ``parse_lab``: the PI's name
@@ -79,6 +80,23 @@ NICKNAMES: dict[str, tuple[str, ...]] = {
     "ken": ("kenneth",),
     "larry": ("lawrence",),
     "fred": ("frederick", "frederic"),
+    "kris": ("kristian", "kristopher", "kristin", "kristen", "kristina"),
+    "frank": ("francis", "franklin"),
+    "pat": ("patrick", "patricia"),
+    "kathy": ("katherine", "kathryn", "catherine"),
+    "nat": ("nathan", "nathaniel", "natalie"),
+    "ted": ("edward", "theodore"),
+    "phil": ("philip", "phillip"),
+    "jerry": ("gerald", "jerome"),
+    "harry": ("harold", "henry"),
+    "max": ("maximilian", "maxwell"),
+    "josh": ("joshua",),
+    "zach": ("zachary",),
+    "becky": ("rebecca",),
+    "abby": ("abigail",),
+    "doug": ("douglas",),
+    "chuck": ("charles",),
+    "charlie": ("charles",),
 }
 
 # Surnames shared by very many people (the largest in Chinese, Korean, Vietnamese and South
@@ -148,9 +166,6 @@ _NOT_NAME = frozenset(
     }
 )  # fmt: skip
 
-
-# The shortest given name read as a short form of a longer one ("Kris" of "Kristian").
-MIN_PREFIX = 3
 
 # Lower-case name particles ("Juan de la Cruz", "Vincent van Gogh").
 _PARTICLES = frozenset({"de", "van", "von", "der", "den", "del", "della", "la", "da", "di", "du"})
@@ -248,12 +263,6 @@ def _fits(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
     return all(m in rest for m in short)
 
 
-def _prefix(a: str, b: str) -> bool:
-    """One given name a short form starting the other ("Kris" and "Kristian")."""
-    short, long = sorted((a, b), key=len)
-    return len(short) >= MIN_PREFIX and long.startswith(short)
-
-
 def _initial_form(a: PersonName, b: PersonName) -> bool:
     """``a`` writes ``b``'s given name as a leading initial and goes by ``b``'s first middle
     name ("Y. Quinn Doe" and "Yara Quinn Doe"), other middle initials not contradicting."""
@@ -267,17 +276,19 @@ def _initial_form(a: PersonName, b: PersonName) -> bool:
 
 def names_agree(a: PersonName, b: PersonName) -> str | None:
     """How two parsed names agree: "same" (same surname and given name, middle initials not
-    contradicting), "nickname" (they agree only through an ambiguous nickname, e.g. "Sam" and
-    "Samuel", or a short form starting the other given name, "Kris" and "Kristian"), "initial"
+    contradicting), "nickname" (they agree only through an ambiguous nickname in ``NICKNAMES``,
+    e.g. "Sam" and "Samuel", "Kris" and "Kristian", middle initials not contradicting),
+    "initial"
     (one writes the other's given name as a leading initial: "Y. Quinn Doe" and "Yara
     Quinn Doe"), "middle" (same given name and surname, different middle initials), or None
-    (a different person's name; an initial alone, "J. Smith", never matches "John Smith")."""
+    (a different person's name; an initial alone, "J. Smith", never matches "John Smith"; a
+    given name that only starts the other, "Yan" and "Yang", is a different name)."""
     if not a.surname or a.surname != b.surname or not a.given or not b.given:
         return None
     if a.given != b.given:
         nick = b.given in NICKNAMES.get(a.given, ()) or a.given in NICKNAMES.get(b.given, ())
-        if nick or _prefix(a.given, b.given):
-            return "nickname"
+        if nick:
+            return "nickname" if _fits(a.middles, b.middles) else None
         return "initial" if _initial_form(a, b) or _initial_form(b, a) else None
     return "same" if _fits(a.middles, b.middles) else "middle"
 

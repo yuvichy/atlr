@@ -11,23 +11,28 @@ Matching (never on a name alone):
 * names are parsed by ``atelier.person_names``: credentials, parenthetical notes and " - topic"
   tails dropped, accents folded, a small nickname map ("Nati" -> "Nathan"), middle initials
   compatible when one list fits in the other. Records are compared only when surname and given
-  name agree; "J. Smith" never matches "John Smith". A short form of the given name ("Fred"
-  and "Frederic") or a leading initial ("Y. Quinn Doe" and "Yara Quinn Doe") agrees only
-  weakly, like an ambiguous nickname: it needs a concrete identifier. Lab rows ("Yevrandt Laboratory (Name Redacted)", "Name Redacted Lab") are compared under their PI's name.
+  name agree; "J. Smith" never matches "John Smith", nor "Name Redacted" "Name Redacted". A listed short
+  form of the given name ("Fred" and "Frederic"), a leading initial ("Y. Quinn Doe" and "Yara
+  Quinn Doe") and different middle initials agree only weakly: they need a concrete
+  identifier other than a shared work title (two co-authors of one surname share papers). Lab
+  rows ("Yevrandt Laboratory (Name Redacted)", "Name Redacted Lab") are compared under their
+  PI's name.
 * a *concrete identifier* joins two records of one name: the same email (or the same local part
   on two uchicago.edu addresses, as departments alias one address), the same OpenAlex author,
   the same per-person profile, lab or contact page (a directory's listing page never counts: a
   name-only entry gets it as its source URL; nor does a bare host, except a lab site at the root
-  of its own host, "https://jane-doe.org/", that is not a department's, institute's or
-  platform's), or a shared work title. A concrete identifier joins common names and records in
-  different department families too.
+  of its own host, "https://jane-doe.org/", that only records of one name hold, no trainee or
+  partner among them, and that is not a department's, institute's or platform's:
+  ``_personal_labs``), or a shared work title. A concrete identifier joins common names and
+  records in different department families too.
 * *context* joins two UChicago records (at least one read off a roster) of an uncommon name
   (``PersonName.common``: "Wenxi Tsai", "Name Redacted" never join on context): one profile path on
   two UChicago hosts, rosters in one department family (``FAMILIES``: CS, Statistics and TTIC;
   Physics, JFI and PME), or an interdisciplinary roster (Neubauer Collegium, DSI) or a
   department-less record (NIH RePORTER, OpenAlex with a UChicago affiliation) listing someone
   on a department roster. Rosters in different families never join on context (except through
-  one profile path: divisions publish one central directory on several hosts), nor do home
+  one profile path on hosts known to publish one central directory, ``DIRECTORY_ALIASES``, or
+  with a record read off a division's directory), nor do home
   departments in different families without a shared topic, an ambiguous nickname ("Sam" and
   "Samuel") or different middle initials. Shared topics alone never merge two records; they
   are only noted in the report.
@@ -42,12 +47,14 @@ Matching (never on a name alone):
 Pairs with the same key that are not merged are returned as ``ambiguous`` in the report
 (``data/people_ambiguous.json``) so they can be checked by hand.
 
-The merged record is the *survivor*: a person's own row over a lab row, then the record whose
-id was in the previous run (so the person never re-keys), else a directory record, else the
-first. Departments, topics, works, source URLs and sources are unioned; the profile and lab
-crawl come from the best-evidenced record (most text, a verified lab) and the longest match
-reason is kept; blanks (email, contact page, contacts, faculty status, research signal,
-enrichment) are filled from the others; the others' ids, former ids and merged ids become the
+The merged record is the *survivor*: a person's own row over a lab row, then a record read this
+run over one carried with last run's data, then the record whose id (or a former id) was in the
+previous run (so the person never re-keys), else a directory record, else the first.
+Departments, topics, works, source URLs and sources are unioned; the profile and lab crawl come
+from the best-evidenced record (most text, a verified lab) and the longest match reason is
+kept; contacts, faculty status and check and enrichment come from the freshest record, blanks
+filled from the others; a dismissal that reached a member through a re-key stays; the others'
+ids, former ids and merged ids become the
 survivor's ``merged_ids``, so stars, notes and statuses saved under them follow (a not-for-me on
 a merged id never hides the person: see ``Opportunity.merged_ids``). People's rows show the
 cleaned display name; a dash tail becomes a topic. ``Merge.rules`` names the rules that joined
@@ -61,7 +68,7 @@ from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from atelier.models import Contacts, Opportunity, OppType, canonical_url
+from atelier.models import Contacts, Opportunity, OppType, Status, canonical_url
 from atelier.normalize import RECENT_WORKS_CAP
 from atelier.person_names import (
     PersonName,
@@ -200,6 +207,21 @@ def _same_email(a: str, b: str) -> bool:
     return la == lb and all(d == _UCHICAGO or d.endswith("." + _UCHICAGO) for d in (da, db))
 
 
+def _canon(url: str | None) -> str | None:
+    """``canonical_url``, or None for a missing or malformed URL ("https://[bad]/x" raises in
+    ``urlsplit``): one bad carried URL must never stop the whole fold."""
+    if not url:
+        return None
+    try:
+        return canonical_url(url)
+    except ValueError:
+        return None
+
+
+def _canons(urls: Iterable[str | None]) -> set[str]:
+    return {c for u in urls if (c := _canon(u))}
+
+
 def _lab_urls(item: Opportunity) -> set[str]:
     """The item's own lab pages (a crawl that found the PI's lab or another lab is not one)."""
     urls = {
@@ -208,7 +230,7 @@ def _lab_urls(item: Opportunity) -> set[str]:
     }
     if item.lab_crawl and item.lab_crawl.lab_check not in ("mismatch", "pi_lab"):
         urls.add(item.lab_crawl.lab_url)
-    return {canonical_url(u) for u in urls if u}
+    return _canons(urls)
 
 
 def _host_only(url: str) -> bool:
@@ -233,7 +255,7 @@ def _pages(
             urls.add(u)
     if item.contacts:
         urls.add(item.contacts.page_url)
-    keys = {canonical_url(u) for u in urls if u} | _lab_urls(item)
+    keys = _canons(urls) | _lab_urls(item)
     host_only = {k for k in keys if _host_only(k) and k not in personal}
     return keys - set(listings) - host_only
 
@@ -247,40 +269,48 @@ def _topics(item: Opportunity) -> set[str]:
 
 
 def _openalex(item: Opportunity) -> set[str]:
-    return {canonical_url(u) for u in item.source_urls if "openalex.org/a" in u.casefold()}
+    return _canons(u for u in item.source_urls if "openalex.org/a" in u.casefold())
 
 
-def _profile_paths(item: Opportunity) -> set[str]:
-    """Paths of the item's UChicago profile pages, so one profile published under two host
-    names (cs.uchicago.edu and computerscience.uchicago.edu) is seen as one page. Only paths of
-    at least two segments count: "/people/" is a listing, not a person."""
-    urls = [item.contact_url, *item.source_urls]
+def _profile_paths(item: Opportunity, listings: Collection[str] = ()) -> dict[str, set[str]]:
+    """Paths of the item's UChicago profile pages (each with the hosts it was seen on), so one
+    profile published under two host names (cs.uchicago.edu and computerscience.uchicago.edu)
+    is seen as one page. Only paths of at least two segments count: "/people/" is a listing,
+    not a person. Like ``_pages``, a configured listing (``listings``) and a directory entry's
+    source URL when it has no profile link (its listing page) are nobody's profile."""
+    urls: list[str | None] = [item.contact_url]
+    urls += [u for u in item.source_urls if item.contact_url or not item.in_directory]
     if item.contacts:
         urls.append(item.contacts.page_url)
-    out: set[str] = set()
-    for u in urls:
-        if not u:
-            continue
-        parts = urlsplit(canonical_url(u))
+    out: dict[str, set[str]] = {}
+    for u in _canons(urls) - set(listings):
+        parts = urlsplit(u)
         host = (parts.hostname or "").removeprefix("www.")
         segments = [s for s in parts.path.split("/") if s]
         if (host == _UCHICAGO or host.endswith("." + _UCHICAGO)) and len(segments) >= 2:
-            out.add("/".join(segments).casefold())
+            out.setdefault("/".join(segments).casefold(), set()).add(host)
     return out
 
 
 def _evidence(
-    a: Opportunity, b: Opportunity, listings: Collection[str] = (), personal: Collection[str] = ()
+    a: Opportunity,
+    b: Opportunity,
+    listings: Collection[str] = (),
+    personal: Collection[str] = (),
+    *,
+    weak: bool = False,
 ) -> str | None:
     """The concrete shared identifier that shows two records with agreeing names are one
-    person, if any (see the module docstring)."""
+    person, if any (see the module docstring). Names that agree only ``weak``ly (a nickname,
+    a leading initial, different middle initials) never join on a shared work title: that is
+    what two co-authors of one surname have in common."""
     if any(_same_email(x, y) for x in _emails(a) for y in _emails(b)):
         return "email"
     if _openalex(a) & _openalex(b):
         return "openalex"
     if _pages(a, listings, personal) & _pages(b, listings, personal):
         return "page"
-    if _titles(a) & _titles(b):
+    if not weak and _titles(a) & _titles(b):
         return "work"
     return None
 
@@ -295,7 +325,7 @@ def _conflict(a: Opportunity, b: Opportunity) -> str | None:
         return "different emails"
     if a.in_directory and b.in_directory and set(a.sources) & set(b.sources):
         ua, ub = a.contact_url, b.contact_url
-        if not (ua and ub and canonical_url(ua) == canonical_url(ub)):
+        if not (ua and ub and _canon(ua) == _canon(ub)):
             return "one directory lists the name twice"
     return None
 
@@ -409,18 +439,58 @@ def _dept_clash(a: Iterable[_Rec], b: Iterable[_Rec]) -> bool:
     )
 
 
-# Divisions publish one central directory on several department hosts, so one profile path on
-# two UChicago hosts is one directory entry: it joins across department families.
+# One profile path on two UChicago hosts may be one entry of a central directory published on
+# several department hosts, or just one slug template on two unrelated sites. It joins across
+# department families only when the hosts are known to publish one directory (the path starts
+# with the platform's prefix and both hosts are on it) or one record was read off a division's
+# central directory (``_DIVISION_DIRECTORY``); otherwise it is an ordinary context rule,
+# checked after the department families.
 PROFILE_PATH = "profile path"
+DIRECTORY_ALIASES: dict[str, frozenset[str]] = {
+    "directory/": frozenset(
+        f"{h}.uchicago.edu"
+        for h in (
+            "anthropology", "divinity", "ealc", "economics", "harris", "history", "humanities",
+            "humdev", "linguistics", "music", "political-science", "psychology", "rll",
+            "sociology", "ssa",
+        )
+    ),
+    "people/profile/": frozenset(
+        f"{h}.uchicago.edu"
+        for h in (
+            "astrophysics", "cam", "chemistry", "efi", "geosci", "jamesfranckinstitute", "jfi",
+            "kavlicosmo", "mathematics", "physics", "psd", "stat",
+        )
+    ),
+}  # fmt: skip
+_DIVISION_DIRECTORY = re.compile(r"division directory", re.IGNORECASE)
 
 
-def _context(a: _Rec, b: _Rec) -> tuple[str | None, str | None]:
+def _path_link(a: _Rec, b: _Rec, listings: Collection[str]) -> tuple[bool, bool]:
+    """``(shared, aliased)``: the two records share a UChicago profile path, and the share is
+    one central directory's entry (``DIRECTORY_ALIASES``, ``_DIVISION_DIRECTORY``)."""
+    pa, pb = _profile_paths(a.item, listings), _profile_paths(b.item, listings)
+    shared = pa.keys() & pb.keys()
+    if not shared:
+        return False, False
+    if any(_DIVISION_DIRECTORY.search(s) for r in (a, b) for s in r.item.sources):
+        return True, True
+    aliased = any(
+        path.startswith(prefix) and pa[path] & hosts and pb[path] & hosts
+        for path in shared
+        for prefix, hosts in DIRECTORY_ALIASES.items()
+    )
+    return True, aliased
+
+
+def _context(a: _Rec, b: _Rec, listings: Collection[str] = ()) -> tuple[str | None, str | None]:
     """The context rule that joins two UChicago records of one uncommon name, or why not:
     ``(rule, None)`` or ``(None, reason)``. Rules: "department family" (their rosters share a
     family), "profile path" (one profile path on two UChicago hosts), "affiliate roster" (one
     is on an interdisciplinary roster, or names no department at all: NIH RePORTER, OpenAlex).
     Rosters in different families (an English professor and a Neuroscience Institute member)
-    never join on context, except through one profile path (``PROFILE_PATH``)."""
+    never join on context, except through one central directory's profile path
+    (``PROFILE_PATH``)."""
     if not (a.uchicago and b.uchicago and (a.roster or b.roster)):
         return None, None
     agree = names_agree(a.name, b.name)
@@ -432,13 +502,16 @@ def _context(a: _Rec, b: _Rec) -> tuple[str | None, str | None]:
         return None, "leading initial, no shared identifier"
     if a.name.common:
         return None, "common name, no shared identifier"
-    if _profile_paths(a.item) & _profile_paths(b.item):
+    path, aliased = _path_link(a, b, listings)
+    if aliased:
         return PROFILE_PATH, None
     if _dept_clash([a], [b]):
         return None, "different departments and topics"
     overlap = a.families & b.families
     if a.families and b.families and not overlap:
         return None, "different department families"
+    if path:
+        return PROFILE_PATH, None
     if overlap:
         return "department family", None
     if not (a.roster and b.roster) or a.broad or b.broad:
@@ -503,10 +576,19 @@ def _best(everyone: list[Opportunity], score: Callable[[Opportunity], int]) -> O
 
 
 def _fold(group: list[Opportunity], survivor: int) -> Opportunity:
+    """The group folded into its ``survivor`` (see the module docstring). Contacts, faculty
+    status and check and enrichment come from the freshest record first (latest
+    ``last_checked``; the head among equals): a record carried over with last run's data
+    never overrides what this run read. A dismissal that reached a member through a re-key
+    (``former_ids``) stays with the person."""
     head = group[survivor]
     rest = [o for n, o in enumerate(group) if n != survivor]
     everyone = [head, *rest]
-    status, note = _status(head, rest)
+    fresh = sorted(everyone, key=lambda o: o.last_checked, reverse=True)
+    status, note = _status(fresh[0], fresh[1:])
+    dismissed = head.status is Status.DISMISSED or any(
+        o.former_ids and o.status is Status.DISMISSED for o in rest
+    )
     active = [o.research_active for o in everyone if o.research_active is not None]
     directory = _first(o for o in everyone if o.in_directory)
     ids = _union(i for o in rest for i in (o.id, *o.former_ids, *o.merged_ids))
@@ -522,30 +604,41 @@ def _fold(group: list[Opportunity], survivor: int) -> Opportunity:
         merged_ids=_union(i for i in (*head.merged_ids, *ids) if i != head.id),
         contact_url=head.contact_url or _first(o.contact_url for o in rest),
         contact_email=head.contact_email or _first(o.contact_email for o in rest),
-        contacts=_contacts(head, rest),
+        contacts=_contacts(fresh[0], fresh[1:]),
         faculty_status=status,
         faculty_note=note,
-        faculty_check=head.faculty_check or _first(o.faculty_check for o in rest),
+        faculty_check=_first(o.faculty_check for o in fresh),
         research_active=(True if True in active else (active[0] if active else None)),
         research_evidence=_union(e for o in everyone for e in o.research_evidence),
-        extras=head.extras or _first(o.extras for o in rest),
+        extras=_first(o.extras for o in fresh),
         profile=profiled.profile,
         lab_crawl=crawled.lab_crawl,
         why_match=max((o.why_match for o in everyone), key=len),
         first_seen=min(o.first_seen for o in everyone),
+        last_checked=fresh[0].last_checked,
+        stale=all(o.stale for o in everyone),
+        status=Status.DISMISSED if dismissed else head.status,
         in_directory=directory is not None,
         origin=head.origin if head.in_directory or directory is None else directory.origin,
     )
 
 
+def _known(item: Opportunity, previous: Collection[str]) -> bool:
+    return item.id in previous or any(f in previous for f in item.former_ids)
+
+
 def _survivor(group: list[_Rec], previous: Collection[str]) -> int:
-    """A person's own row over a lab row, then the id in the previous run (so the person never
-    re-keys), then a directory record, then the first."""
+    """A person's own row over a lab row, then a record read this run over one carried with
+    last run's data (an older ``last_checked``), then a record known in the previous run by
+    its id or a former id (so the person never re-keys), then a directory record, then the
+    first."""
+    newest = max(r.item.last_checked for r in group)
     return min(
         range(len(group)),
         key=lambda n: (
             group[n].lab,
-            group[n].item.id not in previous,
+            group[n].item.last_checked < newest,
+            not _known(group[n].item, previous),
             not group[n].item.in_directory,
             n,
         ),
@@ -592,23 +685,29 @@ def _components(
     when no member of one conflicts with a member of the other."""
     groups = _Groups(len(bucket))
     reasons: dict[tuple[int, int], str] = {}
-    weak: list[tuple[int, int, str]] = []
+    weak: list[tuple[int, int, str, bool]] = []
     blocked: set[tuple[int, int]] = set()
     for i, a in enumerate(bucket):
         for j in range(i + 1, len(bucket)):
             b = bucket[j]
-            if names_agree(a.name, b.name) is None:
+            agree = names_agree(a.name, b.name)
+            if agree is None:
                 continue
             veto = _conflict(a.item, b.item)
             if a.item.id in apart and b.item.id in apart:
                 veto = "split after the contacts step read a different email"
-            proof = None if veto else _evidence(a.item, b.item, listings, personal)
+            proof = (
+                None
+                if veto
+                else _evidence(a.item, b.item, listings, personal, weak=agree != "same")
+            )
             if proof:
                 groups.join(i, j, proof)
                 continue
-            rule, why = (None, None) if veto else _context(a, b)
+            rule, why = (None, None) if veto else _context(a, b, listings)
             if rule:
-                weak.append((i, j, rule))
+                bypass = rule == PROFILE_PATH and _path_link(a, b, listings)[1]
+                weak.append((i, j, rule, bypass))
             if veto:
                 blocked.add((i, j))
             reasons[(i, j)] = (
@@ -632,14 +731,13 @@ def _components(
             split |= set(members)
             for pair, v in clash.items():
                 reasons[pair] = f"{v} (joined through a third record)"
-    for i, j, rule in weak:
+    for i, j, rule, path in weak:
         if i in split or j in split or groups.find(i) == groups.find(j):
             continue
         both = groups.members()
         left, right = both[groups.find(i)], both[groups.find(j)]
         lf = {f for x in left for f in bucket[x].families}
         rf = {f for y in right for f in bucket[y].families}
-        path = rule == PROFILE_PATH
         if lf and rf and not lf & rf and not path:
             continue  # joined through a department-less record, rosters in different families
         far = not path and _dept_clash([bucket[x] for x in left], [bucket[y] for y in right])
@@ -681,30 +779,60 @@ PLATFORM_HOSTS = frozenset(
 # A host whose pages belong to this many different surnames serves many people (a department,
 # a division, an institute): its root is not one person's lab site.
 SHARED_HOST_SURNAMES = 4
+# Statuses of people who hold their PI's or host institution's lab site, not their own: a
+# root such a record holds is nobody's personal site.
+NOT_OWN_LAB = frozenset({"trainee", "partner"})
+
+
+def _one_person(recs: list[_Rec]) -> bool:
+    """Every record names one person: names agree pairwise (a listed nickname or a leading
+    initial counts, different middle initials do not), or a lab row named only for the
+    surname ("Roe Lab")."""
+
+    def surname(r: _Rec) -> str:
+        lab = parse_lab(r.item.title) if r.lab and not r.name.surname else None
+        return lab.surname if lab else r.name.surname
+
+    def fits(a: _Rec, b: _Rec) -> bool:
+        if not a.name.given or not b.name.given:
+            return bool(surname(a)) and surname(a) == surname(b)
+        return names_agree(a.name, b.name) not in (None, "middle")
+
+    return all(fits(a, b) for n, a in enumerate(recs) for b in recs[n + 1 :])
 
 
 def _personal_labs(recs: Iterable[_Rec], listings: Collection[str]) -> frozenset[str]:
     """Lab sites at the root of their own host ("https://jane-doe.org/") that identify one
-    person: not a platform's root (``PLATFORM_HOSTS``), not the host of a configured listing
-    and not a host whose pages belong to ``SHARED_HOST_SURNAMES`` or more surnames (a
-    department's or institute's site)."""
+    person: every record holding it names one person (``_one_person``: a PI's site inherited
+    by lab members is not personal), no trainee or partner holds it (``NOT_OWN_LAB``), not a
+    platform's root (``PLATFORM_HOSTS``), not the host of a configured listing and not a host
+    whose pages belong to ``SHARED_HOST_SURNAMES`` or more surnames (a department's or
+    institute's site)."""
     surnames: dict[str, set[str]] = {}
-    labs: set[str] = set()
+    holders: dict[str, list[_Rec]] = {}
+    borrowed: set[str] = set()
     for rec in recs:
         item = rec.item
         own = _lab_urls(item)
-        labs |= {u for u in own if _host_only(u)}
-        urls = {item.contact_url, *item.source_urls, *own}
+        for u in own:
+            if not _host_only(u):
+                continue
+            if item.faculty_status in NOT_OWN_LAB:
+                borrowed.add(u)
+            holders.setdefault(u, []).append(rec)
+        urls = {item.contact_url, *item.source_urls}
         if item.contacts:
             urls.add(item.contacts.page_url)
-        for u in urls:
-            if u:
-                surnames.setdefault(_host(canonical_url(u)), set()).add(rec.name.surname)
+        for u in _canons(urls) | own:
+            surnames.setdefault(_host(u), set()).add(rec.name.surname)
     shared = {_host(u) for u in listings} | PLATFORM_HOSTS
     return frozenset(
         u
-        for u in labs
-        if _host(u) not in shared and len(surnames.get(_host(u), ())) < SHARED_HOST_SURNAMES
+        for u, held in holders.items()
+        if u not in borrowed
+        and _host(u) not in shared
+        and len(surnames.get(_host(u), ())) < SHARED_HOST_SURNAMES
+        and _one_person(held)
     )
 
 
@@ -796,7 +924,7 @@ def dedupe_people(
     with an empty name key pass through; records whose ids are in ``apart`` (a merge undone by
     ``split_conflicts``) are never merged with each other; a merged person sits where their
     first record was. People's rows get their cleaned display names."""
-    listings = {canonical_url(u) for u in listing_urls}
+    listings = _canons(listing_urls)
     recs: dict[int, _Rec] = {}
     buckets: dict[str, list[tuple[int, _Rec]]] = {}
     for n, item in enumerate(items):

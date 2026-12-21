@@ -17,7 +17,10 @@ Matching (never on a name alone):
 * a *concrete identifier* joins two records of one name: the same email (or the same local part
   on two uchicago.edu addresses, as departments alias one address), the same OpenAlex author,
   the same per-person profile, lab or contact page (a directory's listing page never counts: a
-  name-only entry gets it as its source URL), or a shared work title.
+  name-only entry gets it as its source URL; nor does a bare host, except a lab site at the root
+  of its own host, "https://jane-doe.org/", that is not a department's, institute's or
+  platform's), or a shared work title. A concrete identifier joins common names and records in
+  different department families too.
 * *context* joins two UChicago records (at least one read off a roster) of an uncommon name
   (``PersonName.common``: "Wenxi Tsai", "Name Redacted" never join on context): one profile path on
   two UChicago hosts, rosters in one department family (``FAMILIES``: CS, Statistics and TTIC;
@@ -196,22 +199,41 @@ def _same_email(a: str, b: str) -> bool:
     return la == lb and all(d == _UCHICAGO or d.endswith("." + _UCHICAGO) for d in (da, db))
 
 
-def _pages(item: Opportunity, listings: Collection[str] = ()) -> set[str]:
+def _lab_urls(item: Opportunity) -> set[str]:
+    """The item's own lab pages (a crawl that found the PI's lab or another lab is not one)."""
+    urls = {
+        item.contacts.lab_url if item.contacts else None,
+        item.profile.lab_url if item.profile else None,
+    }
+    if item.lab_crawl and item.lab_crawl.lab_check not in ("mismatch", "pi_lab"):
+        urls.add(item.lab_crawl.lab_url)
+    return {canonical_url(u) for u in urls if u}
+
+
+def _host_only(url: str) -> bool:
+    return urlsplit(url).path in ("", "/")
+
+
+def _host(url: str) -> str:
+    return (urlsplit(url).hostname or "").removeprefix("www.")
+
+
+def _pages(
+    item: Opportunity, listings: Collection[str] = (), personal: Collection[str] = ()
+) -> set[str]:
     """The item's own profile, contact and lab pages and OpenAlex author URLs. A directory
     entry without a profile link has the directory's listing page as its source URL, and
-    ``listings`` names the configured ones: neither is a page of one person."""
+    ``listings`` names the configured ones: neither is a page of one person. A bare host
+    ("https://cs.uchicago.edu/") is a page of nobody, unless it is a lab site in ``personal``
+    (``_personal_labs``: "https://ada-li.github.io/")."""
     urls: set[str | None] = {item.contact_url}
     for u in item.source_urls:
         if item.contact_url or not item.in_directory or "openalex.org" in u:
             urls.add(u)
     if item.contacts:
-        urls |= {item.contacts.lab_url, item.contacts.page_url}
-    if item.profile:
-        urls.add(item.profile.lab_url)
-    if item.lab_crawl and item.lab_crawl.lab_check not in ("mismatch", "pi_lab"):
-        urls.add(item.lab_crawl.lab_url)
-    keys = {canonical_url(u) for u in urls if u}
-    host_only = {k for k in keys if urlsplit(k).path in ("", "/")}
+        urls.add(item.contacts.page_url)
+    keys = {canonical_url(u) for u in urls if u} | _lab_urls(item)
+    host_only = {k for k in keys if _host_only(k) and k not in personal}
     return keys - set(listings) - host_only
 
 
@@ -246,14 +268,16 @@ def _profile_paths(item: Opportunity) -> set[str]:
     return out
 
 
-def _evidence(a: Opportunity, b: Opportunity, listings: Collection[str] = ()) -> str | None:
+def _evidence(
+    a: Opportunity, b: Opportunity, listings: Collection[str] = (), personal: Collection[str] = ()
+) -> str | None:
     """The concrete shared identifier that shows two records with agreeing names are one
     person, if any (see the module docstring)."""
     if any(_same_email(x, y) for x in _emails(a) for y in _emails(b)):
         return "email"
     if _openalex(a) & _openalex(b):
         return "openalex"
-    if _pages(a, listings) & _pages(b, listings):
+    if _pages(a, listings, personal) & _pages(b, listings, personal):
         return "page"
     if _titles(a) & _titles(b):
         return "work"
@@ -551,7 +575,10 @@ class _Groups:
 
 
 def _components(
-    bucket: list[_Rec], listings: Collection[str], apart: Collection[str]
+    bucket: list[_Rec],
+    listings: Collection[str],
+    apart: Collection[str],
+    personal: Collection[str] = (),
 ) -> tuple[list[tuple[list[int], tuple[str, ...]]], list[Ambiguous]]:
     """Groups of positions in ``bucket`` that are one person (with the rules that joined
     them), and the unmerged pairs. Concrete identifiers join first; a group whose members
@@ -569,7 +596,7 @@ def _components(
             veto = _conflict(a.item, b.item)
             if a.item.id in apart and b.item.id in apart:
                 veto = "split after the contacts step read a different email"
-            proof = None if veto else _evidence(a.item, b.item, listings)
+            proof = None if veto else _evidence(a.item, b.item, listings, personal)
             if proof:
                 groups.join(i, j, proof)
                 continue
@@ -634,6 +661,45 @@ def _components(
     return merged, unmerged
 
 
+# Hosts whose root is nobody's lab: the university's and shared platforms' home pages.
+PLATFORM_HOSTS = frozenset(
+    {
+        "uchicago.edu", "github.io", "github.com", "gitlab.com", "google.com",
+        "sites.google.com", "scholar.google.com", "linkedin.com", "twitter.com", "x.com",
+        "orcid.org", "openalex.org", "researchgate.net", "wordpress.com", "medium.com",
+        "substack.com", "academia.edu", "wixsite.com", "squarespace.com", "notion.site",
+    }
+)  # fmt: skip
+# A host whose pages belong to this many different surnames serves many people (a department,
+# a division, an institute): its root is not one person's lab site.
+SHARED_HOST_SURNAMES = 4
+
+
+def _personal_labs(recs: Iterable[_Rec], listings: Collection[str]) -> frozenset[str]:
+    """Lab sites at the root of their own host ("https://jane-doe.org/") that identify one
+    person: not a platform's root (``PLATFORM_HOSTS``), not the host of a configured listing
+    and not a host whose pages belong to ``SHARED_HOST_SURNAMES`` or more surnames (a
+    department's or institute's site)."""
+    surnames: dict[str, set[str]] = {}
+    labs: set[str] = set()
+    for rec in recs:
+        item = rec.item
+        own = _lab_urls(item)
+        labs |= {u for u in own if _host_only(u)}
+        urls = {item.contact_url, *item.source_urls, *own}
+        if item.contacts:
+            urls.add(item.contacts.page_url)
+        for u in urls:
+            if u:
+                surnames.setdefault(_host(canonical_url(u)), set()).add(rec.name.surname)
+    shared = {_host(u) for u in listings} | PLATFORM_HOSTS
+    return frozenset(
+        u
+        for u in labs
+        if _host(u) not in shared and len(surnames.get(_host(u), ())) < SHARED_HOST_SURNAMES
+    )
+
+
 def _parse(item: Opportunity) -> _Rec:
     """The record for one person or lab row (``_Rec``)."""
     lab = parse_lab(item.title) if item.contact_name is None else None
@@ -663,7 +729,7 @@ def _clean(item: Opportunity, name: PersonName) -> Opportunity:
 
 
 def _lab_surnames(
-    items: list[Opportunity], listings: Collection[str]
+    items: list[Opportunity], listings: Collection[str], personal: Collection[str] = ()
 ) -> tuple[list[Opportunity], list[Merge]]:
     """Fold a lab row named only for a surname ("Redacted Lab") into the one person row of
     that surname in the same department family or with the same lab page. Several such people
@@ -684,7 +750,7 @@ def _lab_surnames(
             if not _conflict(items[p], r.item)
             and (
                 (recs[p].families & r.families)  # type: ignore[union-attr]
-                or _pages(items[p], listings) & _pages(r.item, listings)
+                or _pages(items[p], listings, personal) & _pages(r.item, listings, personal)
             )
         ]
         if len(hits) == 1:
@@ -731,6 +797,7 @@ def dedupe_people(
         rec = recs[n] = _parse(item)
         if key := _bucket_key(rec):
             buckets.setdefault(key, []).append((n, rec))
+    personal = _personal_labs(recs.values(), listings)
     replaced: dict[int, Opportunity] = {}
     gone: set[int] = set()
     merges: list[Merge] = []
@@ -738,7 +805,7 @@ def dedupe_people(
     for bucket in buckets.values():
         if len(bucket) < 2:
             continue
-        groups, unmerged = _components([r for _, r in bucket], listings, apart)
+        groups, unmerged = _components([r for _, r in bucket], listings, apart, personal)
         ambiguous += unmerged
         for members, rules in groups:
             group = [bucket[m] for m in members]
@@ -761,7 +828,7 @@ def dedupe_people(
         for n, item in enumerate(items)
         if n not in gone
     ]
-    out, by_surname = _lab_surnames(out, listings)
+    out, by_surname = _lab_surnames(out, listings, personal)
     return out, PeopleReport(tuple(merges + by_surname), tuple(ambiguous))
 
 

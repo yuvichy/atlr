@@ -21,7 +21,8 @@ Values (``STATUSES``), decided from data only, first match wins:
   primary role of the person's verified title (``profile.title``, ``extras.title``: the part
   before the first ";" or ","), or a present-tense phrase about the person in the profile
   summary ("she is a visiting professor", "he holds a courtesy appointment"). An affiliate,
-  member or committee role never downgrades someone who also holds a plain professorship;
+  member or committee role never downgrades someone who also holds a plain professorship
+  (in any of their titles);
   a summary phrase after "was", "has been", "formerly", "previously", "served as" (past),
   "trained with", "under", "worked with" (someone else's role) or "also" (a secondary role)
   in the same sentence is ignored;
@@ -29,31 +30,45 @@ Values (``STATUSES``), decided from data only, first match wins:
   (the teaching track), research associate,
   clinical, staff scientist or research professional title (often Harris and Medicine
   directory people who may not run a lab), unless the person also holds a plain
-  professorship ("Assistant Professor and Clinical Example Lead");
+  professorship in any title ("Assistant Professor and Clinical Example Lead", or a profile
+  title "Assistant Professor" next to a page title "Lecturer");
 * "moved" (also): the profile summary or one-liner names a current place at another
-  institution ("has moved to Westbrook University", "is now based in ... at the Helmholtz
-  Institute", "joined Westbrook University ... in July 2026" with a recent year); a person on no
-  UChicago faculty roster has a lab site at another university (``*.edu``, ``*.ac.*``; a
-  partner-institute person is "elsewhere" instead); or every UChicago page of a person found
-  off the directories is a confirmed broken link (someone still on a directory stays core
-  with the note "check: UChicago profile page is gone");
-* "incoming": a future start at UChicago ("joins UChicago ... in January 2027", note
-  "incoming Jan 2027") or a title that says incoming; ranked with core;
+  institution right after the verb ("has moved to Westbrook University", "has joined Example
+  University", "is now a professor at ...", "is now based in ... at the Helmholtz
+  Institute", "joined Westbrook University ... in July 2026" with a recent year; never "has joined
+  forces with Harvard researchers"). For someone on a UChicago faculty roster only "has
+  moved to" counts; any other claim leaves them core with the note "check: profile says
+  ...". Also: a person on no UChicago faculty roster has their own lab site at another
+  university (``*.edu``, ``*.ac.*``; not a search hit or a crawled link found to be someone
+  else's lab; someone on a partner or associate roster is "elsewhere" instead); or every
+  UChicago page of a person found off the directories is a confirmed broken link (someone
+  still on a directory stays core with the note "check: UChicago profile page is gone");
+* "incoming": a future start at UChicago ("joins UChicago ... in January 2027", "will join
+  the department", "her appointment starts in 2027"; note "incoming Jan 2027") or a title
+  that says incoming; ranked with core. A title status (emeritus, trainee) wins, and an
+  incoming postdoc or student is a "trainee";
 * "trainee" (postdoc, associate/teaching fellow, visiting scholar, assistant scientist,
-  manager, PhD student): from the title or a present-tense summary phrase ("she is a
-  postdoctoral fellow"), or listed only on ``FacultyStatus.associate_directories`` rosters
-  (an affiliate roster, or a professorship title, gives "adjunct" instead);
+  manager, PhD student): from the title or a present-tense summary phrase with the person as
+  the subject ("she is a postdoctoral fellow"; not "she is a mentor to postdocs"), or listed
+  only on ``FacultyStatus.associate_directories`` rosters (note "research staff or associate
+  listing": national-lab scientists are listed there too; an affiliate roster, or a
+  professorship title, gives "adjunct" instead);
 * "partner": listed only on ``FacultyStatus.partner_directories`` (TTIC) and associate
   rosters; ranked with core, note "partner institute: TTIC";
-* "unverified" (also): found by a model or NIH RePORTER, with no UChicago page;
+* "unverified" (also): suggested by a model, with no UChicago page. An NIH RePORTER PI
+  with no UChicago page holds a grant here: core, note "check: no UChicago profile page
+  found (NIH grant)";
 * "core": everyone else. A core person with a joint appointment at a UChicago-operated lab
   (Argonne, Fermilab: named as the primary home, in a directory department such as
   "Chicago Quantum Exchange (Argonne)", or on a ``FacultyStatus.joint_directories``
   directory) stays core with a note such as "Argonne joint appointment".
 
 Emeritus or retired counts anywhere in a title (``profile.title``, ``extras.title`` and the
-profile page's ``contacts.title``) and in the summary or one-liner ("a retired research
-professor"); a past administrative role ("Emeritus Dean") does not.
+profile page's ``contacts.title``, only when read from a page: a name-keyed contacts entry
+may be another person's) and in the summary or one-liner with the person as the subject
+("Ada Example is a retired research professor"; not "she studies retired workers"); a past
+administrative role in either word order ("Emeritus Dean", "Dean Emeritus and Professor of
+Law", "Chair Emeritus") does not.
 
 Configurable in ``[faculty_status]`` (``atelier.profile.FacultyStatus``): ``enabled = false``
 marks no one except "unverified" (the faculty check's own label).
@@ -61,12 +76,12 @@ marks no one except "unverified" (the faculty check's own label).
 
 import re
 from collections.abc import Sequence
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from typing import Any
 from urllib.parse import urlsplit
 
 from atelier.collectors.labstaff import JOINT_DEPARTMENT, is_lab_staff
-from atelier.models import Opportunity, OppType
+from atelier.models import LAB_FROM_SEARCH, Opportunity, OppType
 from atelier.profile import FacultyStatus
 
 CORE = "core"
@@ -124,13 +139,16 @@ _JOINT_LABS = (
 )
 _ADJUNCT_WORDS = re.compile(r"\b(?:adjunct|adjoint|courtesy|affiliated?)\b", re.IGNORECASE)
 _AFFILIATE_ONLY = re.compile(r"\b(?:affiliated?|member|committee)\b", re.IGNORECASE)
-# Emeritus or retired anywhere in a title ("Professor, Emeritus", "Emeritus/Emerita,
-# Professor", "Research Professor (Retired)"), but not a past administrative role
-# ("Professor of Economics, Emeritus Dean of the College").
-_EMERITUS_ANYWHERE = re.compile(
-    r"\bemerit(?:us|a|i)\b(?!\s+(?:dean|director|chair|provost|president|vice))|\bretired\b",
-    re.IGNORECASE,
+# A past administrative role, in either word order ("Emeritus Dean of the College", "Dean
+# Emeritus", "Director Emeritus, Example Institute", "Chair Emeritus"): taken out of a title
+# before it is read, so it never makes a sitting professor emeritus.
+_ADMIN = r"(?:dean|director|chair|provost|president|vice[\s-]+\w+)"
+_ADMIN_EMERITUS = re.compile(
+    rf"\b{_ADMIN}\s+emerit(?:us|a|i)\b|\bemerit(?:us|a|i)\s+{_ADMIN}\b", re.IGNORECASE
 )
+# Emeritus or retired anywhere in a title ("Professor, Emeritus", "Emeritus/Emerita,
+# Professor", "Research Professor (Retired)").
+_EMERITUS_ANYWHERE = re.compile(r"\bemerit(?:us|a|i)\b|\bretired\b", re.IGNORECASE)
 _TRAINEE_WORDS = (
     r"post-?doc\w*|associate\s+fellow|teaching\s+fellow|visiting\s+scholar|assistant\s+scientist"
     r"|ph\.?\s?d\.?\s+(?:student|candidate)|graduate\s+student|manager"
@@ -156,24 +174,26 @@ _NOT_PLAIN = re.compile(
     r"|instructional",
     re.IGNORECASE,
 )
-_ROLE = r"(?:professor|faculty|scholar|scientist|researcher|appointment|member|lecturer)"
-# A gap of up to three words that are not "former"/"previous" ("is a [senior] postdoc").
-_GAP = r"(?:(?!former\b|previous\b|ex-)[\w'’/()-]+\s+){0,3}?"
+# A whole role word (not "scientists" or "members": people the person studies or mentors).
+_ROLE = r"(?:professor|faculty|scholar|scientist|researcher|appointment|member|lecturer)\b"
+# The person as the subject: "she is", "he is", "they are", "Ada Example is" (a capitalized
+# word, so "her lab is" is not the person).
+_SUBJECT_IS = r"\b(?:(?:she|he)\s+is|they\s+are|(?-i:[A-Z])[\w'’-]*\s+is)\s+"
 _SUMMARY_RULES = (
     (
         EMERITUS,
         re.compile(
-            rf"\b(?:{_ROLE}\s+emerit(?:us|a)|(?:emerit(?:us|a)|retired)\s+(?:[\w-]+\s+){{0,2}}?"
-            rf"{_ROLE}|is\s+(?:now\s+)?(?:an?\s+|the\s+)?{_GAP}(?:emerit(?:us|a)|retired)\b)",
+            rf"\b(?:{_ROLE}\s+emerit(?:us|a)\b|emerit(?:us|a)\s+(?:[\w-]+\s+){{0,2}}?{_ROLE}"
+            rf"|{_SUBJECT_IS}(?:now\s+)?(?:an?\s+|the\s+)?(?:emerit(?:us|a)|retired)\b)",
             re.IGNORECASE,
         ),
     ),
     (
         TRAINEE,
         re.compile(
-            r"\bis\s+(?:currently\s+)?an?\s+" + _GAP + r"(?:post-?doc\w*|associate\s+fellow"
-            r"|teaching\s+fellow|staff\s+scientist|research\s+staff|graduate\s+student"
-            r"|ph\.?\s?d\.?\s+student)",
+            _SUBJECT_IS + r"(?:currently\s+|now\s+)?(?:an?|the)\s+(?:(?:senior|current|new)\s+)?"
+            r"(?:post-?doc\w*|associate\s+fellow|teaching\s+fellow|staff\s+scientist"
+            r"|research\s+staff|graduate\s+student|ph\.?\s?d\.?\s+student)",
             re.IGNORECASE,
         ),
     ),
@@ -205,9 +225,11 @@ def _titles(item: Opportunity) -> list[str]:
         out.append(item.profile.title.text)
     if item.extras is not None and item.extras.title:
         out.append(item.extras.title)
-    if item.contacts is not None and item.contacts.title:
+    # only a title read from a profile page: a cache entry kept by name alone (no page) may
+    # belong to someone else with the same name
+    if item.contacts is not None and item.contacts.title and item.contacts.page_url:
         out.append(item.contacts.title)
-    return out
+    return [_ADMIN_EMERITUS.sub(" ", t) for t in out]
 
 
 def _texts(item: Opportunity) -> list[str]:
@@ -239,15 +261,23 @@ def _plain_professor(role: str) -> bool:
     return bool(_PROFESSOR.search(role)) and not _NOT_PLAIN.search(_rank(role))
 
 
-def _title_status(title: str) -> str | None:
+def _holds_professorship(title: str) -> bool:
+    """A plain professorship in the title: any role, or "Assistant Professor and Clinical ..."."""
+    roles = _roles(title)
+    parts = re.split(r"\band\b|&", _primary_role(roles)) if roles else []
+    return any(_plain_professor(r) for r in [*roles, *parts])
+
+
+def _title_status(title: str, professor: bool = False) -> str | None:
+    """The status one title gives; ``professor``: a plain professorship is held (in this or
+    another of the person's titles), so a lecturer, trainee or affiliate role is secondary."""
     roles = _roles(title)
     if not roles:
         return None
     if _EMERITUS_ANYWHERE.search(title):
         return EMERITUS
     primary = _primary_role(roles)
-    # every plain professorship held: other roles, or "Assistant Professor and Clinical ..."
-    professor = any(_plain_professor(r) for r in [*roles, *re.split(r"\band\b|&", primary)])
+    professor = professor or _holds_professorship(title)
     for status, rule in _TITLE_RULES:
         # clinical, instructor, lecturer...: only the rank counts, never the field after "of"
         if not rule.search(_rank(primary) if status == NON_TENURE_LINE else primary):
@@ -333,26 +363,34 @@ def classify(item: Opportunity, config: FacultyStatus) -> Status:
     note = note or _elsewhere(item, config)
     if note is not None:
         return ELSEWHERE, note
+    claim = _departure(item, config)
+    if claim is not None and (claim.strong or not _core_rosters(item, config)):
+        return MOVED, f"{DEPARTURE_NOTE}profile says {claim.said}"
     found = (
-        _departure(item, config)
-        or _lab_elsewhere(item, config)
+        _lab_elsewhere(item, config)
         or link_departure(item)
-        or _incoming(item)
         or _by_title(item)
+        or _incoming(item)
         or _by_text(item)
         or _by_roster(item, config)
         or _directoryless(item)
     )
     if found is not None:
         return found
+    if claim is not None:  # on a UChicago faculty roster: a profile's claim alone is not enough
+        return CORE, f"check: profile says {claim.said}"
     if _profiles_gone(item):
         return CORE, PROFILE_GONE_NOTE
     return CORE, _joint_note(item, config, home_lab)
 
 
 def _by_title(item: Opportunity) -> Status | None:
-    for title in _titles(item):
-        status = _title_status(title)
+    titles = _titles(item)
+    # a professorship in any title (the profile's, the directory's, the page's) makes a
+    # lecturer, trainee or affiliate role read from another title secondary
+    professor = any(_holds_professorship(t) for t in titles)
+    for title in titles:
+        status = _title_status(title, professor)
         if status is not None:
             return status, f"{_NOTES[status]} (title: {title.strip()[:60]})"
     return None
@@ -398,7 +436,8 @@ def _by_roster(item: Opportunity, config: FacultyStatus) -> Status | None:
     if professor or any(_AFFILIATES.search(d) for d in associates):
         # an affiliate roster lists professors of other units (and other institutions)
         return ADJUNCT, f"listed only as an associate or affiliate ({where})"
-    return TRAINEE, f"trainee or staff listing, not faculty ({where})"
+    # national-lab scientists and staff are listed here too: a neutral note, not "trainee"
+    return TRAINEE, f"research staff or associate listing ({where})"
 
 
 # ---- departures ---------------------------------------------------------------------------
@@ -406,12 +445,17 @@ def _by_roster(item: Opportunity, config: FacultyStatus) -> Status | None:
 _MONTHS = ("jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec")
 _MONTH = r"(?P<month>(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s+)?"
 _YEAR = re.compile(r"\b(20\d\d)\b")
-# A move stated as current ("has moved to", "is now at", "now based in"), or a bare "joined" /
-# "moved to" that counts only with a recent year in the same sentence.
+# A move stated as current, with the institution right after the verb: "has moved to X"
+# (``strong``), "has joined X", "is now at / with X", "is now a professor at X", "is now based
+# in ... at X" (``based``: the institution may come later in the place), or a bare "joined X"
+# / "moved to X" that counts only with a recent year in the same sentence.
 _MOVE = re.compile(
-    r"\b(?:(?P<now>(?:has|have)\s+(?:since\s+)?(?:moved|relocated)\s+to|(?:has|have)\s+joined"
-    r"|(?:is|are)\s+now\s+(?:based\s+)?(?:at|with|in)|now\s+(?:based\s+)?at"
-    r"|(?:is|are)\s+now\s+(?:an?\s+)?[^.;]{0,60}?\s+at)|(?P<bare>joined|moved\s+to))"
+    r"\b(?:(?P<strong>(?:has|have)\s+(?:since\s+)?(?:moved|relocated)\s+to)"
+    r"|(?P<based>(?:is|are)\s+now\s+based\s+(?:at|in)|now\s+based\s+at)"
+    r"|(?:has|have)\s+(?:since\s+)?joined|(?:is|are)\s+now\s+(?:at|with)|now\s+at"
+    r"|(?:is|are)\s+now\s+(?:an?\s+)?(?:(?:assistant|associate|full|tenured)\s+)?professor"
+    r"(?:\s+of\s+[\w ]{1,40}?)?\s+at"
+    r"|(?P<bare>joined|moved\s+to))"
     r"\s+(?P<place>[^.;]{2,160})",
     re.IGNORECASE,
 )
@@ -433,16 +477,33 @@ def _sentence(text: str, start: int, end: int) -> str:
     return text[first:last]
 
 
-def _departure(item: Opportunity, config: FacultyStatus) -> Status | None:
-    """``moved`` when the profile text names a current place at another institution."""
+@dataclass(frozen=True)
+class _Claim:
+    """The profile text says the person moved: what it says, and whether it says "has moved
+    to" (``strong``, enough even against a UChicago faculty roster listing)."""
+
+    said: str
+    strong: bool
+
+
+def _names_institution(place: str, config: FacultyStatus, anywhere: bool) -> bool:
+    """The place is another institution: named first ("Example University as a professor",
+    not "forces with Harvard researchers"), or anywhere in it when ``anywhere``."""
+    place = re.sub(r"^the\s+", "", place)
+    if _OURS.search(place):
+        return False
+    find = re.search if anywhere else re.match
+    return any(find(f"(?:{p})", place) for p in config.other_institutions)
+
+
+def _departure(item: Opportunity, config: FacultyStatus) -> _Claim | None:
+    """What the profile text says about a current place at another institution, if any."""
     for text in _texts(item):
         for match in _MOVE.finditer(text):
             if not _current(text, match.start()):
                 continue
             place = _PLACE_END.split(match.group("place"), maxsplit=1)[0].strip()
-            if _OURS.search(place) or not any(
-                re.search(p, place) for p in config.other_institutions
-            ):
+            if not _names_institution(place, config, anywhere=bool(match.group("based"))):
                 continue
             sentence = _sentence(text, match.start(), match.end())
             if match.group("bare") and not any(
@@ -450,7 +511,7 @@ def _departure(item: Opportunity, config: FacultyStatus) -> Status | None:
             ):
                 continue
             said = " ".join(match.group(0).split())
-            return MOVED, f"{DEPARTURE_NOTE}profile says {_PLACE_END.split(said)[0][:80]}"
+            return _Claim(_PLACE_END.split(said)[0][:80], bool(match.group("strong")))
     return None
 
 
@@ -468,29 +529,40 @@ _OUR_HOSTS = (
 _UNIVERSITY_HOST = re.compile(r"\.edu$|\.ac\.[a-z]{2}$|\.edu\.[a-z]{2}$")
 
 
+# Crawl verdicts that say the link is not the person's own lab (``LabCrawl.lab_check``).
+_NOT_OWN_LAB = frozenset({"mismatch", "pi_lab"})
+
+
 def _ours(host: str) -> bool:
     return any(host == h or host.endswith("." + h) for h in _OUR_HOSTS)
 
 
 def _lab_urls(item: Opportunity) -> list[str]:
+    """The person's own lab links: not a web-search hit (unverified, and kept by name, so
+    maybe another person's) and not a crawled link found to be someone else's lab or a
+    generic page ("mismatch") or their PI's lab ("pi_lab")."""
+    found = item.contacts
+    crawl = item.lab_crawl
     urls = [
         item.profile.lab_url if item.profile is not None else None,
-        item.contacts.lab_url if item.contacts is not None else None,
-        item.lab_crawl.lab_url if item.lab_crawl is not None else None,
+        found.lab_url if found is not None and found.lab_status != LAB_FROM_SEARCH else None,
+        crawl.lab_url if crawl is not None and crawl.lab_check not in _NOT_OWN_LAB else None,
     ]
     return [u for u in urls if u]
 
 
 def _lab_elsewhere(item: Opportunity, config: FacultyStatus) -> Status | None:
     """A lab site at another university, for someone on no UChicago faculty roster:
-    ``elsewhere`` for partner-institute faculty (adjoint TTIC faculty), else ``moved``."""
+    ``elsewhere`` for someone on a partner or associate roster (adjoint TTIC faculty, an
+    outside affiliate of Statistics), else ``moved``."""
     if _core_rosters(item, config):
         return None
     for url in _lab_urls(item):
         host = (urlsplit(url).hostname or "").lower()
         if _UNIVERSITY_HOST.search(host) and not _ours(host):
             school = ".".join(host.split(".")[-3 if re.search(r"\.(?:ac|edu)\.", host) else -2 :])
-            if any(d in config.partner_directories for d in item.departments):
+            listed = {*config.partner_directories, *config.associate_directories}
+            if any(d in listed for d in item.departments):
                 return ELSEWHERE, f"primary appointment elsewhere: {school}"
             return MOVED, f"{DEPARTURE_NOTE}lab site is at {school}"
     return None
@@ -532,27 +604,39 @@ def apply_link_status(item: Opportunity) -> Opportunity:
     return item
 
 
-# Origins with no page of their own: a model's suggestion, an NIH grant record. (A "parser"
-# person comes from a UChicago lab listing, which is a UChicago page.)
-_DIRECTORYLESS = frozenset({"ai", "reporter"})
 NO_PAGE_NOTE = "unverified: no UChicago profile page found"
+GRANT_ONLY_NOTE = "check: no UChicago profile page found (NIH grant)"
 
 
 def _directoryless(item: Opportunity) -> Status | None:
-    """People found by a model or NIH RePORTER (not a directory) need a UChicago page to
-    count as core."""
-    if item.origin in _DIRECTORYLESS and not item.in_directory and not _uchicago_urls(item):
+    """People found off the directories with no UChicago page: a model's suggestion is
+    unverified; an NIH RePORTER PI holds a grant at UChicago (evidence of a current post:
+    nobody looked their page up yet), so stays core with a note to check. (A "parser" person
+    comes from a UChicago lab listing, which is a UChicago page.)"""
+    if item.in_directory or _uchicago_urls(item):
+        return None
+    if item.origin == "ai":
         return UNVERIFIED, NO_PAGE_NOTE
+    if item.origin == "reporter":
+        return CORE, GRANT_ONLY_NOTE
     return None
 
 
 # ---- incoming ---------------------------------------------------------------------------
 
+# A start at UChicago with the place right after the verb ("joins UChicago", "will join the
+# department"), the person's appointment starting, or a start "as (assistant) professor".
 _START = re.compile(
-    r"\b(?:joins|will\s+join|is\s+joining|starts|will\s+start|begins|will\s+begin|arrives"
-    r"|will\s+arrive)\b[^.;]{0,80}?\b" + _MONTH + r"(?P<year>20\d\d)\b",
+    r"\b(?:(?:joins|will\s+join|is\s+joining)\s+(?:the\s+)?(?:University\s+of\s+Chicago"
+    r"|UChicago|U\s+of\s+C|faculty|department)"
+    r"|(?:her|his|their)\s+(?:faculty\s+)?appointment\s+(?:starts|begins|will\s+start"
+    r"|will\s+begin)"
+    r"|(?:starts|begins|arrives|will\s+start|will\s+begin|will\s+arrive)\s+as\s+(?:an?\s+)?"
+    r"(?:(?:assistant|associate)\s+)?professor)"
+    r"\b[^.;]{0,80}?\b" + _MONTH + r"(?P<year>20\d\d)\b",
     re.IGNORECASE,
 )
+_TRAINEE_START = re.compile(rf"\b(?:{_TRAINEE_WORDS})\b", re.IGNORECASE)
 _INCOMING_TITLE = re.compile(r"\bincoming\b", re.IGNORECASE)
 _AT_UCHICAGO = re.compile(
     rf"{_OURS.pattern}|\bthe\s+(?:department|faculty)\b|\b(?:her|his|their)\s+appointment\b",
@@ -566,8 +650,11 @@ def _incoming(item: Opportunity) -> Status | None:
     today = item.last_checked
     for text in _texts(item):
         for match in _START.finditer(text):
-            if not _AT_UCHICAGO.search(_sentence(text, match.start(), match.end())):
+            sentence = _sentence(text, match.start(), match.end())
+            if not _AT_UCHICAGO.search(sentence):
                 continue  # joining an institute or another university, not a UChicago start
+            if _TRAINEE_START.search(sentence):
+                return TRAINEE, _NOTES[TRAINEE]  # an incoming postdoc or student
             year = int(match.group("year"))
             month = match.group("month")
             number = _MONTHS.index(month.strip()[:3].lower()) + 1 if month else 12

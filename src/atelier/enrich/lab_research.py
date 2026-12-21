@@ -107,6 +107,7 @@ class Report:
     url_rejected: list[tuple[str, str]] = field(default_factory=list)
     url_changed: list[tuple[str, str]] = field(default_factory=list)
     email_rejected: list[tuple[str, str]] = field(default_factory=list)
+    duplicates: list[tuple[str, str]] = field(default_factory=list)
 
     def summary(self) -> list[str]:
         """Lines for the terminal: counts first, then every refusal."""
@@ -119,6 +120,7 @@ class Report:
         lines += [f"lab link dropped {k}: {why}" for k, why in self.url_rejected]
         lines += [f"lab link {why}: {k}" for k, why in self.url_changed]
         lines += [f"email dropped {k}: {why}" for k, why in self.email_rejected]
+        lines += [f"same person as {cur}, combined: {k}" for k, cur in self.duplicates]
         return lines
 
 
@@ -312,13 +314,30 @@ def validate(
             report.email_rejected.append((label, bad))
             email = None
         quote = _text(raw.get("undergrad_quote"))
-        out[item.id] = Researched(
+        entry = Researched(
             url, signal, _clean(quote) or None if quote else None, email and email.lower(), today
         )
-        report.accepted += 1
-        report.urls += url is not None
-        report.stances[signal] += 1
+        if item.id in out:
+            report.duplicates.append((label, item.id))
+            entry = combine(out[item.id], entry)
+        out[item.id] = entry
+    report.accepted = len(out)
+    report.urls = sum(1 for v in out.values() if v.lab_url)
+    report.stances = Counter(v.signal for v in out.values())
     return out, report
+
+
+def combine(first: Researched, second: Researched) -> Researched:
+    """Two blocks for one person (an old and a current id): the first, with the second's lab
+    link, email or stance filling what the first lacks ("none found" lacks a stance)."""
+    stance = first if first.signal != "none found" else second
+    return replace(
+        first,
+        lab_url=first.lab_url or second.lab_url,
+        signal=stance.signal,
+        quote=stance.quote,
+        email=first.email or second.email,
+    )
 
 
 # ---- the file -------------------------------------------------------------------------------

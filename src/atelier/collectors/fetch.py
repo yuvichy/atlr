@@ -25,7 +25,7 @@ both use it, or evidence quotes that span inline tags will not match.
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from urllib.parse import urljoin, urlsplit
 
@@ -241,11 +241,11 @@ class Fetcher:
             self._sleep(self._delay)
         self._requested = True
 
-    def _get(self, url: str) -> httpx.Response:
+    def _get(self, url: str, extra: Mapping[str, str] | None = None) -> httpx.Response:
         self._space(url)
         parts = urlsplit(url)
         self._last[f"{parts.scheme}://{parts.netloc}"] = self._clock()
-        headers = {"User-Agent": USER_AGENT}
+        headers = {**(extra or {}), "User-Agent": USER_AGENT}
         with self._client.stream("GET", url, headers=headers, follow_redirects=False) as resp:
             declared = resp.headers.get("content-length", "")
             if declared.isdigit() and int(declared) > MAX_BYTES:
@@ -275,6 +275,7 @@ class Fetcher:
         *,
         check_robots: bool,
         allow: Callable[[str], bool] | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> httpx.Response:
         # Every hop is checked. Callers that pass no ``allow`` still get the static address
         # guard (no loopback, link-local or private targets), so a redirect cannot reach them.
@@ -284,7 +285,7 @@ class Fetcher:
                 raise SourceFailure(f"untrusted page {url} (not fetched)")
             if check_robots and not self._allowed(name, url, check):
                 raise RobotsDisallowed(f"robots.txt disallows {url}")
-            resp = self._get(url)
+            resp = self._get(url, headers)
             if not resp.is_redirect:
                 return resp
             location = resp.headers.get("location")
@@ -369,12 +370,17 @@ class Fetcher:
         return self._allowed(name, url)
 
     def page(
-        self, name: str, url: str, *, allow: Callable[[str], bool] | None = None
+        self,
+        name: str,
+        url: str,
+        *,
+        allow: Callable[[str], bool] | None = None,
+        headers: Mapping[str, str] | None = None,
     ) -> FetchedPage:
         """Like ``text`` but also gives the final URL after redirects, and a failing HTTP
         status raises ``HttpFailure`` (a ``SourceFailure``) carrying the status."""
         try:
-            resp = self._fetch(name, url, check_robots=True, allow=allow)
+            resp = self._fetch(name, url, check_robots=True, allow=allow, headers=headers)
             resp.raise_for_status()
         except httpx.HTTPStatusError as exc:
             status = exc.response.status_code
@@ -385,9 +391,18 @@ class Fetcher:
             raise SourceFailure(f"invalid URL {url!r}: {exc}") from exc
         return FetchedPage(str(resp.request.url), resp.text)
 
-    def text(self, name: str, url: str, *, allow: Callable[[str], bool] | None = None) -> str:
+    def text(
+        self,
+        name: str,
+        url: str,
+        *,
+        allow: Callable[[str], bool] | None = None,
+        headers: Mapping[str, str] | None = None,
+    ) -> str:
         """Page text after robots checks on every hop; raises SourceFailure (or its subclass
         RobotsDisallowed) instead of returning anything for blocked or failed requests and
         for malformed URLs (``httpx.InvalidURL`` is not an ``httpx.HTTPError``). ``allow``, when
-        given, must accept the URL and every redirect hop, else nothing more is requested."""
-        return self.page(name, url, allow=allow).text
+        given, must accept the URL and every redirect hop, else nothing more is requested.
+        ``headers`` are sent with every hop in addition to the generic User-Agent (which they
+        cannot override), e.g. the ``Accept`` of a JSON endpoint."""
+        return self.page(name, url, allow=allow, headers=headers).text

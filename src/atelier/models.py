@@ -492,8 +492,8 @@ class Assessment:
     ``open_by``; ``citizenship`` the citizenship or residency rule (kept apart from the score)
     with its quote; ``perks`` and ``funded`` (any travel, stipend, housing or credits);
     ``provenance`` ("page", "web-fetch (Claude)", "deep research" or "catalogue"),
-    ``confidence`` ("high": atlr read it on the page with code; "medium": a model read it and
-    atlr found the quote on the page; "low": atlr could not check the quote) and ``source_url``
+    ``confidence`` ("high": atlr read a deadline or first-year quote on the page with code; "medium": a model read it and
+    atlr found the quote on the page; "low": atlr could not check the quote, or the page gave neither) and ``source_url``
     (the page the facts come from); ``unreadable`` why atlr could not read the page."""
 
     open_score: int

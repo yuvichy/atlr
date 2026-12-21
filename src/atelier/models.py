@@ -304,7 +304,10 @@ class Contacts:
     ``lab_name`` the lab's name as its page titles it (never guessed; see ``atelier.labname``).
     ``undergrads`` (one of ``LAB_SIGNALS``) and ``undergrad_quote`` come only from lab-site
     research (``atelier.enrich.lab_research``): what the lab's site was found to say about
-    undergraduates, a fallback the page shows when neither the crawl nor the profile says."""
+    undergraduates, a fallback the page shows when neither the crawl nor the profile says.
+    ``research_lab_url`` is the researched lab link (the crawler's alternative when it is not
+    the lab link) and ``research_email`` the researched address, used only when no page or
+    profile gives one (never copied into ``contact_email``)."""
 
     email: str | None = None
     email_url: str | None = None
@@ -318,6 +321,8 @@ class Contacts:
     lab_name: str | None = None
     undergrads: str | None = None
     undergrad_quote: str | None = None
+    research_lab_url: str | None = None
+    research_email: str | None = None
 
 
 @dataclass(frozen=True)

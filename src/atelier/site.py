@@ -24,7 +24,14 @@ from typing import Any
 from atelier.appointments import add_status_tiebreak, group
 from atelier.labname import clean_lab_name
 from atelier.me.evidence import add_lab_fit, add_tiebreak
-from atelier.models import LAB_FROM_SEARCH, Coverage, Enrichment, Opportunity
+from atelier.models import (
+    LAB_FROM_RESEARCH,
+    LAB_FROM_SEARCH,
+    Coverage,
+    Enrichment,
+    Opportunity,
+    canonical_url,
+)
 from atelier.netguard import public_url
 from atelier.search_index import build_blob
 
@@ -94,21 +101,38 @@ def _item_json(item: Opportunity) -> dict[str, Any]:
     if (
         found is not None
         and found.lab_url
-        and found.lab_status == LAB_FROM_SEARCH
+        and found.lab_status is not None
+        and _unconfirmed(item)
         and public_url(found.lab_url)
     ):
-        out["link_status"].setdefault(found.lab_url, LAB_FROM_SEARCH)
+        out["link_status"].setdefault(found.lab_url, found.lab_status)
     out["search_blob"] = build_blob(item)
     return out
 
 
-def lab_url(item: Opportunity) -> str | None:
-    """The person's lab link for the page: one printed on their own pages, else the AI
-    profile's, else one found only by web search (its ``link_status`` then says
-    "unverified (found by search)")."""
+def _unconfirmed(item: Opportunity) -> bool:
+    """The contacts' lab link was found only by web search, or only by lab-site research that
+    no crawl of that link has verified (the site naming the person as its lead)."""
     found = item.contacts
-    searched = found is not None and found.lab_status == LAB_FROM_SEARCH
-    own = found.lab_url if found is not None and not searched else None
+    if found is None or found.lab_status not in (LAB_FROM_SEARCH, LAB_FROM_RESEARCH):
+        return False
+    crawl = item.lab_crawl
+    confirmed = (
+        found.lab_status == LAB_FROM_RESEARCH
+        and found.lab_url is not None
+        and crawl is not None
+        and crawl.lab_check == "verified"
+        and canonical_url(crawl.lab_url) == canonical_url(found.lab_url)
+    )
+    return not confirmed
+
+
+def lab_url(item: Opportunity) -> str | None:
+    """The person's lab link for the page: one printed on their own pages (or researched and
+    verified by a crawl), else the AI profile's, else one found only by web search or
+    unverified research (its ``link_status`` then says so)."""
+    found = item.contacts
+    own = found.lab_url if found is not None and not _unconfirmed(item) else None
     profile = item.profile.lab_url if item.profile is not None else None
     searched_link = found.lab_url if found is not None else None
     # Each candidate must pass the same address guard as a fetched page (no loopback, internal

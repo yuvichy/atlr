@@ -878,6 +878,7 @@ def targets(items: Iterable[Opportunity]) -> list[Target]:
                 for u in (
                     item.contact_url,
                     item.contacts.lab_url if item.contacts else None,
+                    item.contacts.research_lab_url if item.contacts else None,
                     profile.lab_url if profile else None,
                 )
                 if u and public_url(u) and canonical_url(u) != canonical_url(link)

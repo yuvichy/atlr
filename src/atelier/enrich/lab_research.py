@@ -7,26 +7,32 @@ A research file (a deep-research answer, possibly wrapped in prose and a ```toml
 value is untrusted data. Each block is checked before anything is kept:
 
 * the id must name a person (a LAB item) now, directly or through ``former_ids`` /
-  ``merged_ids``; the entry is stored under the current id;
-* ``lab_url`` (``checked_url``): ``http://`` is upgraded to ``https://`` (the crawler reports a
-  site that does not answer as unreachable); it must then be a public https link
-  (``netguard.public_url``) that is not a social site, database or university directory (the
-  contacts step's ``_NOT_LABS``) nor a bare shared host (its ``_PERSONAL_HOSTS``). A
-  ``/faculty/`` / ``/people/`` / ``/directory/`` page, or one on a ``faculty.`` / ``people.``
-  host, is a directory profile and is refused, unless the address names the person (the
-  contacts rules) or is a ``~user`` home page; a member page inside a lab's own site
-  (``/quill-group/people/x``, ``quarrygroup.../People/x.php``) is trimmed to the lab site. A
-  refused link is dropped; the stance is kept;
-* ``email`` must plausibly name the person (``plausible_email``: looser than the contacts
-  step's ``belongs_to``, which guards a whole page of other people's addresses) on an official
-  (``.edu`` / ``.gov`` / ``.ac.xx``) domain; it only fills an empty ``contact_email``.
+  ``merged_ids`` (an old id shared by two people is refused); the entry is stored under the
+  current id. ``name`` is required and its family name must be one of the parts of the name
+  atelier holds for that id, so a block whose id was shifted onto a neighbour is refused;
+* ``lab_url`` (``checked_url``): spaces and control characters are refused; ``http://`` is
+  upgraded to ``https://`` (the crawler reports a site that does not answer as unreachable);
+  it must then be a public https link (``netguard.public_url``) that is not a social site,
+  database or university directory (the contacts step's ``_NOT_LABS``) nor a bare shared host
+  (its ``_PERSONAL_HOSTS``). A ``/faculty/`` / ``/people/`` / ``/directory/`` page, or one on
+  a ``faculty.`` / ``people.`` host, is a directory profile and is refused, unless the address
+  names the person (the contacts rules) or is a ``~user`` home page; a member page inside a
+  lab's own site (``/quill-group/people/x``) is trimmed to the lab site. A refused link is
+  dropped; the stance is kept;
+* ``email`` must name the person as atelier holds their name (contacts' ``belongs_to``, or
+  their given name) and sit on the institution's domain or the domain of one of their own
+  pages (profile, directory, lab link). It is kept apart (``Contacts.research_email``) and
+  used only when no page or profile gives an address.
 
 Accepted entries live in ``local/lab_research.json`` (gitignored: which people were
-researched reveals the user's interests). ``apply_research`` lays them over the people on
-every run that touches contacts or lab crawls: the researched link becomes the person's lab
-link (``Contacts.lab_status`` ``LAB_FROM_RESEARCH``), so ``atelier labcrawl`` reads and
-verifies it, and the stance and quote become ``Contacts.undergrads`` / ``undergrad_quote``
-(the page's fallback when the crawl and the profile say nothing).
+researched reveals the user's interests) and are checked again when read and when applied.
+``apply_research`` lays them over the people on every run that touches contacts or lab
+crawls: the researched link fills an empty lab link or replaces one found only by search
+(``Contacts.lab_status`` ``LAB_FROM_RESEARCH``; the page treats it as unverified until a crawl
+names the person on it); a link printed on their own pages is kept, and the researched one is
+offered to the crawler as an alternative (``Contacts.research_lab_url``). The stance and quote
+become ``Contacts.undergrads`` / ``undergrad_quote``, shown as "AI research says" only when the
+crawl and the profile say nothing.
 """
 
 import re
@@ -49,9 +55,12 @@ from atelier.enrich.contacts import (
     _names_host,
     _names_personal_path,
     _surname,
+    belongs_to,
 )
+from atelier.enrich.labsite import registrable
 from atelier.models import (
     LAB_FROM_RESEARCH,
+    LAB_FROM_SEARCH,
     LAB_SIGNALS,
     Contacts,
     Opportunity,
@@ -71,13 +80,15 @@ STANCES = {
     "no": "not taking",
     "none found": "none found",
 }
-_FENCE = re.compile(r"```(?:toml)?[ \t]*\n(.*?)\n```", re.DOTALL)
+_FENCE = re.compile(r"```(?:toml)?[ \t]*\r?\n(.*?)\r?\n```", re.DOTALL)
 _DIRECTORY = re.compile(
     r"/(?:faculty|people|directory|profiles?|staff|bios?|experts?)/", re.IGNORECASE
 )
-_OFFICIAL = re.compile(r"\.(?:edu|gov)$|\.(?:ac|edu)\.[a-z]{2}$")
+INSTITUTION_DOMAINS = frozenset({"uchicago.edu", "uchospitals.edu"})
+SHOWN = 80  # characters of an untrusted value printed to the terminal
 _DIRECTORY_HOSTS = frozenset({"faculty", "people", "directory", "profiles"})
-_LAB_WORD = re.compile(r"lab|group", re.IGNORECASE)
+_LAB_WORD = re.compile(r"\b(?:lab|labs|laboratory|group)\b", re.IGNORECASE)
+_REPLACEABLE = (None, LAB_FROM_SEARCH, LAB_FROM_RESEARCH)
 
 
 @dataclass(frozen=True)
@@ -110,37 +121,48 @@ class Report:
     duplicates: list[tuple[str, str]] = field(default_factory=list)
 
     def summary(self) -> list[str]:
-        """Lines for the terminal: counts first, then every refusal."""
+        """Lines for the terminal: counts first, then every refusal (ids escaped and cut)."""
         counts = f"{self.urls} with a lab link, {self.accepted - self.urls} without"
         lines = [
             f"lab research: {self.accepted} people imported ({counts})",
             "undergrads: " + ", ".join(f"{k} {n}" for k, n in self.stances.most_common()),
         ]
-        lines += [f"rejected {k}: {why}" for k, why in self.rejected]
-        lines += [f"lab link dropped {k}: {why}" for k, why in self.url_rejected]
-        lines += [f"lab link {why}: {k}" for k, why in self.url_changed]
-        lines += [f"email dropped {k}: {why}" for k, why in self.email_rejected]
-        lines += [f"same person as {cur}, combined: {k}" for k, cur in self.duplicates]
+        lines += [f"rejected {shown(k)}: {why}" for k, why in self.rejected]
+        lines += [f"lab link dropped {shown(k)}: {why}" for k, why in self.url_rejected]
+        lines += [f"lab link {why}: {shown(k)}" for k, why in self.url_changed]
+        lines += [f"email dropped {shown(k)}: {why}" for k, why in self.email_rejected]
+        lines += [f"same person as {shown(c)}, combined: {shown(k)}" for k, c in self.duplicates]
         return lines
+
+
+def shown(value: object) -> str:
+    """An untrusted value for the terminal: its ``repr`` (control characters escaped), cut."""
+    text = value[:SHOWN] if isinstance(value, str) else value
+    return repr(text)[: SHOWN + 2]
 
 
 # ---- reading --------------------------------------------------------------------------------
 
 
+def _toml(text: str) -> dict[str, object] | None:
+    try:
+        return tomllib.loads(text)
+    except (tomllib.TOMLDecodeError, RecursionError):
+        return None
+
+
 def read_blocks(text: str) -> list[object]:
-    """The ``[[person]]`` blocks of ``text``: the last fenced block that parses as TOML (an
-    answer may quote other snippets before it), else the whole text. Raises ValueError."""
+    """The ``[[person]]`` blocks of ``text``: the last fenced block that parses as TOML and
+    holds a person list (an answer may quote other snippets), else the whole text. Raises
+    ValueError."""
     for body in reversed(_FENCE.findall(text)):
-        try:
-            data = tomllib.loads(body)
-        except tomllib.TOMLDecodeError:
-            continue
-        break
+        data = _toml(body)
+        if data is not None and isinstance(data.get("person"), list):
+            break
     else:
-        try:
-            data = tomllib.loads(text)
-        except tomllib.TOMLDecodeError as exc:
-            raise ValueError(f"not valid TOML: {exc}") from None
+        data = _toml(text)
+        if data is None:
+            raise ValueError("not valid TOML")
     blocks = data.get("person")
     if not isinstance(blocks, list):
         raise ValueError("expected [[person]] blocks")  # noqa: TRY004
@@ -148,10 +170,19 @@ def read_blocks(text: str) -> list[object]:
 
 
 def read_file(path: Path) -> list[object]:
-    """``read_blocks`` of the file at ``path``; ValueError when it is over the size limit."""
-    if path.stat().st_size > MAX_IMPORT_BYTES:
+    """``read_blocks`` of the regular file at ``path``; ValueError when it is not a file, over
+    the size limit or not UTF-8."""
+    if not path.is_file():
+        raise ValueError(f"{path.name} is not a file")
+    with path.open("rb") as handle:
+        raw = handle.read(MAX_IMPORT_BYTES + 1)
+    if len(raw) > MAX_IMPORT_BYTES:
         raise ValueError(f"{path.name} is too large (over {MAX_IMPORT_BYTES // 1024 // 1024} MB)")
-    return read_blocks(path.read_text(encoding="utf-8"))
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"{path.name} is not UTF-8") from None
+    return read_blocks(text)
 
 
 # ---- checks ---------------------------------------------------------------------------------
@@ -159,6 +190,19 @@ def read_file(path: Path) -> list[object]:
 
 def _name(item: Opportunity) -> str:
     return item.contact_name or item.title
+
+
+def _tokens(item: Opportunity) -> set[str]:
+    """Every part of the name atelier holds for the person (contact name and title, the part
+    in parentheses included: "Quill Lab (Ann Quill)")."""
+    names = (item.contact_name or "", item.title)
+    return {t for n in names for t in normalized_name(re.sub(r"[()]", " ", n)).split()}
+
+
+def name_matches(given: str, item: Opportunity) -> bool:
+    """The file's ``name`` has a family name that is one of the person's name parts."""
+    tokens = normalized_name(given).split()
+    return bool(tokens) and tokens[-1] in _tokens(item)
 
 
 def _names(item: Opportunity, given: object = None) -> list[str]:
@@ -181,16 +225,18 @@ def _https(url: str) -> str:
 
 def _lab_like(host: str, path: str) -> bool:
     """A host or path prefix that is a lab's own site: a lab or group word in its own host part
-    or path (``example.edu``, ``/quill-group/``; never just ``oba.bsd...``)."""
+    or path (``quill-lab.example.edu``, ``/quill-group/``; never a department host)."""
     labels = [x for x in host.split(".") if x != "www"]
     return bool(_LAB_WORD.search(".".join(labels[:-2]) + path))
 
 
 def checked_url(url: str, item: Opportunity, given_name: object = None) -> tuple[str | None, str]:
     """(the link to keep or None, why): http is upgraded to https; a member page inside a lab
-    site (``example.edu/People/x.php``) is trimmed to the lab site; a directory,
+    site (``quill-lab.example.edu/People/x.php``) is trimmed to the lab site; a directory,
     department profile, social site or bare shared host is refused. ``why`` is empty when the
     link is kept as given."""
+    if any(c.isspace() or unicodedata.category(c)[0] == "C" for c in url.strip()):
+        return None, "spaces or control characters in the link"
     fixed = _https(url.strip())
     note = "upgraded to https" if fixed != url.strip() else ""
     if not public_url(fixed, https_only=True):
@@ -220,39 +266,37 @@ def checked_url(url: str, item: Opportunity, given_name: object = None) -> tuple
     return None, "a directory or department profile page"
 
 
-_INITIAL_MIN = 2
+def email_domains(item: Opportunity, lab_url: str | None) -> set[str]:
+    """The domains a researched address may use: the institution's and those of the person's
+    own pages (profile, directory listing, lab links)."""
+    found = item.contacts
+    pages = [item.contact_url, *item.source_urls, lab_url]
+    if found is not None:
+        pages += [found.lab_url, found.page_url, found.email_url]
+    hosts = {(urlsplit(u).hostname or "") for u in pages if u}
+    return set(INSTITUTION_DOMAINS) | {registrable(h) for h in hosts if h}
 
 
-def plausible_email(email: str, names: Iterable[str]) -> bool:
-    """The local part plausibly names the person: it holds the start (4 letters, or the whole
-    part when shorter) of one of their name parts (a 2-letter part only at its start or end),
-    it is the start of one ("dan" for Daniel), or it is their initials, middle ones included
-    ("anc" for Name Redacted)."""
+_GIVEN_MIN = 3
+
+
+def _names_them(email: str, name: str) -> bool:
+    """``belongs_to`` (family name, or initial(s) and its start), or the given name (3+)."""
+    tokens = normalized_name(name).split()
     local = re.sub(r"[^a-z]", "", email.split("@")[0].lower())
-    for name in names:
-        tokens = [t for t in normalized_name(name).split() if t.isalpha()]
-        if len(tokens) < _INITIAL_MIN:
-            continue
-        words = re.findall(r"[^\W\d_]+", re.sub(r"\([^)]*\)", " ", name).lower())
-        if local == "".join(w[0] for w in words if len(w) == 1 or w in tokens):
-            return True
-        for token in tokens:
-            if len(token) == _INITIAL_MIN:
-                if local.startswith(token) or local.endswith(token):
-                    return True
-            elif token[:4] in local or (len(local) >= 3 and token.startswith(local)):
-                return True
-    return False
+    given = tokens[0] if len(tokens) > 1 else ""
+    return belongs_to(email, name) or (len(given) >= _GIVEN_MIN and given in local)
 
 
-def email_problem(email: str, name: str, *more: str) -> str | None:
-    """Why ``email`` cannot be kept for ``name``, or None when it can."""
+def email_problem(email: str, item: Opportunity, lab_url: str | None) -> str | None:
+    """Why ``email`` cannot be kept for the person, or None when it can. Only atelier's own
+    name for them counts, never the file's."""
     if not _EMAIL.fullmatch(email):
         return "not an email address"
-    if not plausible_email(email, (name, *more)):
+    if not _names_them(email, _name(item)):
         return "not their address"
-    if not _OFFICIAL.search(email.lower()):
-        return "not an official address"
+    if registrable(email.rsplit("@", 1)[1]) not in email_domains(item, lab_url):
+        return "not at their institution or lab"
     return None
 
 
@@ -262,12 +306,19 @@ def _clean(text: str) -> str:
     return " ".join(kept.split())[:MAX_QUOTE]
 
 
-def _people(items: Iterable[Opportunity]) -> dict[str, Opportunity]:
-    """Every person by id, and by their former and merged ids (current ids win)."""
+def _people(items: Iterable[Opportunity]) -> tuple[dict[str, Opportunity], set[str]]:
+    """Every person by id, and by a former or merged id that only they hold (current ids win),
+    plus the old ids two or more people hold (those name nobody)."""
     people = [i for i in items if i.type is OppType.LAB]
-    out = {old: i for i in people for old in (*i.former_ids, *i.merged_ids)}
-    out.update({i.id: i for i in people})
-    return out
+    holders: dict[str, set[str]] = {}
+    for i in people:
+        for old in (*i.former_ids, *i.merged_ids):
+            holders.setdefault(old, set()).add(i.id)
+    current = {i.id: i for i in people}
+    shared = {k for k, v in holders.items() if len(v) > 1 and k not in current}
+    out = {old: current[next(iter(v))] for old, v in holders.items() if len(v) == 1}
+    out.update(current)
+    return out, shared
 
 
 def _text(value: object) -> str | None:
@@ -278,7 +329,7 @@ def validate(
     blocks: Iterable[object], items: Iterable[Opportunity], today: date
 ) -> tuple[Research, Report]:
     """The accepted entries by current person id, and the report."""
-    people = _people(items)
+    people, shared = _people(items)
     out: Research = {}
     report = Report()
     for raw in blocks:
@@ -289,12 +340,20 @@ def validate(
         label = key if isinstance(key, str) else "?"
         item = people.get(key) if isinstance(key, str) else None
         if item is None:
-            report.rejected.append((label, "unknown person id"))
+            why = "old id names more than one person" if key in shared else "unknown person id"
+            report.rejected.append((label, why))
             continue
         stance = raw.get("undergrads")
         signal = STANCES.get(stance) if isinstance(stance, str) else None
         if signal is None:
-            report.rejected.append((label, f"unknown undergrads value {stance!r}"))
+            report.rejected.append((label, f"unknown undergrads value {shown(stance)}"))
+            continue
+        name = _text(raw.get("name"))
+        if name is None:
+            report.rejected.append((label, "name missing"))
+            continue
+        if not name_matches(name, item):
+            report.rejected.append((label, "name does not match id"))
             continue
         given = _text(raw.get("lab_url"))
         url: str | None = None
@@ -309,8 +368,7 @@ def validate(
             elif why:
                 report.url_changed.append((label, why))
         email = _text(raw.get("email"))
-        names = _names(item, raw.get("name"))
-        if email is not None and (bad := email_problem(email, *names)) is not None:
+        if email is not None and (bad := email_problem(email, item, url)) is not None:
             report.email_rejected.append((label, bad))
             email = None
         quote = _text(raw.get("undergrad_quote"))
@@ -328,16 +386,12 @@ def validate(
 
 
 def combine(first: Researched, second: Researched) -> Researched:
-    """Two blocks for one person (an old and a current id): the first, with the second's lab
-    link, email or stance filling what the first lacks ("none found" lacks a stance)."""
-    stance = first if first.signal != "none found" else second
-    return replace(
-        first,
-        lab_url=first.lab_url or second.lab_url,
-        signal=stance.signal,
-        quote=stance.quote,
-        email=first.email or second.email,
-    )
+    """Two blocks for one person (an old and a current id): the one with a lab link (the first
+    when both or neither have one) whole, so the link, stance and quote all come from one
+    block; the other's email fills a missing one."""
+    whole = second if second.lab_url and not first.lab_url else first
+    other = first if whole is second else second
+    return replace(whole, email=whole.email or other.email)
 
 
 # ---- the file -------------------------------------------------------------------------------
@@ -352,12 +406,17 @@ def _entry(raw: object) -> Researched:
     signal = raw.get("signal")
     if signal not in LAB_SIGNALS:
         raise ValueError(f"unknown signal {signal!r}")
-    url = texts["lab_url"]
-    if url is not None and not public_url(url, https_only=True):
+    url, quote, email = texts["lab_url"], texts["quote"], texts["email"]
+    if url is not None and (
+        not public_url(url, https_only=True)
+        or any(c.isspace() or unicodedata.category(c)[0] == "C" for c in url)
+    ):
         raise ValueError("lab_url is not a public https link")
-    return Researched(
-        url, str(signal), texts["quote"], texts["email"], date.fromisoformat(raw["imported"])
-    )
+    if quote is not None and quote != _clean(quote):
+        raise ValueError("quote is not one clean line")
+    if email is not None and not _EMAIL.fullmatch(email):
+        raise ValueError("email is not an address")
+    return Researched(url, str(signal), quote, email, date.fromisoformat(raw["imported"]))
 
 
 def load_research(path: Path, *, today: date, warnings: list[str]) -> Research:
@@ -388,37 +447,62 @@ def merge(old: Mapping[str, Researched], new: Mapping[str, Researched]) -> Resea
 # ---- applying -------------------------------------------------------------------------------
 
 
-def _find(research: Mapping[str, Researched], item: Opportunity) -> Researched | None:
+def _find(
+    research: Mapping[str, Researched], item: Opportunity, shared: set[str]
+) -> Researched | None:
     for key in (item.id, *item.former_ids, *item.merged_ids):
-        if key in research:
+        if key in research and (key == item.id or key not in shared):
             return research[key]
     return None
+
+
+def _recheck(found: Researched, item: Opportunity) -> Researched:
+    """``found`` with a stored link or email that no longer passes the checks dropped."""
+    url = found.lab_url
+    if url is not None and checked_url(url, item)[0] != url:
+        url = None
+    email = found.email
+    if email is not None and email_problem(email, item, url) is not None:
+        email = None
+    return replace(found, lab_url=url, email=email)
 
 
 def apply_research(
     items: Iterable[Opportunity], research: Mapping[str, Researched]
 ) -> list[Opportunity]:
-    """Each person with their researched lab link, stance and quote laid over their contacts
-    (an empty ``contact_email`` takes the researched address); everyone else as given."""
+    """Each person with their research laid over their contacts: the link fills an empty lab
+    link or replaces a search (or earlier research) one, and is always kept as
+    ``research_lab_url`` for the crawler; the stance, quote and ``research_email`` are set.
+    ``contact_email`` is never touched. Everyone else as given."""
+    listed = list(items)
+    _, shared = _people(listed)
     out: list[Opportunity] = []
-    for item in items:
-        found = _find(research, item) if item.type is OppType.LAB else None
+    for item in listed:
+        found = _find(research, item, shared) if item.type is OppType.LAB else None
         if found is None:
             out.append(item)
             continue
+        found = _recheck(found, item)
         contacts = item.contacts or Contacts()
-        if found.lab_url is not None:
+        link = found.lab_url
+        if contacts.lab_status in _REPLACEABLE and link is not None:
             same = contacts.lab_url is not None and canonical_url(
                 contacts.lab_url
-            ) == canonical_url(found.lab_url)
+            ) == canonical_url(link)
             contacts = replace(
                 contacts,
-                lab_url=found.lab_url,
+                lab_url=link,
                 lab_status=LAB_FROM_RESEARCH,
                 lab_name=contacts.lab_name if same else None,
             )
-        contacts = replace(contacts, undergrads=found.signal, undergrad_quote=found.quote)
-        out.append(
-            replace(item, contacts=contacts, contact_email=item.contact_email or found.email)
+        elif contacts.lab_status == LAB_FROM_RESEARCH:
+            contacts = replace(contacts, lab_url=None, lab_status=None, lab_name=None)
+        contacts = replace(
+            contacts,
+            research_lab_url=link,
+            research_email=found.email,
+            undergrads=found.signal,
+            undergrad_quote=found.quote,
         )
+        out.append(replace(item, contacts=contacts))
     return out

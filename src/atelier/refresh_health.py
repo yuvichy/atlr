@@ -59,6 +59,7 @@ def _write(path: Path, data: dict[str, Any]) -> None:
 
 
 EMPTY_DIRECTORY = "faculty list read empty"
+_EMPTY_SUFFIX = f" ({EMPTY_DIRECTORY})"
 
 
 def failed_sources(
@@ -67,12 +68,21 @@ def failed_sources(
     """The sources a run should report as failed: ``failed`` (in order) plus every faculty
     directory (a name in ``directories``) whose coverage row is "empty". A faculty list that
     yields nobody is a broken read (a JavaScript list, a changed layout), never a quiet "ok";
-    other empty rows (an event calendar with nothing upcoming) are fine. Each source once."""
+    other empty rows (an event calendar with nothing upcoming) are fine. Each source once, also
+    when the list is fed its own output (``source_of`` reads the name back)."""
     out = list(dict.fromkeys(failed))
+    seen = {source_of(f) for f in out}
     for row in coverage:
-        if row.status == "empty" and row.unit in directories and row.unit not in out:
-            out.append(f"{row.unit} ({EMPTY_DIRECTORY})")
+        if row.status == "empty" and row.unit in directories and row.unit not in seen:
+            out.append(f"{row.unit}{_EMPTY_SUFFIX}")
+            seen.add(row.unit)
     return out
+
+
+def source_of(failed: str) -> str:
+    """The source name behind a ``failed_sources`` entry (the empty-list note dropped), so
+    the list can be fed back in and matched against source names."""
+    return failed.removesuffix(_EMPTY_SUFFIX)
 
 
 def _when(value: object) -> datetime | None:

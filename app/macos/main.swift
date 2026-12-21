@@ -668,6 +668,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         ]))
         // v17: the sidebar's pages in its order with its keys (⌘1–⌘5); a page's tabs follow it,
         // indented and without a key. Settings is ⌘, in the atlr menu, where macOS puts it.
+        // Done (v18) is To do's last section, not a tab: #done lands the cursor on it.
         let pages = [
             ("People", "people", "1"), ("Starred", "starred", ""), ("Email list", "email", ""),
             ("To do", "todo", "2"), ("Applications", "applications", ""), ("Done", "done", ""),

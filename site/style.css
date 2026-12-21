@@ -56,7 +56,7 @@ body { --cursor-fill: var(--focus); --cursor-line: none; }
   body { --cursor-fill: var(--cursor-strong); }
 }
 /* dim and signal text steps one shade toward the ink under the cursor, so it stays at AA on the fill */
-.cursor-scope, .grid tr.sel, .tab:focus-visible, .jump-opt[aria-selected="true"], .opt:focus, .st-col .st-row:focus, .page-list .row.sel {
+.cursor-scope, .grid tr.sel, .tab:focus-visible, .due-row:focus-visible, .jump-opt[aria-selected="true"], .opt:focus, .st-col .st-row:focus, .page-list .row.sel {
   --ink-3: var(--on-cursor-ink-3); --red: var(--on-cursor-red); --green: var(--on-cursor-green); --yellow: var(--on-cursor-yellow);
 }
 
@@ -175,37 +175,67 @@ a { color: var(--ink); text-decoration: underline; text-decoration-color: var(--
 }
 .side-head { display: flex; flex-direction: column; gap: 0; padding: 10px 14px 8px; }
 .brand { font-weight: 600; font-size: inherit; line-height: inherit; margin: 0; display: inline; } /* an h1 that looks like the old span */
-.side-updated { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.side-health {
-  display: block; margin: 2px 0 0; padding: 0; border: 0; background: none; font: inherit; font-size: 12px;
-  line-height: 1.35; text-align: left; color: var(--ink-3); cursor: pointer; overflow-wrap: anywhere;
-}
-.side-health[data-tone="warn"] { color: var(--yellow); }
-.side-health[data-tone="error"] { color: var(--red); }
-.side-health[data-state="stale"]::before, .side-health[data-state="failed"]::before { content: "! "; }
+/* v17 (DESIGN.md 17): inside the Mac app the window's own buttons sit over the sidebar's top
+   28px (the title bar is part of the page). They keep that row to themselves; the brand starts
+   below it on the sidebar's one left edge (14px), with the same 6px under the row as above it. */
+html.in-mac-app .side-head { padding-top: 34px; }
 .jump-open {
   display: flex; align-items: center; justify-content: space-between; gap: 1ch;
-  margin: 2px 12px 10px; padding: 3px 6px 3px 8px; border: 1px solid var(--rule); border-radius: 3px;
+  margin: 2px 14px 10px; padding: 3px 6px 3px 8px; border: 1px solid var(--rule); border-radius: 3px;
   background: var(--bg); color: var(--ink-3); font-size: 12px; cursor: pointer; text-align: left;
 }
 .jump-open:focus-visible { border-color: var(--ink-3); box-shadow: none; }
-.pages .tabs { display: flex; flex-direction: column; }
+.pages .tabs { display: flex; flex-direction: column; flex: 0 0 auto; }
 .tab {
-  display: flex; align-items: center; gap: 1ch; width: 100%; height: var(--row-h);
+  display: flex; align-items: center; gap: 10px; width: 100%; height: var(--row-h);
   padding: 0 10px 0 14px; border: 0; background: none; cursor: pointer;
   color: var(--ink-2); text-align: left; white-space: nowrap;
   transition: background-color 160ms ease, box-shadow 160ms ease;
 }
 .tab.active { color: var(--ink); background: var(--here); }
 .tab:focus-visible { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: none; }
+/* v17: a 16px line icon in the label's colour, a step quieter off the current page */
+.tab-ic { flex: 0 0 16px; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.25; stroke-linecap: round; stroke-linejoin: round; color: var(--ink-3); }
+.tab.active .tab-ic, .tab:focus-visible .tab-ic { color: var(--ink); }
 .tab-name { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; }
 .tab-n { margin-left: auto; color: var(--ink-3); font-weight: 400; font-size: 12px; font-variant-numeric: tabular-nums; }
 .side-sep { display: block; height: 1px; margin: 6px 14px; background: var(--rule); }
-/* 29px is the key line's height, so the sidebar's foot rule meets the key line's rule */
-.side-foot { margin-top: auto; box-sizing: border-box; height: 29px; display: flex; align-items: center; padding: 0 14px; border-top: 1px solid var(--rule); font-size: 12px; }
+/* v17: Due soon fills the rest of the column; app.js shows as many whole rows as fit */
+.due { flex: 1 1 0; min-height: 0; overflow: hidden; margin: 8px 0 0; padding-top: 4px; border-top: 1px solid var(--rule); }
+.side-label { margin: 0; padding: 0 14px; height: 26px; line-height: 26px; font-size: 12px; font-weight: 400; color: var(--ink-3); }
+.due-row, .due-more {
+  display: flex; align-items: center; gap: 1ch; width: 100%; height: 26px; padding: 0 10px 0 14px;
+  border: 0; background: none; cursor: pointer; font-size: 12px; text-align: left; white-space: nowrap;
+}
+.due-row { color: var(--ink-2); }
+.due-more { color: var(--ink-3); }
+.due-when { flex: 0 0 5ch; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.due-when.urgent { color: var(--red); }
+.due-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.due-row:focus-visible, .due-more:focus-visible { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: none; color: var(--ink); }
+.due-empty { margin: 0; padding: 0 14px; line-height: 26px; font-size: 12px; color: var(--ink-3); }
+/* 29px is the key line's height, so the sidebar's foot rule meets the key line's rule. v17: the
+   data's date (or the refresh health) and "?" share it, one line that never wraps. */
+.side-foot { flex: 0 0 auto; margin-top: auto; box-sizing: border-box; height: 29px; display: flex; align-items: center; gap: 8px; padding: 0 10px 0 14px; border-top: 1px solid var(--rule); font-size: 12px; }
+.side-updated, .side-health {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--ink-3);
+}
+.side-health { margin: 0; padding: 0; border: 0; background: none; font: inherit; font-size: 12px; text-align: left; cursor: pointer; }
+.side-health[data-tone="warn"] { color: var(--yellow); }
+.side-health[data-tone="error"] { color: var(--red); }
+.side-health[data-state="stale"]::before, .side-health[data-state="failed"]::before { content: "! "; }
+.help-open { flex: 0 0 auto; margin-left: auto; padding: 0 4px; color: var(--ink-3); }
 @media (prefers-reduced-motion: reduce) { .tab { transition: none; } }
 
 /* ---- header: one toolbar row (search, sort, toggles, ⋯) and the lens strip ----------- */
+/* v17: the tab row of People and To do, the page's title there (the toolbar's title steps aside).
+   The tab you are on is ink with a 2px ink underline; the others ink-3 (5.7:1). Nothing on hover. */
+.subtabs { display: flex; align-items: stretch; gap: 0 22px; height: 34px; border-bottom: 1px solid var(--rule-soft); }
+.subtab { display: inline-flex; align-items: center; gap: 1ch; padding: 0 2px; border: 0; background: none; color: var(--ink-3); cursor: pointer; white-space: nowrap; box-shadow: inset 0 -2px 0 transparent; }
+.subtab.active { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
+.subtab-n { font-size: 12px; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.subtab-n:empty { display: none; }
+.subtab:focus-visible { outline-offset: -2px; }
 .top { padding: 0 16px; border-bottom: 1px solid var(--rule); flex: 0 0 auto; }
 .disk-note { color: var(--red); }
 .toolbar { display: flex; align-items: center; gap: 0 24px; height: 40px; white-space: nowrap; min-width: 0; }
@@ -631,15 +661,16 @@ td.fit.fit-off-topic { font-style: italic; }
 @media (max-width: 1179px) {
   :root { --side-w: 56px; }
   .side-head { padding: 10px 8px 8px; }
-  .side-health { font-size: 0; text-align: center; }
+  .side-health { font-size: 0; text-align: center; flex: 0 0 auto; }
   .side-health[data-state="fresh"], .side-health[data-state="running"], .side-health[data-state="unknown"] { display: none; }
   .side-health::before { font-size: 14px; }
-  .side-updated, .tab-name, .tab-n, .jump-open > span:first-child, .side-sep { display: none; }
+  .side-updated, .tab-name, .tab-n, .jump-open > span:first-child, .side-sep, .due { display: none; }
   .jump-open { justify-content: center; margin: 2px 6px 10px; padding: 3px 0; }
   .tab { justify-content: center; padding: 0; }
   .side-foot { padding: 0 6px; justify-content: center; }
-  #help-open { font-size: 0; }
-  #help-open::after { content: "?"; font-size: 12px; }
+  .help-open { margin: 0; }
+  /* v17: the Mac window's buttons need 70px; the folded column grows to hold them */
+  html.in-mac-app { --side-w: 78px; }
 }
 
 /* v9 smart filters (DESIGN.md v9) ------------------------------------------------------- */

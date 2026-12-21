@@ -11,13 +11,15 @@
 </head>
 <body>
 <nav id="pages" class="pages" aria-label="Pages">
-  <div class="side-head"><h1 class="brand">atlr</h1><span id="updated" class="dim side-updated"></span><button id="refresh-health" class="side-health" type="button" hidden></button></div>
+  <div class="side-head"><h1 class="brand">atlr</h1></div>
   <button id="jump-open" class="jump-open" type="button" aria-keyshortcuts="Meta+K"><span>jump to…</span><kbd>⌘K</kbd></button>
   <div class="tabs" id="tabs" role="tablist" aria-orientation="vertical" aria-label="Pages"></div>
-  <div class="side-foot"><button id="help-open" class="plain" type="button">? keys</button></div>
+  <section id="due" class="due" aria-labelledby="due-label"><h2 id="due-label" class="side-label">Due soon</h2><div id="due-list" class="due-list" role="list"></div></section>
+  <div class="side-foot"><span id="updated" class="side-updated"></span><button id="refresh-health" class="side-health" type="button" hidden></button><button id="help-open" class="plain help-open" type="button" aria-label="All keys (?)">?</button></div>
 </nav>
 <div class="app">
 <header class="top">
+  <div class="subtabs" id="subtabs" data-tb-row="0" role="tablist" aria-label="Tabs of this page" hidden></div>
   <div class="toolbar" id="toolbar" data-tb-row="1" role="toolbar" aria-label="Search, sort and toggles">
   <h2 id="page-title" class="page-title"></h2>
     <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search, e.g. neuro imaging" aria-label="Search" aria-describedby="search-example"><span id="search-example" class="search-example">e.g. <span class="ex-q">neuro imaging</span><span class="ex-more"> · both words</span></span><span id="search-meaning-hint" class="search-example" hidden><kbd>⌘↵</kbd> by meaning</span></label>
@@ -126,13 +128,13 @@
       <div><dt>u</dt><dd>People, Starred, Email list: show or hide the one-line undergrads key (the short codes in the undergrads column: welcomes, has, had, not taking, not mentioned, blank = page not read); remembered</dd></div>
       <div><dt>p</dt><dd>starred rows first (on) or sorted with the rest (off)</dd></div>
       <div><dt>e · [ ]</dt><dd>People, Starred: e makes or edits a smart filter · [ ] step · Esc clears</dd></div>
-      <div><dt>0 – 9</dt><dd>the pages, numbered in the sidebar: 1 People · 2 To do · 3 Opportunities · 4 Starred · 5 Email list · 6 Status · 7 You · 8 Settings · 9 Done · 0 Applications (⌘ too in the Mac app; ⌘K reaches New and Coverage)</dd></div>
+      <div><dt>1–5 , { }</dt><dd>pages: 1 People · 2 To do · 3 Opportunities · 4 Status · 5 You · , Settings (⌘ in the app) · { } a page's tabs: Starred, Email list; Applications, Done</dd></div>
       <div><dt>To do (2)</dt><dd>next 7 days on top, then by when · x done · ⏎ opens a kit · f form · c copies a kit · h hide done · in a kit ↑↓ · c section · C all · d deadline · ← back</dd></div>
-      <div><dt>You (8)</dt><dd>j k sections · ↑↓ rows · Enter edits the row, or shows that fit tier in People · n adds an interest or a story (in that section) · ⌘Enter saves in the editor. The toolbar's “fit” menu narrows People, Starred and Opportunities to core, maybe or off-topic; off-topic rows only sink, and nothing is hidden unless you pick a tier.</dd></div>
+      <div><dt>You (5)</dt><dd>j k sections · ↑↓ rows · Enter edits the row, or shows that fit tier in People · n adds an interest or a story (in that section) · ⌘Enter saves in the editor. The toolbar's “fit” menu narrows People, Starred and Opportunities to core, maybe or off-topic; off-topic rows only sink, and nothing is hidden unless you pick a tier.</dd></div>
       <div><dt>⌘↑ ⌘↓</dt><dd>previous / next page in the sidebar, from anywhere but a text box</dd></div>
       <div><dt>⌘K</dt><dd>jump to a page, a person or a program by typing part of its name (letters in order are enough: “vnktr” finds Venkataraman) · ↑↓ choose · Enter goes there</dd></div>
       <div><dt>j k</dt><dd>on Status: j ↓ next section, k ↑ previous; the rail on the left marks where you are · c copies the path on the row</dd></div>
-      <div><dt>s</dt><dd>advance the status (people: interested → emailed → replied; programs: planning → applied → interview → decision); in Opportunities and Applications (0), applications move not started → working → submitted → result and professors drafted → sent → replied; the panel sets any stage directly</dd></div>
+      <div><dt>s</dt><dd>advance the status (people: interested → emailed → replied; programs: planning → applied → interview → decision); in Opportunities and Applications, applications move not started → working → submitted → result and professors drafted → sent → replied; the panel sets any stage directly</dd></div>
       <div><dt>t y c f</dt><dd>in Opportunities: t lists talks on your focus · y first-years only · c marks a chosen row done (again brings it back) · f opens the application's real form in a background tab</dd></div>
       <div><dt>n · d · r</dt><dd>write a note · rate the row 0–3 · not for me (greys the row and moves it to the bottom; nothing is hidden)</dd></div>
       <div><dt>↩</dt><dd>a follow-up is due: you emailed and have no reply yet. The strip's “↩ N follow-ups due” lists them; the panel moves the date or turns it off</dd></div>
@@ -144,7 +146,7 @@
       <div><dt>⌘C</dt><dd>with no text selected: chosen rows copy as a list (name — department — email — faculty page, one line each) · on a link or email, that address · anywhere else, the name. Edit › Copy in the Mac app does the same.</dd></div>
       <div><dt>Home End</dt><dd>first / last row · PgUp PgDn jump 10 rows</dd></div>
       <div><dt>Toolbar</dt><dd>← → between controls (← from search reaches the sidebar) · ↑ ↓ between the toolbar rows · Enter activates · ⋯ holds export, import, + add entry and appearance (follow macOS, light or dark) · Esc back to the table</dd></div>
-      <div><dt>Sidebar</dt><dd>j k or ↑ ↓ change the page and stay in the sidebar · → the toolbar · Enter or Esc the table</dd></div>
+      <div><dt>Sidebar</dt><dd>j k or ↑ ↓ change the page · ↓ past the last: Due soon · → the toolbar · Enter or Esc the table</dd></div>
       <div><dt>?</dt><dd>show or hide this sheet</dd></div>
     </dl>
     <p class="dim">Colour means one thing each, always with words: red is something due this week that you can still act on; green with ✓ is good news (welcomes undergrads, replied, 1st-years eligible). Groups (“Closing this week”, “Next few weeks”) say when once, so rows do not repeat it; a dotted underline marks a date that is not confirmed. Stars, statuses, notes and smart filters are saved only in this browser (or the local server's file when served by <code>atelier</code>). Export / import backs them up.</p>

@@ -14,8 +14,57 @@
 
   // ---- the page shell ---------------------------------------------------------------------
   //
-  // A page config: {id, key, label, title, sepBefore, toolbar:{search, sort, pin, tier}, band(nodes),
+  // A page config: {id, key, label, title, icon, parent, tabLabel, sepBefore, toolbar:{search, sort, pin, tier}, band(nodes),
   // count(), hints() -> [[text, priority]], render(focus)}. Only id, key and label are required.
+
+  // v17: the sidebar's icons, small monochrome line drawings in currentColor (so they take the
+  // label's colour, dimmer when the page is not the current one). Built with createElementNS:
+  // no icon font, no external file, nothing the CSP (img-src 'self' data:) would have to allow.
+  const SVG = "http://www.w3.org/2000/svg";
+  const ICONS = {
+    people: [
+      ["circle", { cx: 6, cy: 5.5, r: 2.25 }],
+      ["path", { d: "M1.75 13.25c.4-2.4 2.05-3.75 4.25-3.75s3.85 1.35 4.25 3.75" }],
+      ["circle", { cx: 11.5, cy: 6, r: 1.75 }],
+      ["path", { d: "M11.75 9.5c1.55.15 2.5 1.3 2.75 3.25" }],
+    ],
+    todo: [
+      ["path", { d: "M2 4.5l1.25 1.25L5.5 3.5" }],
+      ["path", { d: "M8 4.75h6" }],
+      ["path", { d: "M2 10.5l1.25 1.25L5.5 9.5" }],
+      ["path", { d: "M8 10.75h6" }],
+    ],
+    compass: [
+      ["circle", { cx: 8, cy: 8, r: 6.25 }],
+      ["path", { d: "M10.6 5.4L9.2 9.2 5.4 10.6 6.8 6.8z" }],
+    ],
+    pulse: [["path", { d: "M1.5 8.5h3l1.75-4.75 3.25 8.5 1.75-3.75h3.25" }]],
+    you: [
+      ["circle", { cx: 8, cy: 5.25, r: 2.75 }],
+      ["path", { d: "M2.75 14c.5-3 2.6-4.5 5.25-4.5s4.75 1.5 5.25 4.5" }],
+    ],
+    settings: [
+      ["path", { d: "M2 4.75h7.5M12.5 4.75H14M2 11.25h1.5M6.5 11.25H14" }],
+      ["circle", { cx: 11, cy: 4.75, r: 1.5 }],
+      ["circle", { cx: 5, cy: 11.25, r: 1.5 }],
+    ],
+  };
+
+  function icon(name) {
+    const svg = document.createElementNS(SVG, "svg");
+    svg.setAttribute("class", "tab-ic");
+    svg.setAttribute("viewBox", "0 0 16 16");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    svg.setAttribute("aria-hidden", "true");
+    svg.setAttribute("focusable", "false");
+    for (const [tag, attrs] of ICONS[name] || []) {
+      const n = document.createElementNS(SVG, tag);
+      for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, String(v));
+      svg.appendChild(n);
+    }
+    return svg;
+  }
 
   function tabButton(page) {
     const b = el("button", "tab");
@@ -26,13 +75,12 @@
     b.setAttribute("aria-selected", "false");
     b.setAttribute("aria-controls", "panel-" + page.id);
     if (page.key) b.setAttribute("aria-keyshortcuts", page.key);
-    if (page.hidden || page.sidebar === false) b.hidden = true;
-    const k = el("span", "tab-k", page.key || "");
-    k.setAttribute("aria-hidden", "true");
+    // a tab of another page (page.parent) lives in that page's tab row, not here
+    if (page.hidden || page.sidebar === false || page.parent) b.hidden = true;
     const n = el("span", "tab-n");
     n.id = page.countId || "count-" + page.id;
     if (page.countId) n.hidden = true;
-    b.append(k, el("span", "tab-name", page.label), n);
+    b.append(icon(page.icon), el("span", "tab-name", page.label), n);
     return b;
   }
 
@@ -58,10 +106,8 @@
       viewsHost.appendChild(panelSection(p));
     }
     tabsHost.replaceChildren(...tabs);
-    tabsHost.setAttribute(
-      "aria-label",
-      "Pages (number keys 1 to " + pages.length + ")",
-    );
+    const keys = pages.filter((p) => p.key).map((p) => p.key);
+    tabsHost.setAttribute("aria-label", "Pages (keys " + keys.join(" ") + ")");
   }
 
   // The page title, first in the toolbar: the one bold thing on a page.

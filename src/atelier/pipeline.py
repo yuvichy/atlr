@@ -65,7 +65,7 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
@@ -177,7 +177,7 @@ from atelier.confirm import (
 from atelier.confirm import DEFAULT_WEB_BUDGET as CONFIRM_WEB_BUDGET
 from atelier.confirm import apply_readings, confirm_pages, load_readings, save_readings
 from atelier.dedupe import fold_cycles, fold_into_catalogue
-from atelier.enrich import labcrawl
+from atelier.enrich import lab_research, labcrawl
 from atelier.enrich.connections import apply_connections, link_talks
 from atelier.enrich.contacts import CONTACTS_FILE, load_contacts, read_contacts, save_contacts
 from atelier.enrich.digest import LABEL as DIGEST_LABEL
@@ -236,6 +236,7 @@ from atelier.researchers import (
     save_non_research,
 )
 from atelier.server import corrupt_tracking_files
+from atelier.site import lab_url as site_lab_url
 from atelier.site import write_site
 from atelier.state import (
     STATE_VERSION,
@@ -381,6 +382,12 @@ class Paths:
     def labcrawl(self) -> Path:
         """The lab-site crawl cache, next to the state file."""
         return self.state.with_name("labcrawl.json")
+
+    @property
+    def lab_research(self) -> Path:
+        """Hand-researched lab sites (``atelier labcrawl --import``), with the personal files:
+        which people were researched says what the user is interested in."""
+        return self.profile.with_name(lab_research.FILE_NAME)
 
     @classmethod
     def under(cls, root: Path) -> "Paths":
@@ -1951,6 +1958,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         listing_urls=listing,
     )
     items, cache = follow_former_ids(items, cache)
+    items = _researched(paths, items, today, run.warnings)
     items = labcrawl.attach(
         items, labcrawl.load_cache(paths.labcrawl, warnings=run.warnings, today=today)
     )
@@ -2335,7 +2343,9 @@ def run_labcrawl(
     tools) is used only when the runner is available."""
     warnings: list[str] = []
     today = env.today
-    items = load_state(paths.state, today=today, warnings=warnings)
+    items = _researched(
+        paths, load_state(paths.state, today=today, warnings=warnings), today, warnings
+    )
     cache = labcrawl.load_cache(paths.labcrawl, warnings=warnings, today=today)
     wanted = [
         t for t in labcrawl.targets(items) if force or labcrawl.due(cache, t, today, max_age_days)
@@ -2381,6 +2391,53 @@ def run_labcrawl(
     save_state(paths.state, items)
     index, _ = regenerate_site(paths, items, warnings, today=today, now=env.now)
     return index
+
+
+def _researched(
+    paths: Paths, items: list[Opportunity], today: date, warnings: list[str]
+) -> list[Opportunity]:
+    """``items`` with the hand-researched lab sites laid over their contacts."""
+    found = lab_research.load_research(paths.lab_research, today=today, warnings=warnings)
+    return lab_research.apply_research(items, found)
+
+
+def _drop_stale_crawl(item: Opportunity) -> Opportunity:
+    """``item`` without a lab crawl of a link that is no longer its lab link."""
+    crawl, link = item.lab_crawl, site_lab_url(item)
+    if crawl is None or (link and canonical_url(crawl.lab_url) == canonical_url(link)):
+        return item
+    return replace(item, lab_crawl=None)
+
+
+def run_import_labs(
+    paths: Paths, env: Env, sources: Sequence[Path]
+) -> tuple[Path, lab_research.Report]:
+    """``atelier labcrawl --import FILE...``: check the researched lab sites in ``sources``
+    against the saved people, merge the accepted ones into ``local/lab_research.json``, lay
+    them over the people, save the state and rewrite the site; (index, report). Nothing is
+    fetched (``atelier labcrawl`` then reads the new links). The caller holds the run lock.
+    Raises ValueError (naming the file) for a file that is not usable TOML; nothing is
+    written then."""
+    warnings: list[str] = []
+    today = env.today
+    items = load_state(paths.state, today=today, warnings=warnings)
+    blocks: list[object] = []
+    for source in sources:
+        try:
+            blocks += lab_research.read_file(source)
+        except ValueError as exc:
+            raise ValueError(f"{source.name}: {exc}") from None
+    found, report = lab_research.validate(blocks, items, today)
+    stored = lab_research.load_research(paths.lab_research, today=today, warnings=warnings)
+    merged = lab_research.merge(stored, found)
+    lab_research.save_research(paths.lab_research, merged)
+    items = [_drop_stale_crawl(i) for i in lab_research.apply_research(items, merged)]
+    items = labcrawl.attach(
+        items, labcrawl.load_cache(paths.labcrawl, warnings=warnings, today=today)
+    )
+    save_state(paths.state, items)
+    index, _ = regenerate_site(paths, items, warnings, today=today, now=env.now)
+    return index, report
 
 
 def _curated_pages(paths: Paths, warnings: list[str]) -> dict[str, tuple[str, ...]]:
@@ -2508,6 +2565,7 @@ def run_contacts(paths: Paths, env: Env, *, budget: int | None = None) -> Path:
     fetcher = Fetcher(env.client, env.delay, sleep=env.sleep)
     env.log(FULL_STEPS[24])
     items = _contacts_step(paths, env, fetcher, config, items, warnings, openalex_ok=True)
+    items = _researched(paths, items, env.today, warnings)
     env.log("save state")
     save_state(paths.state, items)
     env.log("write site")

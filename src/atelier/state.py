@@ -371,6 +371,8 @@ _CONTACT_TEXT_FIELDS = (
     "page_url",
     "title",
     "lab_name",
+    "undergrads",
+    "undergrad_quote",
 )
 
 
@@ -388,6 +390,8 @@ def contacts_from_json(raw: object) -> Contacts | None:
     for k in ("email_url", "lab_url", "page_url"):  # only web links ever reach the page
         if texts[k] is not None and urlsplit(texts[k] or "").scheme not in ("http", "https"):
             texts[k] = None
+    if texts["undergrads"] is not None and texts["undergrads"] not in LAB_SIGNALS:
+        raise ValueError(f"unknown contacts undergrads {texts['undergrads']!r}")
     return Contacts(
         **texts,
         page_read=page_read,

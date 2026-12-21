@@ -284,9 +284,11 @@ class Enrichment:
 
 
 # Where a lab link came from (``Contacts.lab_status``): printed on the person's own profile
-# page (or their lab page), or only found by a web search (the user should check it).
+# page (or their lab page), only found by a web search (the user should check it), or supplied
+# by a hand-checked lab-site research file (``atelier.enrich.lab_research``).
 LAB_FROM_PAGE = "on profile page"
 LAB_FROM_SEARCH = "unverified (found by search)"
+LAB_FROM_RESEARCH = "from lab-site research"
 
 
 @dataclass(frozen=True)
@@ -299,7 +301,10 @@ class Contacts:
     read, ``page_read`` whether it was read successfully (so "nothing found" is real), ``title``
     their academic title as printed there, ``research_text`` whether the page describes
     their research ("research interests", "her lab studies"), ``checked`` the day it was read,
-    ``lab_name`` the lab's name as its page titles it (never guessed; see ``atelier.labname``)."""
+    ``lab_name`` the lab's name as its page titles it (never guessed; see ``atelier.labname``).
+    ``undergrads`` (one of ``LAB_SIGNALS``) and ``undergrad_quote`` come only from lab-site
+    research (``atelier.enrich.lab_research``): what the lab's site was found to say about
+    undergraduates, a fallback the page shows when neither the crawl nor the profile says."""
 
     email: str | None = None
     email_url: str | None = None
@@ -311,6 +316,8 @@ class Contacts:
     research_text: bool = False
     checked: date | None = None
     lab_name: str | None = None
+    undergrads: str | None = None
+    undergrad_quote: str | None = None
 
 
 @dataclass(frozen=True)

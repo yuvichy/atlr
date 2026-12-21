@@ -10,6 +10,7 @@ check coverage, and install the background jobs.
     atelier calendar (--write PATH [--port N] | --gcal-plan | --gcal-record APPLIED.json)
     atelier profile [--budget N]
     atelier labcrawl [--budget N] [--workers N] [--max-age DAYS] [--force] [--no-ai]
+    atelier labcrawl --import FILE [FILE...]
     atelier dismiss [--undo] ID
     atelier check [--known PATH]
     atelier install [--port N] [--hour H] [--minute M] [--uv PATH] [--claude PATH] [--no-load]
@@ -97,6 +98,7 @@ from atelier.pipeline import (
     run_confirm,
     run_contacts,
     run_full,
+    run_import_labs,
     run_import_research,
     run_labcrawl,
     run_light,
@@ -447,19 +449,28 @@ def cmd_labcrawl(args: argparse.Namespace, hooks: Hooks) -> int:
                 return _err("no results yet; run `atelier run` first")
             env = _env(args, hooks)
             try:
-                index = run_labcrawl(
-                    paths,
-                    env,
-                    budget=args.budget,
-                    workers=args.workers,
-                    max_age_days=args.max_age,
-                    force=args.force,
-                )
+                if args.import_files:
+                    index, report = run_import_labs(
+                        paths, env, [Path(f) for f in args.import_files]
+                    )
+                    print("\n".join(report.summary()))
+                    print("next: `atelier labcrawl` reads the new lab links")
+                else:
+                    index = run_labcrawl(
+                        paths,
+                        env,
+                        budget=args.budget,
+                        workers=args.workers,
+                        max_age_days=args.max_age,
+                        force=args.force,
+                    )
             finally:
                 env.client.close()
                 env.openalex.close()
     except LockBusy as exc:
         return _err(f"skipped: {exc}")
+    except (ValueError, OSError) as exc:
+        return _err(str(exc))
     print(f"site written: {index}")
     return 0
 
@@ -1026,6 +1037,13 @@ def build_parser() -> argparse.ArgumentParser:
     lab.add_argument("--force", action="store_true", help="read every lab again")
     lab.add_argument("--claude", help="absolute path of the claude CLI")
     lab.add_argument("--no-ai", action="store_true", help="read pages with code only")
+    lab.add_argument(
+        "--import",
+        dest="import_files",
+        nargs="+",
+        metavar="FILE",
+        help="import researched lab sites ([[person]] TOML) instead of reading labs",
+    )
     lab.set_defaults(func=cmd_labcrawl, no_tools=True, model="haiku")
 
     confirm = sub.add_parser(

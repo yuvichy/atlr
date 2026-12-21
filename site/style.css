@@ -438,6 +438,17 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 .d-list { margin: 0; padding-left: 2ch; list-style: "- "; line-height: 1.55; }
 .d-list li.good::marker { color: var(--green); }
 .d-lines { line-height: 1.7; }
+/* the People audit's panel: one block of links and actions near the top, the rest behind More */
+.d-acts { margin-top: 10px; padding: 8px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.d-acts .d-p { margin-bottom: 6px; }
+.d-acts .d-p:last-child { margin-bottom: 0; }
+.d-links .lk-note { margin-left: 0.5ch; }
+.d-more { margin-top: 18px; border-top: 1px solid var(--rule); padding-top: 8px; }
+.d-more > summary { cursor: pointer; color: var(--ink-2); font-size: 12px; list-style: none; padding: 2px 0; }
+.d-more > summary::-webkit-details-marker { display: none; }
+.d-more > summary::before { content: "▸ "; color: var(--ink-3); }
+.d-more[open] > summary::before { content: "▾ "; }
+.departure .link, .departure a { margin-left: 0.5ch; }
 .quote { color: var(--ink-2); }
 .note-full { white-space: pre-wrap; }
 .dismiss .cmd { color: var(--ink-2); user-select: all; }

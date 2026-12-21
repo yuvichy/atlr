@@ -34,15 +34,22 @@ become the survivor's ``merged_ids``, so stars, notes and statuses saved under t
 (a not-for-me on a merged id never hides the person: see ``Opportunity.merged_ids``).
 """
 
-from collections.abc import Collection, Iterable, Mapping
+import re
+from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from atelier.collectors.faculty import normalized_name
 from atelier.models import Contacts, Opportunity, OppType, canonical_url
 from atelier.normalize import RECENT_WORKS_CAP
+from atelier.person_names import (
+    PersonName,
+    looks_like_name,
+    names_agree,
+    parse_lab,
+    parse_name,
+)
 from atelier.state import atomic_write_json
 
 MIN_SHARED_FIELDS = 2
@@ -74,6 +81,7 @@ class Merge:
     ids: tuple[str, ...]
     survivor: str
     departments: tuple[str, ...]
+    rules: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -97,11 +105,9 @@ class PeopleReport:
 
 
 def person_key(name: str) -> str:
-    """The matching key for a person's name (see the module docstring)."""
-    tokens = normalized_name(name).split()
-    if len(tokens) >= 3 and len(tokens[0]) == 1 and len(tokens[1]) > 1:
-        tokens = tokens[1:]
-    return " ".join(tokens)
+    """The matching key for a person's name: given name (nicknames mapped) and surname
+    (``atelier.person_names.parse_name``)."""
+    return parse_name(name).key
 
 
 def _union(values: Iterable[str]) -> tuple[str, ...]:
@@ -184,6 +190,8 @@ def _pages(item: Opportunity, listings: Collection[str] = ()) -> set[str]:
         urls |= {item.contacts.lab_url, item.contacts.page_url}
     if item.profile:
         urls.add(item.profile.lab_url)
+    if item.lab_crawl and item.lab_crawl.lab_check != "mismatch":
+        urls.add(item.lab_crawl.lab_url)
     keys = {canonical_url(u) for u in urls if u}
     host_only = {k for k in keys if urlsplit(k).path in ("", "/")}
     return keys - set(listings) - host_only
@@ -197,10 +205,36 @@ def _topics(item: Opportunity) -> set[str]:
     return {f.casefold().strip() for f in item.fields} - GENERIC_FIELDS
 
 
+def _openalex(item: Opportunity) -> set[str]:
+    return {canonical_url(u) for u in item.source_urls if "openalex.org/a" in u.casefold()}
+
+
+def _profile_paths(item: Opportunity) -> set[str]:
+    """Paths of the item's UChicago profile pages, so one profile published under two host
+    names (cs.uchicago.edu and computerscience.uchicago.edu) is seen as one page. Only paths of
+    at least two segments count: "/people/" is a listing, not a person."""
+    urls = [item.contact_url, *item.source_urls]
+    if item.contacts:
+        urls.append(item.contacts.page_url)
+    out: set[str] = set()
+    for u in urls:
+        if not u:
+            continue
+        parts = urlsplit(canonical_url(u))
+        host = (parts.hostname or "").removeprefix("www.")
+        segments = [s for s in parts.path.split("/") if s]
+        if (host == _UCHICAGO or host.endswith("." + _UCHICAGO)) and len(segments) >= 2:
+            out.add("/".join(segments).casefold())
+    return out
+
+
 def _evidence(a: Opportunity, b: Opportunity, listings: Collection[str] = ()) -> str | None:
-    """The strong signal that two same-key records are one person, if any."""
+    """The concrete shared identifier that shows two records with agreeing names are one
+    person, if any (see the module docstring)."""
     if any(_same_email(x, y) for x in _emails(a) for y in _emails(b)):
         return "email"
+    if _openalex(a) & _openalex(b):
+        return "openalex"
     if _pages(a, listings) & _pages(b, listings):
         return "page"
     if _titles(a) & _titles(b):
@@ -223,11 +257,136 @@ def _conflict(a: Opportunity, b: Opportunity) -> str | None:
     return None
 
 
-def _survivor(group: list[tuple[int, Opportunity]], previous: Collection[str]) -> int:
-    return min(
-        range(len(group)),
-        key=lambda n: (group[n][1].id not in previous, not group[n][1].in_directory, n),
+# ---- context: rosters, department families -------------------------------------------------
+
+# Department families: rosters in one family often list the same person (a statistician on the
+# CS, Statistics and DSI rosters). First match wins; order matters ("neuro" before "medicine").
+_FAMILY_WORDS: dict[str, tuple[str, ...]] = {
+    "neuro": ("neuro", "psycholog"),
+    "computing": (
+        "computer", "data science", r"\bttic\b", "statistic", "computational and applied",
+        "mathemat", r"\bmpcs\b",
+    ),
+    "physical": (
+        "physic", "fermi", "kavli", "franck", "astro", "quantum", "molecular engineering",
+        r"\bpme\b", "chemi", "geophysic",
+    ),
+    "life": (
+        "medicin", "genetic", "ben may", "biolog", "microbio", "ecolog", "evolution",
+        "patholog", "pediatric", "surg", "anesthes", "radiolog", "radiation", "oncolog",
+        "obstetric", "ophthalm", "biochem", "cancer", "nephrolog", "cardiolog", "endocrin",
+        "gastro", "rheumat", "infectious", "pulmonary", "hematolog", "organismal",
+    ),
+    "economics": (
+        "econom", "becker friedman", "harris", "public policy", r"\blaw\b", r"\bepic\b",
+        "booth", "business",
+    ),
+    "social": (
+        "sociolog", "anthropolog", "human development", "social work", "crown family",
+        "political",
+    ),
+    "humanities": (
+        "humanit", "neubauer", "language", "literatur", "english", "philosoph", "histor",
+        "classic", r"\bart\b", "cinema", "music", "divinity", "linguist", "creative writing",
+        "ancient", "isac", "slavic", "asian", "romance", "theater", "theatre", "religio",
+    ),
+}  # fmt: skip
+FAMILIES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (name, re.compile("|".join(words), re.IGNORECASE)) for name, words in _FAMILY_WORDS.items()
+)
+# Rosters that list affiliates (institutes, centers, committees, programs, associates), not a
+# home department: a person on one is usually also on their department's roster.
+_AFFILIATE = re.compile(
+    r"institute|collegium|center|centre|program|committee|affiliat|associate|scholar|members"
+    r"|exchange|secondary|roster|research (?:faculty|staff|scientist)|visiting|division"
+    r"|\bttic\b|mpcs|instructional|computational and applied",
+    re.IGNORECASE,
+)
+# Sources that are not rosters: their records name no UChicago department.
+_NOT_ROSTER = re.compile(r"^(?:openalex|nih reporter|ai-discovery|ccrf)", re.IGNORECASE)
+_ROSTER_ORIGINS = frozenset({"directory", "ai"})
+
+
+def family(unit: str) -> str | None:
+    """The department family of a roster or department name (``FAMILIES``), if any."""
+    return next((name for name, rx in FAMILIES if rx.search(unit)), None)
+
+
+@dataclass(frozen=True)
+class _Rec:
+    """One record with what matching needs: its parsed ``name``; ``lab``: a lab row (named for
+    its PI); ``uchicago``: listed by UChicago (a roster or directory, NIH RePORTER, or OpenAlex
+    with a UChicago affiliation or a name on a UChicago page; not lab staff elsewhere);
+    ``roster``: read off a roster or directory; ``families``: the department families of its
+    rosters; ``explicit``: those of its home departments (rosters that are not affiliate
+    lists, and a department named in its title)."""
+
+    item: Opportunity
+    name: PersonName
+    lab: bool
+    uchicago: bool
+    roster: bool
+    families: frozenset[str]
+    explicit: frozenset[str]
+
+    @property
+    def affiliate(self) -> bool:
+        return bool(self.families) and not self.explicit
+
+
+def _record(item: Opportunity, name: PersonName, lab: bool, hints: tuple[str, ...]) -> _Rec:
+    roster = item.origin in _ROSTER_ORIGINS or item.in_directory
+    units = [u for u in (*item.sources, *item.departments) if not _NOT_ROSTER.match(u)]
+    if not roster:
+        units = []
+    home = [u for u in units if not _AFFILIATE.search(u)]
+    named = [h for h in hints if family(h)]
+    families = {f for u in (*units, *named) if (f := family(u))}
+    explicit = {f for u in (*home, *named) if (f := family(u))}
+    uchicago = (
+        roster
+        or item.origin == "reporter"
+        or (item.origin == "openalex" and item.faculty_check in ("listed", "affiliation"))
     )
+    return _Rec(item, name, lab, uchicago, roster, frozenset(families), frozenset(explicit))
+
+
+def _dept_clash(a: Iterable[_Rec], b: Iterable[_Rec]) -> bool:
+    """Two records (or groups of records) with home departments in different families, no
+    roster family in common and no shared topic: two people."""
+    left, right = list(a), list(b)
+    if not any(r.explicit for r in left) or not any(r.explicit for r in right):
+        return False
+    if {f for r in left for f in r.families} & {f for r in right for f in r.families}:
+        return False
+    return not (
+        {t for r in left for t in _topics(r.item)} & {t for r in right for t in _topics(r.item)}
+    )
+
+
+def _context(a: _Rec, b: _Rec) -> tuple[str | None, str | None]:
+    """The context rule that joins two UChicago records of one uncommon name, or why not:
+    ``(rule, None)`` or ``(None, reason)``. Rules: "department family" (their rosters share a
+    family), "affiliate roster" (one is on an institute or center's affiliate list, or names no
+    department at all: NIH RePORTER, OpenAlex)."""
+    if not (a.uchicago and b.uchicago and (a.roster or b.roster)):
+        return None, None
+    agree = names_agree(a.name, b.name)
+    if agree == "nickname":
+        return None, "ambiguous nickname, no shared identifier"
+    if agree == "middle":
+        return None, "different middle initials"
+    if a.name.common:
+        return None, "common name, no shared identifier"
+    if _dept_clash([a], [b]):
+        return None, "different departments and topics"
+    if _profile_paths(a.item) & _profile_paths(b.item):
+        return "profile path", None
+    if a.families & b.families:
+        return "department family", None
+    if not (a.roster and b.roster) or (a.affiliate and b.explicit) or (b.affiliate and a.explicit):
+        return "affiliate roster", None
+    return None, None
 
 
 def _first[T](values: Iterable[T | None]) -> T | None:
@@ -267,6 +426,25 @@ def _status(head: Opportunity, rest: list[Opportunity]) -> tuple[str | None, str
     return best.faculty_status, note
 
 
+def _profile_text(item: Opportunity) -> int:
+    p = item.profile
+    if p is None:
+        return -1
+    return len(p.summary or "") + len(p.own_words or "") + 20 * len(p.tags)
+
+
+def _crawl_text(item: Opportunity) -> int:
+    c = item.lab_crawl
+    if c is None:
+        return -1
+    return 1000 * (c.lab_check == "verified") + 100 * c.pages + len(c.evidence or "")
+
+
+def _best(everyone: list[Opportunity], score: Callable[[Opportunity], int]) -> Opportunity:
+    """The best-evidenced record by ``score``; the head (first) wins ties."""
+    return max(everyone, key=score)
+
+
 def _fold(group: list[Opportunity], survivor: int) -> Opportunity:
     head = group[survivor]
     rest = [o for n, o in enumerate(group) if n != survivor]
@@ -275,6 +453,8 @@ def _fold(group: list[Opportunity], survivor: int) -> Opportunity:
     active = [o.research_active for o in everyone if o.research_active is not None]
     directory = _first(o for o in everyone if o.in_directory)
     ids = _union(i for o in rest for i in (o.id, *o.former_ids, *o.merged_ids))
+    profiled = _best(everyone, _profile_text)
+    crawled = _best(everyone, _crawl_text)
     return replace(
         head,
         fields=_union(f for o in everyone for f in o.fields),
@@ -292,71 +472,213 @@ def _fold(group: list[Opportunity], survivor: int) -> Opportunity:
         research_active=(True if True in active else (active[0] if active else None)),
         research_evidence=_union(e for o in everyone for e in o.research_evidence),
         extras=head.extras or _first(o.extras for o in rest),
-        profile=head.profile or _first(o.profile for o in rest),
-        why_match=head.why_match or _first(o.why_match for o in rest) or "",
+        profile=profiled.profile,
+        lab_crawl=crawled.lab_crawl,
+        why_match=max((o.why_match for o in everyone), key=len),
         first_seen=min(o.first_seen for o in everyone),
         in_directory=directory is not None,
         origin=head.origin if head.in_directory or directory is None else directory.origin,
     )
 
 
-def _components(
-    bucket: list[tuple[int, Opportunity]], listings: Collection[str], apart: Collection[str]
-) -> tuple[list[list[int]], list[Ambiguous]]:
-    """Groups of positions in ``bucket`` that are one person, and the unmerged pairs."""
-    parent = list(range(len(bucket)))
+def _survivor(group: list[_Rec], previous: Collection[str]) -> int:
+    """A person's own row over a lab row, then the id in the previous run (so the person never
+    re-keys), then a directory record, then the first."""
+    return min(
+        range(len(group)),
+        key=lambda n: (
+            group[n].lab,
+            group[n].item.id not in previous,
+            not group[n].item.in_directory,
+            n,
+        ),
+    )
 
-    def find(i: int) -> int:
-        while parent[i] != i:
-            parent[i] = parent[parent[i]]
-            i = parent[i]
+
+class _Groups:
+    """Union-find over a bucket's records, remembering the rule behind each join."""
+
+    def __init__(self, size: int) -> None:
+        self.parent = list(range(size))
+        self.rules: dict[int, set[str]] = {i: set() for i in range(size)}
+
+    def find(self, i: int) -> int:
+        while self.parent[i] != i:
+            self.parent[i] = self.parent[self.parent[i]]
+            i = self.parent[i]
         return i
 
+    def join(self, i: int, j: int, rule: str) -> None:
+        ri, rj = self.find(i), self.find(j)
+        low, high = min(ri, rj), max(ri, rj)
+        if low != high:
+            self.parent[high] = low
+            self.rules[low] |= self.rules.pop(high)
+        self.rules[low].add(rule)
+
+    def members(self) -> dict[int, list[int]]:
+        out: dict[int, list[int]] = {}
+        for i in range(len(self.parent)):
+            out.setdefault(self.find(i), []).append(i)
+        return out
+
+
+def _components(
+    bucket: list[_Rec], listings: Collection[str], apart: Collection[str]
+) -> tuple[list[tuple[list[int], tuple[str, ...]]], list[Ambiguous]]:
+    """Groups of positions in ``bucket`` that are one person (with the rules that joined
+    them), and the unmerged pairs. Concrete identifiers join first; a group whose members
+    conflict is not merged at all. Context rules then join groups of one uncommon name only
+    when no member of one conflicts with a member of the other."""
+    groups = _Groups(len(bucket))
     reasons: dict[tuple[int, int], str] = {}
-    for i, (_, a) in enumerate(bucket):
+    weak: list[tuple[int, int, str]] = []
+    blocked: set[tuple[int, int]] = set()
+    for i, a in enumerate(bucket):
         for j in range(i + 1, len(bucket)):
-            b = bucket[j][1]
-            veto = _conflict(a, b)
-            if a.id in apart and b.id in apart:
+            b = bucket[j]
+            if names_agree(a.name, b.name) is None:
+                continue
+            veto = _conflict(a.item, b.item)
+            if a.item.id in apart and b.item.id in apart:
                 veto = "split after the contacts step read a different email"
-            proof = None if veto else _evidence(a, b, listings)
+            proof = None if veto else _evidence(a.item, b.item, listings)
             if proof:
-                parent[max(find(i), find(j))] = min(find(i), find(j))
-            else:
-                reasons[(i, j)] = veto or (
+                groups.join(i, j, proof)
+                continue
+            rule, why = (None, None) if veto else _context(a, b)
+            if rule:
+                weak.append((i, j, rule))
+            if veto:
+                blocked.add((i, j))
+            reasons[(i, j)] = (
+                veto
+                or why
+                or (
                     "same name, only topics overlap"
-                    if _same_topics(a, b)
+                    if _same_topics(a.item, b.item)
                     else "same name, no corroboration"
                 )
-    groups: dict[int, list[int]] = {}
-    for i in range(len(bucket)):
-        groups.setdefault(find(i), []).append(i)
-    merged: list[list[int]] = []
+            )
     split: set[int] = set()
-    for members in groups.values():
+    for members in groups.members().values():
         clash = {
             (i, j): v
             for i in members
             for j in members
-            if i < j and (v := _conflict(bucket[i][1], bucket[j][1]))
+            if i < j and (v := _conflict(bucket[i].item, bucket[j].item))
         }
         if clash:
             split |= set(members)
             for pair, v in clash.items():
                 reasons[pair] = f"{v} (joined through a third record)"
-        elif len(members) > 1:
-            merged.append(members)
-    singles = [m for ms in groups.values() for m in ms if m in split or len(ms) == 1]
+    for i, j, rule in weak:
+        if i in split or j in split or groups.find(i) == groups.find(j):
+            continue
+        both = groups.members()
+        left, right = both[groups.find(i)], both[groups.find(j)]
+        if not _dept_clash([bucket[x] for x in left], [bucket[y] for y in right]) and all(
+            (min(x, y), max(x, y)) not in blocked
+            and names_agree(bucket[x].name, bucket[y].name) == "same"
+            for x in left
+            for y in right
+        ):
+            groups.join(i, j, rule)
+    found = groups.members()
+    merged = [
+        (ms, tuple(sorted(groups.rules[root])))
+        for root, ms in found.items()
+        if len(ms) > 1 and not set(ms) & split
+    ]
+    joined = {m for ms, _ in merged for m in ms}
     unmerged = [
         Ambiguous(
-            (bucket[i][1].title, bucket[j][1].title),
-            (bucket[i][1].id, bucket[j][1].id),
+            (bucket[i].item.title, bucket[j].item.title),
+            (bucket[i].item.id, bucket[j].item.id),
             reasons[(i, j)],
         )
         for (i, j) in sorted(reasons)
-        if i in singles and j in singles
+        if i not in joined and j not in joined
     ]
     return merged, unmerged
+
+
+def _parse(item: Opportunity) -> _Rec:
+    """The record for one person or lab row (``_Rec``)."""
+    lab = parse_lab(item.title) if item.contact_name is None else None
+    if lab is not None and lab.pi is not None:
+        return _record(item, lab.pi, True, lab.hints)
+    if lab is not None:
+        return _record(item, PersonName(item.title, "", (), ""), True, lab.hints)
+    name = parse_name(item.contact_name or item.title)
+    return _record(item, name, False, name.notes)
+
+
+def _bucket_key(rec: _Rec) -> str:
+    """Records that may be one person share a bucket: same surname, same given initial."""
+    if not rec.name.surname:
+        return ""
+    return f"{rec.name.surname} {rec.name.given[:1]}"
+
+
+def _clean(item: Opportunity, name: PersonName) -> Opportunity:
+    """A person's row with the cleaned display name; a dash tail ("Jane Doe - Harbor Imaging")
+    is kept as a topic."""
+    shown = name.display
+    if not shown or shown == item.title or not looks_like_name(shown):
+        return item
+    fields = item.fields if not name.tail else _union((*item.fields, name.tail))
+    contact = shown if item.contact_name else None
+    return replace(item, title=shown, contact_name=contact, fields=fields)
+
+
+def _lab_surnames(
+    items: list[Opportunity], listings: Collection[str]
+) -> tuple[list[Opportunity], list[Merge]]:
+    """Fold a lab row named only for a surname ("Redacted Lab") into the one person row of
+    that surname in the same department family or with the same lab page. Several such people
+    (two Yangs in one family) or none: the lab row stays."""
+    recs = [_parse(i) if i.type is OppType.LAB else None for i in items]
+    people: dict[str, list[int]] = {}
+    for n, r in enumerate(recs):
+        if r is not None and not r.lab and r.name.surname and r.uchicago:
+            people.setdefault(r.name.surname, []).append(n)
+    target: dict[int, list[int]] = {}
+    for n, r in enumerate(recs):
+        lab = parse_lab(items[n].title) if r is not None and r.lab and not r.name.key else None
+        if lab is None or r is None:
+            continue
+        hits = [
+            p
+            for p in people.get(lab.surname, [])
+            if not _conflict(items[p], r.item)
+            and (
+                (recs[p].families & r.families)  # type: ignore[union-attr]
+                or _pages(items[p], listings) & _pages(r.item, listings)
+            )
+        ]
+        if len(hits) == 1:
+            target.setdefault(hits[0], []).append(n)
+    gone = {n for ns in target.values() for n in ns}
+    merges: list[Merge] = []
+    out: list[Opportunity] = []
+    for n, item in enumerate(items):
+        if n in gone:
+            continue
+        if n in target:
+            group = [item, *(items[m] for m in target[n])]
+            item = _fold(group, 0)
+            merges.append(
+                Merge(
+                    tuple(o.title for o in group),
+                    tuple(o.id for o in group),
+                    item.id,
+                    item.departments,
+                    ("lab named for the surname",),
+                )
+            )
+        out.append(item)
+    return out, merges
 
 
 def dedupe_people(
@@ -368,13 +690,17 @@ def dedupe_people(
 ) -> tuple[list[Opportunity], PeopleReport]:
     """Fold records of one person into one (see the module docstring). Other items and people
     with an empty name key pass through; records whose ids are in ``apart`` (a merge undone by
-    ``split_conflicts``) are never merged with each other; a merged person sits where their first record was."""
+    ``split_conflicts``) are never merged with each other; a merged person sits where their
+    first record was. People's rows get their cleaned display names."""
     listings = {canonical_url(u) for u in listing_urls}
-    buckets: dict[str, list[tuple[int, Opportunity]]] = {}
+    recs: dict[int, _Rec] = {}
+    buckets: dict[str, list[tuple[int, _Rec]]] = {}
     for n, item in enumerate(items):
-        key = person_key(item.contact_name or item.title) if item.type is OppType.LAB else ""
-        if key:
-            buckets.setdefault(key, []).append((n, item))
+        if item.type is not OppType.LAB:
+            continue
+        rec = recs[n] = _parse(item)
+        if key := _bucket_key(rec):
+            buckets.setdefault(key, []).append((n, rec))
     replaced: dict[int, Opportunity] = {}
     gone: set[int] = set()
     merges: list[Merge] = []
@@ -382,24 +708,30 @@ def dedupe_people(
     for bucket in buckets.values():
         if len(bucket) < 2:
             continue
-        groups, unmerged = _components(bucket, listings, apart)
+        groups, unmerged = _components([r for _, r in bucket], listings, apart)
         ambiguous += unmerged
-        for members in groups:
+        for members, rules in groups:
             group = [bucket[m] for m in members]
-            pick = _survivor(group, previous_ids)
-            folded = _fold([o for _, o in group], pick)
-            replaced[group[0][0]] = folded
+            pick = _survivor([r for _, r in group], previous_ids)
+            folded = _fold([r.item for _, r in group], pick)
+            replaced[group[0][0]] = _clean(folded, group[pick][1].name)
             gone |= {n for n, _ in group[1:]}
             merges.append(
                 Merge(
-                    tuple(o.title for _, o in group),
-                    tuple(o.id for _, o in group),
+                    tuple(r.item.title for _, r in group),
+                    tuple(r.item.id for _, r in group),
                     folded.id,
                     folded.departments,
+                    rules,
                 )
             )
-    out = [replaced.get(n, item) for n, item in enumerate(items) if n not in gone]
-    return out, PeopleReport(tuple(merges), tuple(ambiguous))
+    out = [
+        replaced.get(n) or (_clean(item, recs[n].name) if n in recs and not recs[n].lab else item)
+        for n, item in enumerate(items)
+        if n not in gone
+    ]
+    out, by_surname = _lab_surnames(out, listings)
+    return out, PeopleReport(tuple(merges + by_surname), tuple(ambiguous))
 
 
 def save_report(
@@ -418,6 +750,7 @@ def save_report(
                     "ids": list(m.ids),
                     "survivor": m.survivor,
                     "departments": list(m.departments),
+                    "rules": list(m.rules),
                 }
                 for m in merges
             ],

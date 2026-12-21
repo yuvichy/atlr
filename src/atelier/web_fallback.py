@@ -31,7 +31,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from atelier.assess import first_year_from
-from atelier.collectors.discovery import RunnerError
+from atelier.collectors.discovery import INBOX_SCHEME, RunnerError
 from atelier.confirm import (
     MAX_URL,
     AiReading,
@@ -88,8 +88,11 @@ _RULES = """Rules:
 
 def may_send(item: Opportunity, url: str) -> bool:
     """Whether ``item`` may go to the web-enabled call: never an item found in the user's mail
-    (a listserv source), and only a public https page."""
+    (a listserv source or an ``inbox:`` page) or one with no page of its own, and only a public
+    https page."""
     if any(s.startswith(("listserv", "inbox")) for s in item.sources):
+        return False
+    if not item.source_urls or any(u.startswith(INBOX_SCHEME) for u in item.source_urls):
         return False
     return public_url(url, https_only=True)
 

@@ -105,8 +105,9 @@ def _lab_pages(item: Opportunity) -> list[str]:
 
 def _kept_page(text: str, item: Opportunity) -> str:
     """Cached page text worth using: all of it when the person has a lab page (which need not
-    name them), else only what ``person_text`` keeps of their profile page."""
-    return text if _lab_pages(item) else person_text(text, _name(item))
+    name them) or when it names them, else "" (a program page). Kept whole, not re-cut, so a
+    usable cached text does not change and nobody is rated again for it."""
+    return text if _lab_pages(item) or person_text(text, _name(item)) else ""
 
 
 def _due(entry: dict[str, Any] | None, today: date, item: Opportunity) -> bool:

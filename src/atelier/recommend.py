@@ -45,6 +45,7 @@ from pathlib import Path
 from typing import Any
 
 from atelier.catalogue import CATEGORIES, FIRST_YEAR, entry_id
+from atelier.deadline_time import instant_from_iso
 from atelier.models import DeadlineKind, Opportunity, OppType, Status
 from atelier.normalize import WATCH_STATUSES
 
@@ -243,14 +244,26 @@ def _hits(item: Opportunity, config: RecommendConfig) -> list[str]:
     return [t.label for t in config.topics if any(_has(term, text) for term in t.terms)]
 
 
+def _due_day(item: Opportunity) -> date | None:
+    """The day a dated item is due on this machine's clock: the local day of its exact instant
+    (``assessment.deadline_at``; 11:59 PM AoE is the next morning in New York), else its
+    stated deadline day. Placeholders and undated items have none."""
+    if item.deadline_kind not in (DeadlineKind.REAL, DeadlineKind.UNCONFIRMED):
+        return None
+    found = item.assessment
+    instant = instant_from_iso(found.deadline_at, None) if found is not None else None
+    return instant.astimezone().date() if instant is not None else item.deadline
+
+
 def _days_left(item: Opportunity, today: date) -> int | None:
-    dated = item.deadline_kind in (DeadlineKind.REAL, DeadlineKind.UNCONFIRMED)
-    return (item.deadline - today).days if dated and item.deadline is not None else None
+    day = _due_day(item)
+    return (day - today).days if day is not None else None
 
 
 def _when(item: Opportunity, today: date) -> str | None:
-    if _days_left(item, today) is not None and item.deadline is not None:
-        day = f"{item.deadline:%b} {item.deadline.day}"
+    day_of = _due_day(item)
+    if day_of is not None:
+        day = f"{day_of:%b} {day_of.day}"
         mark = "?" if item.deadline_kind is DeadlineKind.UNCONFIRMED else ""
         return f"on {day}{mark}" if item.type is OppType.EVENT else f"closes {day}{mark}"
     return "rolling" if item.open_status == "rolling" else None

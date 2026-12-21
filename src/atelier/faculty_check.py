@@ -19,18 +19,18 @@ passes (``check_people``):
    elsewhere); they are still shown, labelled so and sorted below the rest.
 
 Everyone else is hidden, never deleted. One kind of hidden person is not silent: an author
-with an AI/ML field (``AI_FIELDS``) whom OpenAlex places at UChicago, with enough UChicago works
-and one dated in the last ``REVIEW_MONTHS`` months, who fails only the h-index floor (a new
-assistant professor looks like this, and so does a strong student). They carry
-``NEEDS_REVIEW`` and ``review_queue`` lists the top ``REVIEW_CAP`` of them as "needs a check"
-rows for the coverage panel (adding a confirmed person to a roster brings them in). Everyone
-hidden is written to
-``data/openalex_unmatched.json`` (``save_unmatched``) so a later run or the user can recover
-them. User state wins over the check: a hidden person the user tracks (star, status, note,
-dates, follow-up; ``tracked_ids``) stays visible as "tracked", labelled unverified. A
-not-for-me alone never keeps anyone. If the tracking file cannot be read, nobody is hidden
-that run: everyone who would be is kept as "kept", labelled unverified, with a warning. If OpenAlex could not say where an author works this run
-(a failed lookup), last run's verdict for that id is reused.
+with a review field (``review_fields``, default ``AI_FIELDS``) whom OpenAlex places at
+UChicago, with enough UChicago works and one dated in the last ``REVIEW_MONTHS`` months, who
+fails only the h-index floor (a new assistant professor looks like this, and so does a strong
+student). They carry ``NEEDS_REVIEW`` and ``review_queue`` lists the top ``REVIEW_CAP`` of them
+as "needs a check" rows for the coverage panel (adding a confirmed person to a roster brings
+them in). Everyone hidden is written to ``data/openalex_unmatched.json``
+(``save_unmatched``) so a later run or the user can recover them. User state wins over the
+check: a hidden person the user tracks (star, status, note, dates, follow-up;
+``tracked_ids``) stays visible as "tracked", labelled unverified. A not-for-me alone never
+keeps anyone. If the tracking file cannot be read, nobody is hidden that run: everyone who
+would be is kept as "kept", labelled unverified, with a warning. If OpenAlex could not say
+where an author works this run (a failed lookup), last run's verdict for that id is reused.
 """
 
 import json
@@ -175,9 +175,12 @@ def _moved(item: Opportunity, latest: Mapping[str, str], config: FacultyCheck, t
     return (today - newest).days > config.moved_after_months * 30.44
 
 
-def _review(item: Opportunity, latest: Mapping[str, str], today: date) -> bool:
-    """An AI/ML author whose latest UChicago-affiliated work is dated within ``REVIEW_MONTHS``."""
-    if not AI_FIELDS & {f.casefold() for f in item.fields}:
+def _review(
+    item: Opportunity, latest: Mapping[str, str], today: date, fields: Collection[str]
+) -> bool:
+    """An author in one of ``fields`` (compared case-blind) whose latest UChicago-affiliated
+    work is dated within ``REVIEW_MONTHS``."""
+    if not {f.casefold() for f in fields} & {f.casefold() for f in item.fields}:
         return False
     dates = [latest[u] for u in author_urls(item) if u in latest]
     try:
@@ -223,6 +226,7 @@ def check_people(
     tracked: Collection[str] | None,
     previous: Mapping[str, str | None],
     today: date,
+    review_fields: Collection[str] = AI_FIELDS,
 ) -> tuple[list[Opportunity], list[Hidden]]:
     """Run the faculty check (module docstring) over this run's items.
 
@@ -232,7 +236,9 @@ def check_people(
     institutions per author URL (``author_institutions``; a missing URL is unknown);
     ``previous``: last run's ``faculty_check`` per id, reused when the lookup failed;
     ``tracked``: ids the user tracks (``tracked_ids``; None when the tracking file could not
-    be read: nobody is hidden, see ``KEPT``).
+    be read: nobody is hidden, see ``KEPT``); ``review_fields``: the OpenAlex topics whose
+    low-h authors go to review (``NEEDS_REVIEW``) instead of a silent hide; default
+    ``AI_FIELDS``, meant to come from the user's config so new interests are covered.
     """
     out = list(items)
     latest = author_latest or {}
@@ -271,7 +277,8 @@ def check_people(
         elif last and enough:
             reason = HIDDEN_UNVERIFIED
         elif last and works >= config.min_uchicago_works:
-            reason = NEEDS_REVIEW if _review(item, latest, today) else LOW_H_INDEX
+            review = _review(item, latest, today, review_fields)
+            reason = NEEDS_REVIEW if review else LOW_H_INDEX
         else:
             reason = NOT_VERIFIED
         if check is None:

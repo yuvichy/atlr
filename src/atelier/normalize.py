@@ -516,9 +516,28 @@ def apply_placeholders(items: list[Opportunity], today: date) -> list[Opportunit
     ]
 
 
+# Explicit wording that a program's applications are closed ("Autumn 2027 applications closed
+# 19 Oct 2026", "no longer accepting applications", "closed on 1 December"); "close on <date>"
+# (a deadline) and "closed on Fridays"-style office hours are not it.
+_CLOSED = re.compile(
+    r"\b(?:applications?|registrations?|submissions?|nominations?|window)\s+"
+    r"(?:(?:is|are|has|have)\s+(?:now\s+)?(?:been\s+)?)?closed\b"
+    r"|\bno\s+longer\s+accepting\b",
+    re.IGNORECASE,
+)
+
+
+def is_closed(item: Opportunity) -> bool:
+    """Whether the item's description or evidence says in so many words that applications
+    are closed (``_CLOSED``)."""
+    return any(_CLOSED.search(t) for t in (item.description, item.evidence_quote) if t)
+
+
 def _status_for(item: Opportunity, today: date) -> Status:
     if item.status == Status.DISMISSED:
         return Status.DISMISSED
+    if item.type is not OppType.LAB and item.deadline_kind != DeadlineKind.REAL and is_closed(item):
+        return Status.PAST  # stated closed, and no confirmed date says otherwise
     if item.deadline_kind == DeadlineKind.PLACEHOLDER:
         return Status.ACTIVE
     if item.deadline is not None and item.deadline < today:
@@ -527,5 +546,6 @@ def _status_for(item: Opportunity, today: date) -> Status:
 
 
 def apply_status(items: list[Opportunity], today: date) -> list[Opportunity]:
-    """Recompute status: past only for dated, non-placeholder, elapsed items."""
+    """Recompute status: past for dated, non-placeholder, elapsed items, and for items stated
+    closed (``is_closed``) without a confirmed date."""
     return [replace(item, status=_status_for(item, today)) for item in items]

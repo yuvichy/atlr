@@ -24,7 +24,7 @@ Matching uses the search index's normalisation and plural forms, over the item's
 
 import re
 import tomllib
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any
@@ -53,6 +53,9 @@ class FitConfig:
     exclusions: tuple[str, ...] = ()
     broad: tuple[str, ...] = ()
     search_tag_support: int = 0
+    # ``[fit.threads]``: (interest label, weight 0-1) in file order; empty means "the interests'
+    # own order" (see ``thread_weights``)
+    threads: tuple[tuple[str, float], ...] = ()
 
 
 def _strings(value: object, what: str) -> tuple[str, ...]:
@@ -102,7 +105,32 @@ def load_fit(path: Path) -> FitConfig:
     support = fit.get("search_tag_support", 0)
     if isinstance(support, bool) or not isinstance(support, int) or not 0 <= support <= MAX_SUPPORT:
         raise ValueError(f"fit: search_tag_support must be a whole number from 0 to {MAX_SUPPORT}")
-    return FitConfig(enabled, tuple(interests), exclusions, broad, support)
+    threads = _threads(fit.get("threads", {}), [i.label for i in interests])
+    return FitConfig(enabled, tuple(interests), exclusions, broad, support, threads)
+
+
+def _threads(table: object, labels: list[str]) -> tuple[tuple[str, float], ...]:
+    if not isinstance(table, dict):
+        raise ValueError("fit: threads must be a table of interest name = weight")  # noqa: TRY004
+    out = []
+    for label, weight in table.items():
+        if isinstance(weight, bool) or not isinstance(weight, int | float) or not 0 <= weight <= 1:
+            raise ValueError(f"fit: threads.{label} must be a number from 0 to 1")
+        if label in labels:  # one naming a removed interest is ignored (the You page removes)
+            out.append((str(label), float(weight)))
+    return tuple(out)
+
+
+def thread_weights(config: FitConfig) -> dict[str, float]:
+    """How much each interest ("thread") counts when ordering people of equal fit, 0 to 1. With
+    no ``[fit.threads]`` table the interests' own order in the file decides: the first weighs
+    1, each next one a step less, the last ``1 / n``. With a table, its weights are used and an
+    interest it leaves out weighs 0. The evidence rater names each person's thread."""
+    if config.threads:
+        given = dict(config.threads)
+        return {**given, **{i.label: 0.0 for i in config.interests if i.label not in given}}
+    n = len(config.interests)
+    return {i.label: round(1 - k / n, 4) for k, i in enumerate(config.interests)}
 
 
 STRONG = ("tag", "one_liner", "title", "department")
@@ -219,4 +247,34 @@ def config_json(config: FitConfig) -> dict[str, Any]:
         "exclusions": list(config.exclusions),
         "broad": list(config.broad),
         "search_tag_support": config.search_tag_support,
+        "threads": [{"name": k, "weight": w} for k, w in thread_weights(config).items()],
     }
+
+
+# -- the tier from an evidence rating ------------------------------------------------------------
+
+AI_STUDY_ROLES = ("builds_ai", "studies_ai")
+
+
+def evidence_tier(evidence: Mapping[str, Any] | None) -> tuple[str, str] | None:
+    """``(tier, reason)`` from an evidence rating (``atelier me evidence``), None without a fit.
+    Fit 4-5 is core, 3 maybe, 1-2 off-topic; a person who builds or studies AI moves up one
+    tier (machine learning itself is one of the student's threads, so an ML researcher rated
+    3 is core and one rated 2 is maybe). The keyword tier is only the fallback: it calls a
+    robotic surgeon core on the word "robotic" and an ML professor maybe."""
+    fit = (evidence or {}).get("fit")
+    if isinstance(fit, bool) or not isinstance(fit, int):
+        return None
+    step = 1 if (evidence or {}).get("ai_role") in AI_STUDY_ROLES else 0
+    level = min(fit + step, 5)
+    tier = "core" if level >= 4 else "maybe" if level == 3 else "off-topic"
+    return tier, f"AI rating: fit {fit} of 5"
+
+
+def add_evidence_tier(items: Iterable[dict[str, Any]]) -> None:
+    """Set each site item's ``fit_tier`` and ``fit_why`` from its ``evidence`` when that has a
+    fit; items without one keep the keyword tier."""
+    for item in items:
+        found = evidence_tier(item.get("evidence"))
+        if found is not None:
+            item["fit_tier"], item["fit_why"] = found

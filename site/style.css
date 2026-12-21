@@ -954,3 +954,12 @@ td.ug, th.h-ug { padding-left: 8px; padding-right: 0; white-space: nowrap; }
 .wk-label { color: var(--ink-3); flex: none; }
 .wk-items { display: flex; flex-wrap: wrap; gap: 0 18px; min-width: 0; }
 .wk-missed .wk-item { color: var(--ink-3); }
+
+/* v19 Opportunities: "open" to a first-year, "5 open" … "1 no"; 5 is good news (green), "?" dim */
+td.open { color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+td.open.good { color: var(--green); }
+td.open.dim { color: var(--ink-3); }
+.d-p.good { color: var(--green); }
+/* v19 Funded: the perk chips are words like the who-can-apply tags; travel leads */
+td.perks { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
+td.perks .perk:first-child { color: var(--ink); }

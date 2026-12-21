@@ -456,6 +456,9 @@ class Env:
     """The web-enabled model call (WebFetch only, scoped per call to the item's host through its
     ``allowed`` option) that ``atelier confirm`` uses for pages atlr cannot read itself
     (``atelier.web_fallback``); None: off."""
+    model: str | None = None
+    """The model behind ``runner`` (``local/models.toml``), part of each one-liner's key so a
+    new model writes every line again once; None: unnamed (dry runs, tests)."""
 
 
 # ---- AI runner guard -------------------------------------------------------------------------
@@ -1926,6 +1929,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             before,
             budget=ONE_LINER_BUDGET if run.ai.available else 0,
             warnings=run.warnings,
+            model=run.env.model,
         ),
         (profiled, before),
         run.failed,
@@ -2207,7 +2211,9 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
     profiled, before = items, cache
     (items, cache), _ = _guard(
         "One-liners",
-        lambda: write_one_liners(ai, profiled, before, budget=ONE_LINER_BUDGET, warnings=warnings),
+        lambda: write_one_liners(
+            ai, profiled, before, budget=ONE_LINER_BUDGET, warnings=warnings, model=env.model
+        ),
         (profiled, before),
         failed,
         warnings,
@@ -2281,7 +2287,13 @@ def run_one_liners(
             break
         part = labs[start : start + chunk]
         _, new = write_one_liners(
-            ai, part, cache, budget=chunk, thin_min_works=thin_min_works, warnings=warnings
+            ai,
+            part,
+            cache,
+            budget=chunk,
+            thin_min_works=thin_min_works,
+            warnings=warnings,
+            model=env.model,
         )
         changed = {pid: p for pid, p in new.items() if cache.get(pid) != p}
         loaded = cache

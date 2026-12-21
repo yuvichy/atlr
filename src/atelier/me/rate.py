@@ -3,7 +3,8 @@ one-line why, from the user's approved profile and ``fit.toml`` interests (never
 resume), by a pool of parallel ``claude`` calls over chunks of ``CHUNK`` people.
 
 * Ratings only order and annotate; nobody is hidden.
-* A person is rated again only when their data or the profile changed (``person_key``).
+* A person is rated again only when their data or the profile changed (``person_key``), or
+  their rating was written by another model.
 * A named model rates everyone (the default, ``local/models.toml`` ``rate``: the top model).
 * ``auto`` mode calibrates first, a cost saver: the reference model (``rate``) and a cheaper
   candidate (``rate_candidate``) rate the same sample; the candidate is used for the rest only
@@ -287,7 +288,15 @@ def run_rating(
     (``candidate`` calibrated against ``reference``)."""
     pkey = profile_key(profile, fit)
     saved = store.load()
-    todo = [p for p in people if saved["ratings"].get(p.id, {}).get("key") != person_key(p, pkey)]
+    # A rating by another model counts as stale (rated again once); auto accepts either model
+    # of the pair, since its calibration may pick either.
+    models = {reference, candidate} if mode == "auto" else {mode}
+
+    def fresh(p: Person) -> bool:
+        entry = saved["ratings"].get(p.id, {})
+        return entry.get("key") == person_key(p, pkey) and entry.get("model") in models
+
+    todo = [p for p in people if not fresh(p)]
     if limit is not None:
         todo = todo[:limit]
     report = Report()

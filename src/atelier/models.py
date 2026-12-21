@@ -176,7 +176,7 @@ class LabProfile:
     of the current candidate set and ``digest_checked`` is younger than the profile max-age.
     ``one_liner`` is the AI-written line (at most 80 characters, no name, role, obvious opener
     or restated field) saying what the person is working on now, valid while ``one_liner_key``
-    equals the hash of its inputs (``atelier.enrich.one_liner``); an empty or refused line is
+    equals the hash of its inputs and model (``atelier.enrich.one_liner``); an empty or refused line is
     kept as None with its key (the site then shows no line)."""
 
     lab_url: str | None

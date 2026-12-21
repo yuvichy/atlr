@@ -279,9 +279,10 @@ def _names_the_person(text: str, parts: set[str]) -> bool:
     return False
 
 
-def one_liner_key(item: Opportunity, profile: LabProfile) -> str:
+def one_liner_key(item: Opportunity, profile: LabProfile, model: str | None = None) -> str:
     """Stable hash of what the line is written from (the person's name, summary, lab-page
-    words and recent works) and of the rules it is checked by."""
+    words and recent works), of the rules it is checked by and of the ``model`` that writes it
+    (so a new model writes every line again once; None, an unnamed model, leaves it out)."""
     parts: list[object] = [
         item.contact_name or item.title,
         profile.summary,
@@ -293,6 +294,8 @@ def one_liner_key(item: Opportunity, profile: LabProfile) -> str:
     works = sorted({" ".join(w.casefold().split()) for w in item.recent_works} - {""})
     if works:
         parts.append(works)
+    if model is not None:
+        parts.append({"model": model})
     body = json.dumps(parts, ensure_ascii=False)
     return hashlib.sha256(body.encode()).hexdigest()[:16]
 
@@ -476,10 +479,12 @@ def write_one_liners(
     batch_size: int = DEFAULT_BATCH,
     thin_min_works: int = 0,
     warnings: list[str],
+    model: str | None = None,
 ) -> tuple[list[Opportunity], ProfileCache]:
     """Write missing or outdated one-liners for profiled LAB items with a summary; return the
     items (same order, each profiled one carrying its updated cached profile) and the cache.
-    Call after ``profile_people``; ``budget`` 0 only re-attaches what is cached."""
+    Call after ``profile_people``; ``budget`` 0 only re-attaches what is cached. ``model``
+    names the model behind ``runner``; it is part of each line's key."""
     if batch_size < 1:
         raise ValueError("batch_size must be at least 1")
     cache = dict(cache)
@@ -495,7 +500,7 @@ def write_one_liners(
                 continue
             cached = cached or _stub(item)
         seen.add(item.id)
-        key = one_liner_key(item, cached)
+        key = one_liner_key(item, cached, model)
         if cached.one_liner_key != key:
             due.append((item, cached, key))
     due.sort(key=lambda d: (-d[0].score, d[0].id))

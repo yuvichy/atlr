@@ -186,6 +186,7 @@ def real_env(args: argparse.Namespace) -> Env:
         browser=_browser(args, root),
         fresh_client=page_client,
         web_runner=web_runner,
+        model=getattr(args, "model", None),
     )
 
 

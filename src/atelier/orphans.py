@@ -7,8 +7,9 @@ record over (``site/app.js``, "re-keyed items"). Runs before that was true lost 
 saved record matched nothing and the Status page listed it as an orphan.
 
 ``repair_tracking_orphans`` finds those records and, when exactly one current item is
-unambiguously the same person (a shared page URL, else the same name and a shared work; for
-programs a shared URL or the same title, never across dates: see ``_place``), adds the old id to that item's ``merged_ids``. The old record's identity comes
+unambiguously the same person (a shared page URL and the same name or OpenAlex author, else
+the same name and a shared work; for programs a URL of theirs alone or the same title, only on
+the same date: see ``_place``), adds the old id to that item's ``merged_ids``. The old record's identity comes
 from earlier state files kept in ``local/backups`` (read only when an orphan exists). The
 tracking file itself is never written here: ``atelier serve`` owns it, and the page moves the
 record on its next load. An orphan nobody can place stays an orphan (the page lists it).
@@ -127,11 +128,24 @@ def _profiles(urls: Iterable[str], listed: set[str]) -> set[str]:
     return found - listed
 
 
+MIN_WORK_WORDS = 4  # a shorter title ("Editorial", "Erratum") is shared by many people
+
+
+def _work(title: str) -> str | None:
+    words = title.casefold().split()
+    return " ".join(words) if len(words) >= MIN_WORK_WORDS else None
+
+
 def _same_person_evidence(old: dict[str, Any], item: Opportunity) -> bool:
-    """A shared work title (as ``faculty._related``): two people of one name are told apart by
-    what they wrote. Shared fields are no evidence: most people in an area share them."""
-    works = {" ".join(w.casefold().split()) for w in _strs(old.get("recent_works"))}
-    return bool(works & {" ".join(w.casefold().split()) for w in item.recent_works})
+    """A shared work title of at least ``MIN_WORK_WORDS`` words (as ``faculty._related``): two
+    people of one name are told apart by what they wrote. Shared fields are no evidence: most
+    people in an area share them."""
+    works = {w for w in map(_work, _strs(old.get("recent_works"))) if w}
+    return bool(works & set(map(_work, item.recent_works)))
+
+
+def _authors(keys: set[str]) -> set[str]:
+    return {k for k in keys if OPENALEX_HOST in urlsplit(k.split(":", 1)[1]).netloc}
 
 
 def _place_person(
@@ -141,19 +155,31 @@ def _place_person(
     urls = _strs(old.get("source_urls"))
     mine = _profiles(urls, listed)
     keys = _keys(True, urls, skip)
+    name = normalized_name(str(old.get("title", "")))
     labs = [n for n, i in enumerate(items) if i.type is OppType.LAB]
+
+    def clash(at: int) -> bool:
+        """Two OpenAlex authors, or a profile of the old record the candidate lacks."""
+        theirs = _keys(True, items[at].source_urls, skip)
+        a, b = _authors(keys), _authors(theirs)
+        return bool(a and b and not a & b) or bool(mine - _profiles(items[at].source_urls, listed))
+
     by_url = [n for n in labs if keys & _keys(True, items[n].source_urls, skip)]
     if by_url:
-        at = by_url[0] if len(by_url) == 1 else None
-        # a profile of the old record that the candidate lacks: two different people
-        return None if at is None or mine - _profiles(items[at].source_urls, listed) else at
+        if len(by_url) != 1:
+            return None
+        at = by_url[0]
+        shared = keys & _keys(True, items[at].source_urls, skip)
+        # a shared page alone may be a lab or department page: the same name, or the same
+        # OpenAlex author, must say it is the same person
+        named = bool(name) and normalized_name(items[at].title) == name
+        return at if (named or _authors(shared)) and not clash(at) else None
     if mine:  # it had a directory profile of its own: only that can place it
         return None
-    name = normalized_name(str(old.get("title", "")))
     if not name or " " not in name:
         return None
     by_name = [n for n in labs if normalized_name(items[n].title) == name]
-    if len(by_name) != 1:
+    if len(by_name) != 1 or clash(by_name[0]):
         return None
     return by_name[0] if _same_person_evidence(old, items[by_name[0]]) else None
 
@@ -177,16 +203,15 @@ def _place_program(
         return None  # a passed date: the next occurrence or cycle is another item
     if kind == OppType.EVENT.value and when is None:
         return None  # an undated event cannot be told from the next in its series
-    # never across differing dates (as ``state._compatible``): another occurrence or cycle
-    same = [
-        n
-        for n, i in enumerate(items)
-        if i.type.value == kind and (when is None or i.deadline == when)
-    ]
+    # never across differing dates, nor an undated record onto a dated one: another
+    # occurrence or cycle (an old "applied" must not land on a live new cycle)
+    same = [n for n, i in enumerate(items) if i.type.value == kind and i.deadline == when]
     keys = _keys(False, _strs(old.get("source_urls")), skip)
-    by_url = [n for n in same if keys & _keys(False, items[n].source_urls, skip)]
-    if by_url:
-        return by_url[0] if len(by_url) == 1 else None
+    # a URL on any other current item (a series or listing page) identifies nothing, and an
+    # event goes by its title only: one series page carries many talks on one date
+    by_url = [n for n, i in enumerate(items) if keys & _keys(False, i.source_urls, skip)]
+    if by_url and kind != OppType.EVENT.value:
+        return by_url[0] if len(by_url) == 1 and by_url[0] in same else None
     title = title_key(str(old.get("title", "")))
     if title is None:
         return None
@@ -205,11 +230,12 @@ def _place(
 ) -> int | None:
     """Index of the one current item that is the person (or program) ``old`` described, or
     None. People: a shared source URL (``state.identity_keys``, listing pages and contact URLs
-    left out) unless the old record has a directory profile the candidate lacks; only an old
-    record with no directory profile of its own falls back to the same name, and then only with
-    a shared work. Programs: never one whose date has passed, never across differing dates, and
-    never an undated event; then a shared URL, else the same title (``title_key``) and the same
-    date or organisation."""
+    left out) with the same name or the same OpenAlex author; never two different OpenAlex
+    authors or an old directory profile the candidate lacks; only an old record with no
+    directory profile of its own falls back to the same name, and then only with a shared work
+    of ``MIN_WORK_WORDS`` words. Programs: never one whose date has passed, only the same date
+    (or both undated), never an undated event; then a URL no other current item has (not for
+    events), else the same title (``title_key``) and the same date or organisation."""
     if old.get("type") == OppType.LAB.value:
         return _place_person(old, items, skip)
     return _place_program(old, items, skip, today)
@@ -223,9 +249,11 @@ def repair_orphans(
     *,
     today: date,
 ) -> tuple[list[Opportunity], dict[str, str]]:
-    """``items`` with each placeable orphan id added (first, so it survives the cap) to its
-    item's ``merged_ids``, and the ``{orphan id: item id}`` map of what was placed. ``skip``:
-    listing-page keys that identify nobody (``pipeline._listing_urls``)."""
+    """``items`` with each placeable orphan id added (first: newest) to its item's
+    ``merged_ids`` while there is room under ``MAX_FORMER_IDS`` (an existing merged id is never
+    pushed out: it would become the next run's orphan), and the ``{orphan id: item id}`` map of
+    what was placed. ``skip``: listing-page keys that identify nobody
+    (``pipeline._listing_urls``)."""
     add: dict[int, list[str]] = defaultdict(list)
     for old_id in orphans:
         old = history.get(old_id)
@@ -238,9 +266,12 @@ def repair_orphans(
     out = list(items)
     fixed: dict[str, str] = {}
     for at, ids in add.items():
-        merged = tuple(dict.fromkeys((*ids, *out[at].merged_ids)))[:MAX_FORMER_IDS]
-        out[at] = replace(out[at], merged_ids=merged)
-        fixed.update({i: out[at].id for i in ids if i in merged})
+        have = out[at].merged_ids
+        room = max(MAX_FORMER_IDS - len(have), 0)
+        new = [i for i in dict.fromkeys(ids) if i not in have][:room]
+        if new:
+            out[at] = replace(out[at], merged_ids=(*new, *have))
+            fixed.update(dict.fromkeys(new, out[at].id))
     return out, fixed
 
 

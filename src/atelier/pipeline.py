@@ -476,6 +476,14 @@ def _one_liner_ai(env: "Env", ai: "GuardedRunner") -> "GuardedRunner":
     return GuardedRunner(env.one_liner_runner)
 
 
+def _carry_trip(lines: "GuardedRunner", ai: "GuardedRunner") -> None:
+    """Trip ``ai`` when the separate one-liner guard ``lines`` tripped (claude hung, signed
+    out or at its limit during the one-liners), so the AI steps after them send no more
+    failing calls and the warning names the reason."""
+    if lines is not ai and lines.enabled and not lines.available:
+        ai.reason = lines.reason
+
+
 class GuardedRunner:
     """Wraps the AI runner. After ``MAX_CONSECUTIVE_AI_FAILURES`` failures in a row, or a
     missing ``claude`` binary, the AI step is unavailable for the rest of the run: every further
@@ -1478,8 +1486,8 @@ def _ai_unavailable(run: _Run) -> None:
         return
     run.warnings.append(
         f"{AI_UNAVAILABLE} ({run.ai.reason}); the AI steps after that point (of listserv "
-        "extraction, discovery, profiles and digest) were skipped for the rest of this run. "
-        "Check that `claude` is installed and signed in."
+        "extraction, discovery, profiles, one-liners and digest) were skipped for the rest of "
+        "this run. Check that `claude` is installed and signed in."
     )
 
 
@@ -1949,6 +1957,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         run.failed,
         run.warnings,
     )
+    _carry_trip(lines_ai, run.ai)
     cache = _enrich(run, cache, profile_budget)
     _contacts(run)
     _dedupe_people(run, previous, last=True)
@@ -2223,10 +2232,11 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
     env.log("one-liners")
     failed: list[str] = []
     profiled, before = items, cache
+    lines_ai = _one_liner_ai(env, ai)
     (items, cache), _ = _guard(
         "One-liners",
         lambda: write_one_liners(
-            _one_liner_ai(env, ai),
+            lines_ai,
             profiled,
             before,
             budget=ONE_LINER_BUDGET,
@@ -2238,6 +2248,7 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
         failed,
         warnings,
     )
+    _carry_trip(lines_ai, ai)
     env.log("enrich: digest")
     items, cache = digest_people(
         ai,
@@ -2341,6 +2352,7 @@ def run_one_liners(
                         one_liner=mine.one_liner,
                         one_liner_key=mine.one_liner_key,
                         one_liner_model=mine.one_liner_model,
+                        one_liner_tried=mine.one_liner_tried,
                     )
                 )
             disk.update(merged)

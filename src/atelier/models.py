@@ -199,6 +199,9 @@ class LabProfile:
     one_liner: str | None = None
     one_liner_key: str | None = None
     one_liner_model: str | None = None  # the model that wrote ``one_liner`` (None: unrecorded)
+    # The model last asked for this line, even when its empty answer kept the old line: a
+    # model that has had its try is not asked again until the input changes (None: unrecorded).
+    one_liner_tried: str | None = None
 
 
 LAB_SIGNALS = (

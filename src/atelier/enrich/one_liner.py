@@ -486,7 +486,9 @@ def write_one_liners(
     Call after ``profile_people``; ``budget`` 0 only re-attaches what is cached. ``model``
     names the model behind ``runner`` and is saved with each line; a line by another model
     (aliases count as their ids; a line saved before models were recorded counts as another)
-    is written again, once. None (an unnamed model) ignores the recorded model."""
+    is written again, once: a model whose empty answer kept the old line is not asked again
+    (``one_liner_tried``) until the input changes. None (an unnamed model) ignores the
+    recorded model."""
     want = canonical_model(model) if model is not None else None
     if batch_size < 1:
         raise ValueError("batch_size must be at least 1")
@@ -507,7 +509,10 @@ def write_one_liners(
         key = one_liner_key(item, cached)
         if cached.one_liner_key != key:
             due.append((item, cached, key))
-        elif want is not None and canonical_model(str(cached.one_liner_model)) != want:
+        elif want is not None and want not in {
+            canonical_model(str(cached.one_liner_model)),
+            canonical_model(str(cached.one_liner_tried)),
+        }:
             due.append((item, cached, key))
             redo += 1
     if redo:
@@ -538,14 +543,19 @@ def write_one_liners(
         batch = [(i, p) for i, p, _ in chosen[start : start + batch_size]]
         found = _batch(runner, batch, start // batch_size + 1, warnings)
         for pid, line in found.items():
-            # A kept old line keeps the model that wrote it, so it is redone next run.
+            # A kept old line keeps the model that wrote it; ``one_liner_tried`` records that
+            # this model had its try, so it is not sent again every run.
             wrote = model
             if line is None:
                 line = olds.get(pid)
                 if line is not None:
                     wrote = cache[pid].one_liner_model
             cache[pid] = replace(
-                cache[pid], one_liner=line, one_liner_key=keys[pid], one_liner_model=wrote
+                cache[pid],
+                one_liner=line,
+                one_liner_key=keys[pid],
+                one_liner_model=wrote,
+                one_liner_tried=model,
             )
     out = [
         replace(i, profile=cache[i.id])

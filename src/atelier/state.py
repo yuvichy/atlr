@@ -219,6 +219,7 @@ _OPTIONAL_PROFILE_FIELDS = frozenset(
         "one_liner",
         "one_liner_key",
         "one_liner_model",
+        "one_liner_tried",
     }
 )
 _PROFILE_TEXT_FIELDS = (
@@ -235,6 +236,7 @@ _PROFILE_TEXT_FIELDS = (
     "one_liner",
     "one_liner_key",
     "one_liner_model",
+    "one_liner_tried",
 )
 
 

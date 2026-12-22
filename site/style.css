@@ -38,7 +38,7 @@
   --shadow-2: rgba(40, 36, 30, 0.12); /* under a dialog */
   --row-h: 32px;
   --ring: var(--ink-2); /* the keyboard focus ring: 8.9:1 on white, 7.0 on the cell fill; dark 9.5 / 7.2 */
-  --side-w: 184px;     /*  the page sidebar (v8c) */
+  --side-w: 224px;     /*  the page sidebar (v8c; P7, DESIGN.md 39: 184 → 224 so Due soon reads) */
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
 }
@@ -58,7 +58,8 @@ body { --cursor-fill: var(--focus); --cursor-line: none; --cursor-mark: inset 0 
   body { --cursor-fill: var(--cursor-strong); }
 }
 /* dim and signal text steps one shade toward the ink under the cursor, so it stays at AA on the fill */
-.cursor-scope, .grid tr.sel, .tab:focus-visible, .due-row:focus-visible, .jump-opt[aria-selected="true"], .opt:focus, .st-col .st-row:focus, .page-list .row.sel {
+.cursor-scope, .grid tr.sel, .tab:focus-visible, .due-row:focus-visible, .jump-opt[aria-selected="true"], .opt:focus, .st-col .st-row:focus, .page-list .row.sel,
+.detail :is(a[href], button):focus-visible, .d-more > summary:focus-visible > .d-more-t {
   --ink-3: var(--on-cursor-ink-3); --red: var(--on-cursor-red); --green: var(--on-cursor-green); --yellow: var(--on-cursor-yellow);
 }
 
@@ -209,18 +210,23 @@ html.in-mac-app .side-head { padding-top: 34px; }
   display: flex; align-items: center; gap: 1ch; width: 100%; height: 26px; padding: 0 10px 0 14px;
   border: 0; background: none; cursor: pointer; font-size: 12px; text-align: left; white-space: nowrap;
 }
-/* v19: a long title takes a second line before its ellipsis (26px one line, 42px two); app.js
-   adds rows while they fit, so the column still shows only whole rows */
-.due-row { height: auto; min-height: 26px; align-items: flex-start; padding-top: 5px; padding-bottom: 5px; line-height: 16px; white-space: normal; }
+/* v19: a long title wraps before its ellipsis, and app.js adds rows while they fit, so the
+   column still shows only whole rows. P7 (DESIGN.md 39): the title is 13px, the page names' size,
+   on a 17px line (27px one line, 44px two, 61px three), and wraps up to three lines (about 20
+   characters a line in 224px: two lines still cut 4 or 5 of the week's real titles); the 12px
+   when sits on its first baseline. */
+.due-row { height: auto; min-height: 26px; align-items: baseline; padding-top: 5px; padding-bottom: 5px; line-height: 16px; white-space: normal; }
 .due-row { color: var(--ink-2); }
-.due-more { color: var(--ink-3); }
+.due-more { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
 .due-when { flex: 0 0 5ch; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .due-when.urgent { color: var(--red); }
-.due-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.due-title { flex: 1 1 auto; min-width: 0; font-size: 13px; line-height: 17px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
 .due-row:focus-visible, .due-more:focus-visible { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); color: var(--ink); }
 /* v18 QA: the "Closing this week" label under Due soon keeps the 26px row (app.js counts whole
-   rows) but sets its words on the row's foot, so it reads as a new group, not one more row */
-.due-sub { display: flex; align-items: flex-end; line-height: 1; padding-bottom: 5px; box-sizing: border-box; }
+   rows) but sets its words on the row's foot, so it reads as a new group, not one more row.
+   P7: 10px more above it than between two rows, so Due soon (yours) and Closing this week (the
+   rest) read as two lists: space only, the same words, no rule and no colour. */
+.due-sub { display: flex; align-items: flex-end; line-height: 1; padding-bottom: 5px; box-sizing: border-box; margin-top: 10px; }
 .due-empty { margin: 0; padding: 0 14px; line-height: 26px; font-size: 12px; color: var(--ink-3); }
 /* 29px is the key line's height, so the sidebar's foot rule meets the key line's rule. v17: the
    data's date (or the refresh health) and "?" share it, one line that never wraps. */
@@ -239,15 +245,24 @@ html.in-mac-app .side-head { padding-top: 34px; }
 /* v17: the tab row of People and To do, the page's title there (the toolbar's title steps aside).
    The tab you are on is ink with a 2px ink underline; the others ink-3 (5.7:1). Nothing on hover. */
 .subtabs { display: flex; align-items: stretch; gap: 0 22px; height: 34px; border-bottom: 1px solid var(--rule-soft); }
+/* P6 QA: the tabs sit in a list of their own (a tablist holds only tabs); it lays them out as the
+   row did and never shrinks, so the right-hand group beside it gives way first */
+.subtab-list { display: flex; align-items: stretch; gap: 0 22px; flex: 0 0 auto; }
 .subtab { display: inline-flex; align-items: center; gap: 1ch; padding: 0 2px; border: 0; background: none; color: var(--ink-3); cursor: pointer; white-space: nowrap; box-shadow: inset 0 -2px 0 transparent; }
 .subtab.active { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
 .subtab-n { font-size: 12px; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .subtab-n:empty { display: none; }
 .subtab:focus-visible { outline-offset: -2px; }
 .top { padding: 0 16px; border-bottom: 1px solid var(--rule); flex: 0 0 auto; }
-.disk-note { color: var(--red); }
+/* P6 (DESIGN.md 38): the header never scrolls. A long "not saved" note gives way with "…" (never
+   below "! not saved"; the whole note is its aria-description) before ⋯ could leave the screen;
+   the rest of the right-hand group keeps its width. QA: nowrap on the group itself, since on a
+   page with tabs it sits in .subtabs, which (unlike .toolbar) does not set it; without it the note
+   wrapped to three lines, above the screen and over the toolbar, instead of ending in "…". */
+.disk-note { color: var(--red); flex: 0 1 auto; min-width: 11ch; overflow: hidden; text-overflow: ellipsis; }
 .toolbar { display: flex; align-items: center; gap: 0 24px; height: 40px; white-space: nowrap; min-width: 0; }
-.bar-right { margin-left: auto; display: inline-flex; align-items: center; gap: 2ch; flex: 0 0 auto; }
+.bar-right { margin-left: auto; display: inline-flex; align-items: center; gap: 2ch; flex: 0 1 auto; min-width: 0; white-space: nowrap; }
+.bar-right > :not(.disk-note) { flex: 0 0 auto; }
 /* v19 QA: To do and Applications have no toolbar row: its one control ("⋯") ends the tab row and
    the row folds to nothing (the sr-only title stays in it for screen readers) */
 .toolbar.slim { height: 0; overflow: hidden; }
@@ -284,13 +299,18 @@ html.in-mac-app .side-head { padding-top: 34px; }
 #jump-input::placeholder { color: var(--ink-3); }
 #jump-input:focus { box-shadow: none; outline-offset: -2px; }
 .jump-list { max-height: 50vh; overflow: auto; padding: 4px 0; }
+/* two columns that share the line: the note is whole whenever name and note fit side by side.
+   When they don't, a grid hands the room out equally, so the shorter of the two stays whole
+   ("program" beside a long title, a short name beside a long note) and the longer gives way,
+   never below half the line; the name's column takes what is left (QA P10). */
 .jump-opt {
-  display: flex; align-items: baseline; gap: 2ch; height: var(--row-h); padding: 0 16px;
+  display: grid; grid-template-columns: minmax(0, auto) minmax(0, max-content); align-items: baseline;
+  column-gap: 2ch; height: var(--row-h); padding: 0 16px;
   line-height: var(--row-h); cursor: pointer; white-space: nowrap;
 }
 .jump-opt[aria-selected="true"] { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); }
-.jump-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
-.jump-kind { flex: 0 0 auto; color: var(--ink-3); font-size: 12px; }
+.jump-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.jump-kind { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); font-size: 12px; }
 .jump-none { padding: 6px 16px; color: var(--ink-3); }
 .jump-foot { margin: 0; padding: 6px 16px 8px; border-top: 1px solid var(--rule-soft); font-size: 12px; }
 
@@ -345,6 +365,9 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle;
   scroll-margin-top: 36px;
 }
+/* P9: the first row of a group scrolls clear of the sticky header and its group label too, so the
+   label is never half under the header (36px header + one group row) */
+.grid tr.grp + tr[data-nav] > td { scroll-margin-top: calc(36px + var(--row-h) + 1px); }
 /* v9 (2026-12-20): nothing changes under the mouse. The
    cursor row is only a whisper (--cursor-row); the focused cell below is where you are. */
 .grid tr.sel > td { background: var(--cursor-row); }
@@ -352,8 +375,14 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
 /* v7b: the focused cell is filled edge to edge with --focus, square; a link fills the slot it
    occupies, top to bottom, and keeps its own underline. No ring, no rounding. */
 .grid td.stop[tabindex="0"], .grid a.stop[tabindex="0"] { background: var(--cursor-fill); border-radius: 0; box-shadow: var(--cursor-mark); }
-/* the filled cell is the cursor; no ring on top of it */
-.grid td.stop:focus-visible { outline: none; }
+/* the filled cell is the cursor; no ring on top of it, on a link either: its underline sets it apart */
+.grid td.stop:focus-visible, .grid a.stop:focus-visible { outline: none; }
+/* P3 (DESIGN.md 35): with focus in the sidebar, the toolbar, the panel, a menu or a dialog (the
+   regions that take the keys for themselves, as onKey routes them), the cell you will come back to
+   whispers like its row and keeps only its 2px foot rule; the deep fill is wherever the keys go
+   now, once on screen. Focus on <body> (on load, after a click on blank space) still drives the
+   table, so the cell keeps the fill then. */
+body:has(:is(#pages, .top, #detail, #menu, .overlay, #note-editor):focus-within) .grid :is(td, a).stop[tabindex="0"] { background: var(--cursor-row); }
 .grid td.links a.stop { display: inline-block; line-height: calc(var(--row-h) - 1px); padding: 0 4px; margin: 0 -4px; }
 /* Chosen rows (⇧↑↓, ⇧-click, ⌘-click): the same tint, and the quieter 3px rule down their
    left edge (the cursor row keeps the bright one), so a choice reads as one bracketed block. */
@@ -375,7 +404,7 @@ td.dept[data-mark]::before { content: attr(data-mark) " · "; color: var(--ink-3
 td.dept[data-mark]:empty::before { content: attr(data-mark); }
 td.name[data-mark]::after { content: " " attr(data-mark); color: var(--ink-3); }
 td.dept { color: var(--ink-2); }
-td.otype { color: var(--ink-2); } /* v9: the specific opportunity type, a quiet label */
+td.otype { color: var(--ink); } /* P15: the verb in ink, its noun .dim (v9 had the type word in ink-2) */
 td.dept.mine { font-style: italic; }
 td.research { color: var(--ink-2); }
 td.matches .hit-n { color: var(--ink-3); }
@@ -385,10 +414,29 @@ td.num, th.h-left, th.h-starred { font-variant-numeric: tabular-nums; }
 td.left, th.h-left, td.starred, th.h-starred { text-align: right; }
 td.date .dim, td.date.dim { color: var(--ink-3); }
 td.who .sep, td.program .sep { color: var(--faint); }
-/* an item cell that carries the words of a column left out for being nearly empty: the title gives way, the words stay */
-.grid td.program .pcell { display: flex; min-width: 0; }
-.grid td.program .pt { flex: 0 100 auto; min-width: 14ch; overflow: hidden; text-overflow: ellipsis; }
-.grid td.program .pw { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* an item cell that carries the words of columns left out for being nearly empty (P4): title, then
+   the stage whole, then the rest. The rest starts from nothing (basis 0) and takes only what the
+   title leaves, so it gives way first, all of it, before the title loses a letter. */
+.grid td.program .pcell { display: flex; min-width: 0; align-items: baseline; }
+.grid td.program .pt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.grid td.program .ps { flex: none; }
+.grid td.program .pl { flex: none; white-space: nowrap; } /* the length word (P16): a number keeps its noun */
+.grid td.program .pw { flex: 1 1 0; min-width: 0; container-type: inline-size; }
+/* the tail is one clipped line of pieces that wrap: a tag that does not fit whole goes to the
+   hidden second line, so no tag is ever cut ("× only: 2…" reads as another rule). The zero-width
+   ::before (a zero-width space, so it has the line's height and baseline) holds the first line,
+   so even the first tag drops when it does not fit; the why is
+   prose, kept on that line at most 100% wide, and is the one part cut with an ellipsis. */
+.grid td.program .pwi { display: flex; flex-wrap: wrap; align-items: baseline; height: 1lh; overflow: hidden; min-width: 0; }
+.grid td.program .pwi::before { content: "\200b"; width: 0; font-family: var(--sans); font-size: 13.5px; } /* set as the " · " is, so the line keeps its baseline when every part has dropped */
+.grid td.program .pp { flex: none; white-space: nowrap; }
+.grid td.program .pp.why { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
+/* a tail left less than 8ch shows nothing, not a stub ("· …", "×…"): whole-ish or not at all */
+@container (width < 8ch) { .grid td.program .pwi { visibility: hidden; } }
+/* a flex item drops its leading space: the " · " between the parts keeps both of its spaces, and
+   is set like the why's own " · " (sans, ink-2), so every item cell spaces and colours its parts
+   alike */
+.grid td.program .pcell .sep { white-space: pre; font-family: var(--sans); font-size: 13.5px; color: var(--ink-2); }
 td.who .tag.dim { color: var(--ink-3); }
 .cycle-value { color: var(--ink); }
 .cycle-when { color: var(--ink-3); }
@@ -400,9 +448,17 @@ td.links { text-overflow: clip; }
 .slot-lab { width: 3.4ch; }
 .slot-page { width: 4.4ch; }
 .slot-email { width: 6.4ch; }
-/* the People links are marks (⌂ lab · ↗ page · @ email), the words are the accessible names */
-td.links.glyphs .slot { width: 2.6ch; text-align: center; }
-td.links.glyphs .slot-email { width: 3.4ch; }
+/* the People links are marks (⌂ lab · ↗ page · @ email), the words are the accessible names.
+   P14: each mark sits under the middle of its word in the header's "lab page email" (12px mono:
+   the words' middles are at 1.5, 6 and 11.5 of its ch). The slots are set in that ch, and each
+   pad starts the 13px mark half its width (0.54ch) before the middle; the mark starts its slot
+   (not centred) so a trailing ? * or † never pulls it off its word. Lab 0–3ch, page 3–9ch,
+   email 9–13.25ch: 95.8px, inside the 96px a 112px column holds. */
+td.links.glyphs .slot { box-sizing: border-box; font-size: 12px; text-align: left; }
+td.links.glyphs .slot-lab { width: 3ch; padding-left: 0.96ch; }
+td.links.glyphs .slot-page { width: 6ch; padding-left: 2.46ch; }
+td.links.glyphs .slot-email { width: 4.25ch; padding-left: 1.96ch; }
+td.links.glyphs .cell-link { font-size: 13px; }
 .cell-link { padding: 1px 2px; margin: 0 -2px; }
 
 tr.is-grey > td, tr.is-grey td .good, tr.is-grey td .cycle-value, tr.is-grey td .hit-list,
@@ -445,9 +501,15 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 .d-links .lk-note { margin-left: 0.5ch; }
 .d-more { margin-top: 18px; border-top: 1px solid var(--rule); padding-top: 8px; }
 .d-more > summary { cursor: pointer; color: var(--ink-2); font-size: 12px; list-style: none; padding: 2px 0; }
+/* P3 (DESIGN.md 35): a stop inside the details panel is the cursor like a table cell: the fill and
+   the foot rule, no ring. The More line names what it holds, so it wraps on real data; its fill
+   sits on "▸ More" only (app.js .d-more-t), the way a Status row fills its title, not a band. */
+.detail :is(a[href], button):focus-visible, .d-more > summary:focus-visible > .d-more-t { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); }
+.d-more > summary:focus-visible { outline: none; box-shadow: none; }
+.d-more-t { padding: 2px 6px; margin: -2px -6px; }
 .d-more > summary::-webkit-details-marker { display: none; }
-.d-more > summary::before { content: "▸ "; color: var(--ink-3); }
-.d-more[open] > summary::before { content: "▾ "; }
+.d-more-t::before { content: "▸ "; color: var(--ink-3); }
+.d-more[open] .d-more-t::before { content: "▾ "; }
 .departure .link, .departure a { margin-left: 0.5ch; }
 .quote { color: var(--ink-2); }
 .note-full { white-space: pre-wrap; }
@@ -469,20 +531,32 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
   position: fixed; z-index: 20; width: 44ch; height: 7.5em; padding: 4px 6px; resize: both;
   background: var(--bg); border: 1px solid var(--ink-3); border-radius: 3px; box-shadow: 0 6px 20px var(--shadow);
 }
-.overlay { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: var(--scrim); }
+.overlay { position: fixed; inset: 0; z-index: 30; display: flex; align-items: safe center; justify-content: center; background: var(--scrim); }
 .dialog-box {
   background: var(--bg); border: 1px solid var(--rule); border-radius: 4px; padding: 18px 24px;
   max-width: 100ch; max-height: 88vh; overflow: auto; box-shadow: 0 10px 34px var(--shadow-2);
 }
 .dialog-box h2 { font-size: 13px; margin: 0 0 12px; }
-/* v12: the keys sheet is three columns, so it fits a 900px-tall window without scrolling */
-.help-box { max-width: min(1500px, 97vw); padding: 14px 20px; font-size: 12px; column-count: 3; column-fill: balance; column-gap: 3ch; }
-.help-box h2 { column-span: all; margin: 0 0 8px; }
-.help-box dl { margin: 0 0 6px; }
-.help-box dl > div { display: grid; grid-template-columns: 9ch 1fr; gap: 0 1.2ch; margin: 0 0 2px; break-inside: avoid; }
+/* P2 (DESIGN.md 34): "Pages and keys", one scrolling list grouped by page in sidebar order. Each
+   line is three aligned columns, what it is · its key or way in · a few words; the box never
+   outgrows the window ("safe center" keeps its top on screen), and the title stays put above it. */
+.help-box { width: min(calc(116ch + 40px), 94vw); max-width: none; max-height: calc(100% - 32px); overflow: auto; padding: 0 20px 14px; font-size: 12px; }
+.help-box h2 { position: sticky; top: 0; z-index: 1; margin: 0; padding: 14px 0 6px; background: var(--bg); }
+.help-grp { margin: 0; }
+.help-h { margin: 0; padding: 10px 0 2px; font-size: 12px; font-weight: 400; color: var(--ink-3); border-bottom: 1px solid var(--rule); }
+/* the page you opened it on: the deep fill and the rule only on the heading's words, as on Status.
+   The heading itself drops the ring and the global :focus-visible underline (that ran the whole
+   width), and its dim text steps to --on-cursor-ink-3 to stay at AA on the fill, as in .cursor-scope
+   (that list is P3's; this stays with the sheet's own rules). */
+.help-h:focus, .help-h:focus-visible { outline: none; box-shadow: none; --ink-3: var(--on-cursor-ink-3); }
+.help-h:focus > span { background: var(--cursor-fill); box-shadow: var(--cursor-mark); outline: var(--cursor-line); outline-offset: -1.5px; padding: 2px 6px; margin: -2px -6px; }
+.help-box dl { margin: 4px 0 0; }
+/* Everywhere is four runs of lines (getting around, rows, your marks, what marks mean), parted by space alone */
+.help-box dl + dl { margin-top: 10px; }
+.help-box dl > div { display: grid; grid-template-columns: 23ch 18ch 1fr; gap: 0 1.5ch; padding: 1px 0; }
 .help-box dt { white-space: nowrap; }
 .help-box dd { margin: 0; color: var(--ink-2); }
-.help-box p { margin: 4px 0 0; max-width: none; break-inside: avoid; }
+.help-box dd.k { color: var(--ink); white-space: nowrap; }
 .entry-box { width: 66ch; }
 .lens-rule { margin: 0 0 12px; }
 .field { display: grid; grid-template-columns: 14ch 1fr; align-items: baseline; margin: 0 0 10px; border: 0; padding: 0; }
@@ -551,11 +625,18 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .rail-item.on .rail-n { font-weight: 400; }
 .rail-keys { margin: auto 0 0; padding: 12px 16px 0; font-size: 12px; line-height: 2; color: var(--ink-3); overflow-wrap: anywhere; }
 .rail-keys a { overflow-wrap: anywhere; }
+/* P11: "Subscribe in Calendar · c copies the link": words, never broken inside one */
+.rail-sub, .rail-sub a { overflow-wrap: normal; }
+.rail-sub a { white-space: nowrap; }
 
 .st-col { flex: 1 1 auto; min-width: 0; max-width: 1240px; padding: 4px 0 40vh 32px; }
 .st-alone { padding-top: 24px; }
 .st-note { margin: 16px 0 8px; padding: 0 10px; color: var(--ink-2); max-width: 80ch; line-height: 1.55; }
 .st-note.error { color: var(--red); }
+/* P11: the first line says what the page watches (the last refresh) and how it stands */
+.st-note.st-top { margin-top: 12px; max-width: none; scroll-margin-top: 16px; }
+/* P11 QA: each part of the refresh line stays whole; the line breaks only after a "·" */
+.st-top .st-part { white-space: nowrap; }
 .st-problems { margin: 8px 0 4px; color: var(--ink-3); }
 .st-problems .st-list > li { color: var(--ink-3); padding-top: 2px; padding-bottom: 2px; }
 .st-sec { position: relative; margin: 0 0 20px; padding-bottom: 6px; scroll-margin-top: 8px; }
@@ -567,13 +648,14 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 }
 .st-meta { font-size: 12px; font-weight: 400; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
 .st-row:focus-visible { outline-offset: -2px; }
-.st-col .st-row:focus { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); }
-/* the cursor row here is the same tint as the tables': no rule under it */
+/* v20 headings, P3 (DESIGN.md 35) every row: the row under the cursor is a faint tint like the
+   tables', with no rule under it, and the deep fill sits only on its title, the place you are,
+   never the whole row. app.js cursorTitle marks a row's title .st-t. */
+.st-col .st-row:focus { background: var(--cursor-row); outline: var(--cursor-line); outline-offset: -1.5px; }
 .st-col .st-row:focus, .st-col .st-row:focus-visible { box-shadow: none; }
-/* v20: a heading under the cursor is a row like the tables': a faint row tint, and the deep fill
-   only on its title, the place you are ("…") */
-.st-col .st-h.st-row:focus { background: var(--cursor-row); }
-.st-col .st-h:focus > span:first-child { background: var(--cursor-fill); box-shadow: var(--cursor-mark); padding: 2px 6px; margin: -2px -6px; }
+.st-col .st-h:focus > span:first-child, .st-col .st-row:focus .st-t { background: var(--cursor-fill); box-shadow: var(--cursor-mark); padding: 2px 6px; margin: -2px -6px; }
+/* a fold line's fill is its name only (app.js foldSection marks it .st-t) */
+.st-col .st-h[data-fold]:focus > span:first-child { background: none; box-shadow: none; padding: 0; margin: 0; }
 .st-empty { margin: 8px 10px; color: var(--ink-3); }
 
 /* the section you jump to: the same paper tint as every "you are here", filling the section
@@ -610,16 +692,23 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .st-pathrow .copy { font-size: 12px; line-height: 18px; flex: 0 0 auto; }
 code.path { display: block; margin-top: 2px; hyphens: none; overflow-wrap: normal; word-break: normal; }
 code.path > span { white-space: nowrap; }
+/* P11: an old saved item reads in words; its id is the dim line under them */
+.orphan .st-path-label { font-size: 13px; color: var(--ink); }
+.orphan .orphan-offer { display: block; margin-top: 2px; color: var(--ink-2); }
+.orphan code.path { font-size: 12px; color: var(--ink-3); }
+.orphan.forgotten .st-path-label { color: var(--ink-2); }
 
-/* Add from Handshake */
+/* Add from Handshake. P11: a plain rule row at rest; the dashed outline only during a drag */
+/* P11 QA: no side borders, so its text lines up with every other row (x=426, not 427); the
+   cursor is the one every row has; the drag outline is an outline, so nothing shifts */
 .drop {
-  margin: 8px 0 4px; padding: 14px 16px; border: 1px dashed var(--faint); border-radius: 3px;
-  display: flex; flex-direction: column; gap: 2px; cursor: pointer;
+  margin: 4px 0; padding: 6px 8px 6px 10px; border: 0;
+  border-bottom: 1px solid var(--rule-soft); line-height: 1.55;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; cursor: pointer; /* P3: the title fill fits its words */
 }
 .drop-main { color: var(--ink); }
 .drop-sub { color: var(--ink-3); font-size: 12px; }
-.st-col .drop:focus { border-color: var(--ink-2); box-shadow: none; }
-body.dropping .drop { border-color: var(--ink-2); background: var(--here); }
+body.dropping .st-col .drop, body.dropping .drop { outline: 1px dashed var(--ink-2); outline-offset: -1px; background: var(--here); }
 body.dropping #views { box-shadow: inset 0 0 0 2px var(--ink-2); }
 .up-log { list-style: none; margin: 0; padding: 0; }
 .up-row { padding: 3px 8px 3px 10px; line-height: 1.5; }
@@ -682,6 +771,8 @@ td.fit.fit-off-topic { font-style: italic; }
 .you-col .you-item b { color: var(--ink); }
 .you-col .you-item .first { display: block; margin-top: 2px; color: var(--ink-2); }
 .you-col .dim { color: var(--ink-3); }
+/* P11: the line under an interest that names its other terms is one line of words */
+.you-col .st-todo > li.terms-more { display: block; padding-top: 0; }
 #you-text { width: 100%; box-sizing: border-box; font: inherit; line-height: 1.5; resize: vertical; }
 
 /* v8c: below 1180px the sidebar folds to its number keys (56px), so the table keeps its
@@ -752,8 +843,6 @@ td.matches .hit-src { flex: 0 0 auto; color: var(--ink-2); white-space: nowrap; 
   .toolbar { gap: 0 8px; }
   .page-title { min-width: 0; }
 }
-/* v12: under 820px tall the sheet scrolls as a whole (the overlay does) instead of growing a hidden column */
-@media (max-height: 819px) { #help { overflow: auto; align-items: flex-start; } .help-box { max-height: none; } }
 
 /* ---- v13: your materials, suggestions and ratings (DESIGN.md 81 to 90) ------------------
    The same rows and tints as the rest of the You page; the only new marks are a hairline rule
@@ -885,7 +974,7 @@ mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2
 .kit-view { max-width: 980px; margin: 0 auto; padding-top: 8px; }
 /* the kit view's own bits (the list itself is the shared grid) */
 .td-date { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; display: flex; flex-direction: column; }
-.td-time { font-size: 11.5px; }
+.td-time { font-size: 12px; } /* Rule 8: no text under 12px (P12 QA; was 11.5px) */
 .td-left { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .td-check { width: 18px; height: 18px; padding: 0; border: 1.5px solid var(--ink-2); border-radius: 3px;
   background: none; color: var(--ink); font: 13px/1 var(--sans); cursor: pointer; display: grid;
@@ -909,9 +998,13 @@ mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2
 .kit-keys { margin: 6px 0 0 30px; font-size: 12px; }
 .kit-secs { padding-top: 6px; }
 .kit-sec { margin: 12px 0; padding: 10px 16px 12px; border: 1px solid var(--rule); border-radius: 4px; }
-.kit-sec:focus-visible { border-color: var(--ink-3); background: var(--cursor-fill); }
+/* P3 (DESIGN.md 35): a section under the cursor is a row like Status's: the whisper, no ring, and
+   the fill and foot rule on its heading's words; the prose stays on paper. The heading fits its
+   words (auto margin keeps the copy button right), so the fill is no wider than the title. */
+.kit-sec:focus, .kit-sec:focus-visible { background: var(--cursor-row); outline: none; box-shadow: none; }
 .kit-sh { display: flex; align-items: center; gap: 12px; }
-.kit-sh h3 { margin: 0; font-size: 14px; flex: 1; }
+.kit-sh h3 { margin: 0 auto 0 0; font-size: 14px; flex: 0 1 auto; }
+.kit-sec:focus .kit-sh h3 { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); padding: 2px 6px; margin: -2px auto -2px -6px; }
 .kit-copy { font: inherit; font-size: 12px; color: var(--ink-2); background: none; border: 1px solid var(--rule);
   border-radius: 3px; padding: 1px 8px; cursor: pointer; }
 .kit-body { margin-top: 6px; font-size: 14px; line-height: 1.55; max-width: 104ch; }
@@ -936,9 +1029,13 @@ mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2
 /* People: the count on the toolbar line, the strip gone when it held nothing else */
 .tb-count { color: var(--ink-2); }
 .strip.strip-off { display: none; }
-/* a header's second line spells out the column's codes */
+/* a header's second line spells out the column's codes, at the 12px floor like every header
+   word (P14: it was 10px). "undergrads" (72.3px) fits the ug column at 82px; "lab page email"
+   (101.2px) may use the links header's own right padding (8px), so that column keeps its
+   112px and its place at 1280 */
 .grid th .th-label { display: block; line-height: 14px; }
-.grid th .th-sub { display: block; font-size: 10px; line-height: 12px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
+.grid th .th-sub { display: block; font-size: 12px; line-height: 14px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
+.grid th.h-links .th-sub { margin-right: -8px; }
 .grid th.sorted .th-label { display: inline; }
 
 /* ---- v16: group headers, the check column and the unconfirmed marker, shared by every list ---- */
@@ -954,6 +1051,8 @@ tr.sel td.check:not(.on)::after { content: "\2713"; color: var(--faint); }
    "hover for more" underline); the band explains it once, the details panel in words */
 .unc::before { content: "~"; display: inline-block; width: 1ch; margin-left: -1ch; color: var(--ink-3); }
 .todo-row td.date, .todo-row td.left { color: var(--ink-2); }
+/* P12 QA: a missed row is quiet across, its date as well as its title */
+.todo-row.is-grey td.date, .todo-row.is-grey td.left { color: var(--ink-3); }
 /* v18 QA: on To do the date column follows the wide title cell, so the hung "~" touched the
    focused title's fill; 16px of left padding (header included) keeps 8px clear. */
 #panel-todo .grid td.date, #panel-todo .grid th.h-date { padding-left: 16px; }

@@ -33,6 +33,7 @@ from atelier.models import (
     canonical_url,
 )
 from atelier.netguard import public_url
+from atelier.reach import ReachConfig, annotate
 from atelier.search_index import build_blob
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
@@ -221,12 +222,19 @@ def build_payload(
     fit: dict[str, Any] | None = None,
     ratings: dict[str, dict[str, Any]] | None = None,
     evidence: dict[str, dict[str, Any]] | None = None,
+    orphans: dict[str, dict[str, Any]] | None = None,
+    reach: tuple[list[dict[str, Any]], ReachConfig] | None = None,
 ) -> dict[str, Any]:
-    """``evidence``: ``{item id: {fit, why, signals}}`` (``export_evidence``); every item carries
+    """Every program carries its ``kind`` (``{verb, noun}``, ``atelier.kind``) and
+    ``date_role``; with ``reach`` (the imported rows and the config, ``atelier.reach``) a
+    program with something to say also carries ``reach``, and rows that join nothing are
+    warnings. ``evidence``: ``{item id: {fit, why, signals}}`` (``export_evidence``); every item carries
     ``evidence`` (that object, or null). ``ratings``: ``{item id: {score, why}}`` (``atelier.me.ratings.export_ratings``); every
     item carries ``rating`` (that object, or null when unrated). ``health``: feed-health items (e.g. pages waiting for `atelier unblock`), shown on the
     Coverage tab apart from failures and warnings and never counted as issues. ``fit``: the
-    You page's interests and exclusions (``atelier.fit.config_json``), left out when None."""
+    You page's interests and exclusions (``atelier.fit.config_json``), left out when None.
+    ``orphans``: what the Status page can say about saved records that match no item
+    (``atelier.orphans.orphan_notes``), left out when empty."""
     payload: dict[str, Any] = {
         "coverage": [
             _coverage_json(c) for c in sorted(coverage, key=lambda c: (c.unit, c.url, c.status))
@@ -240,11 +248,23 @@ def build_payload(
     for item in payload["items"]:
         item["rating"] = best_copy(item, ratings or {}, _rating_weight)
         item["evidence"] = best_copy(item, evidence or {}, _evidence_weight)
+    rows, config = reach if reach is not None else (None, None)
+    try:
+        annotate(payload["items"], rows, config, payload["warnings"])
+    except Exception as exc:  # noqa: BLE001 - a bad reading must never stop the site build
+        # the failed step "Getting there", as when its files are broken: kinds and dates only
+        for item in payload["items"]:
+            item.pop("reach", None)
+        payload["failed"].append("Getting there")
+        payload["warnings"].append(f"Getting there failed: {type(exc).__name__}: {exc}")
+        annotate(payload["items"], None, None, payload["warnings"])
     add_tiebreak(payload["items"])
     add_status_tiebreak(payload["items"])
     add_lab_fit(payload["items"])
     if fit is not None:
         payload["fit"] = fit
+    if orphans:
+        payload["orphans"] = orphans
     cleaned: dict[str, Any] = _clean(payload)
     cleaned["generated_at"] = now.isoformat()
     return cleaned
@@ -281,6 +301,8 @@ def write_site(
     fit: dict[str, Any] | None = None,
     ratings: dict[str, dict[str, Any]] | None = None,
     evidence: dict[str, dict[str, Any]] | None = None,
+    orphans: dict[str, dict[str, Any]] | None = None,
+    reach: tuple[list[dict[str, Any]], ReachConfig] | None = None,
 ) -> Path:
     """Write ``data.json`` and ``data.js`` into ``out_dir`` (copying the static UI there when
     it is not the repo's ``site/``) and return the path of ``index.html``.
@@ -314,6 +336,8 @@ def write_site(
         fit=fit,
         ratings=ratings,
         evidence=evidence,
+        orphans=orphans,
+        reach=reach,
     )
     _atomic_write(
         out_dir / "data.json",

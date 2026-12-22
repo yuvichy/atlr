@@ -144,9 +144,9 @@ final class OfflineView: NSView {
     }
 }
 
-/// The site's sidebar width in CSS pixels (style.css --side-w): 184, folded to 78 in the app
+/// The site's sidebar width in CSS pixels (style.css --side-w): 224, folded to 78 in the app
 /// below 1180 (the folded column grows from 56 to hold the window's buttons).
-func sidebarWidth(forWindowWidth width: CGFloat) -> CGFloat { width < 1180 ? 78 : 184 }
+func sidebarWidth(forWindowWidth width: CGFloat) -> CGFloat { width < 1180 ? 78 : 224 }
 
 /// The title bar is part of the page (v17): the window's buttons sit over the sidebar's top row.
 /// The web view takes every mouse-down, so this strip over that row alone (never the top bar's

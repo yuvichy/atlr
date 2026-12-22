@@ -232,7 +232,7 @@ from atelier.models import (
 from atelier.netguard import public_url, safe_url
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
 from atelier.normalize_tidy import tidy
-from atelier.orphans import repair_tracking_orphans
+from atelier.orphans import orphan_notes, repair_tracking_orphans
 from atelier.people_dedupe import (
     Ambiguous,
     Merge,
@@ -245,6 +245,7 @@ from atelier.profile import Profile, Researchers, load_profile
 from atelier.program_dedupe import ProgramMerge, fold_programs
 from atelier.program_dedupe import save_report as save_program_report
 from atelier.rank import rank, unverified
+from atelier.reach import ReachConfig, load_config, load_rows
 from atelier.recommend import LABEL as RECOMMEND_LABEL
 from atelier.recommend import annotate, load_recommend
 from atelier.researchers import (
@@ -407,6 +408,22 @@ class Paths:
         """Hand-researched lab sites (``atelier labcrawl --import``), with the personal files:
         which people were researched says what the user is interested in."""
         return self.profile.with_name(lab_research.FILE_NAME)
+
+    @property
+    def reach_rows(self) -> Path:
+        """The imported getting-there readings (``atlr reach import``): private data, kept in
+        ``private-data/`` beside the code (gitignored), never in ``site/``."""
+        return self.sources.parent / "private-data" / "reach.jsonl"
+
+    @property
+    def reach_config(self) -> Path:
+        """Your bases and distances for getting there (``reach.example.toml``)."""
+        return self.profile.with_name("reach.toml")
+
+    @property
+    def writing(self) -> Path:
+        """The private writing catalogue and application requirements (``GET /api/apply``)."""
+        return self.profile.with_name("writing")
 
     @classmethod
     def under(cls, root: Path, data: Path | None = None) -> "Paths":
@@ -899,6 +916,24 @@ def _fit(
     if not ok or not config.enabled:
         return items, None
     return annotate_fit(items, config), config_json(config)
+
+
+def _reach(
+    paths: Paths, failed: list[str], warnings: list[str]
+) -> tuple[list[dict[str, Any]], ReachConfig] | None:
+    """The getting-there rows and config for the site (``atelier.reach``); None without
+    imported rows (the demo build writes no ``reach``). A broken config or rows file is the
+    failed step "Getting there", and the site is written without it."""
+    if not paths.reach_rows.exists():
+        return None
+    got, _ = _guard(
+        "Getting there",
+        lambda: (load_rows(paths.reach_rows), load_config(paths.reach_config)),
+        None,
+        failed,
+        warnings,
+    )
+    return got
 
 
 def _researchers_only(
@@ -2141,6 +2176,8 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         out_dir=paths.site,
         now=env.now,
         health=feed_health(paths),
+        orphans=_orphan_notes(paths, site_items),
+        reach=_reach(paths, run.failed, run.warnings),
     )
     mark_seen(paths.inbox, run.seen)
     save_last_run(
@@ -2190,6 +2227,7 @@ def regenerate_site(
         link_warnings,
     )
     site_items = _recommended(paths, site_items, today, all_failed, link_warnings)
+    reach = _reach(paths, all_failed, link_warnings)
     index = write_site(
         site_items,
         fit=fit,
@@ -2202,8 +2240,22 @@ def regenerate_site(
         health=feed_health(paths),
         ratings=export_ratings(paths.me / "ratings.json"),
         evidence=export_evidence(paths.me / "ratings.json"),
+        orphans=_orphan_notes(paths, site_items),
+        reach=reach,
     )
     return index, last
+
+
+def _orphan_notes(paths: Paths, items: list[Opportunity]) -> dict[str, dict[str, Any]]:
+    """What the Status page can say about saved records that match no item (the last-known
+    name and one-liner, and a move it may offer: ``atelier.orphans.orphan_notes``)."""
+    return orphan_notes(
+        paths.tracking,
+        items,
+        paths.tracking.with_name("backups"),
+        paths.profiles,
+        paths.people_dedupe,
+    )
 
 
 def run_light(paths: Paths, env: Env) -> Path:

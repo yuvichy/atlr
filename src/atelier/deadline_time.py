@@ -41,6 +41,7 @@ unless it names the deadline too. Each text is read up to ``TEXT_CAP`` character
 """
 
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
@@ -123,6 +124,15 @@ _OPENING = re.compile(
     r"\b(?:opens?|opening|begins?|starts?|webinar|info(?:rmation)?\s+session|event)\b",
     re.IGNORECASE,
 )
+# words that state the close: a time in a sentence with an opening or session word counts only
+# when one of these comes before it with no opening word between ("Applications open December 1
+# and close January 6 at 5 PM"); "open until" and "open through" state the close
+_CLOSING = re.compile(
+    r"\b(?:due|deadlines?|clos(?:e[sd]?|ing)|until|till|through|thru|no\s+later\s+than"
+    r"|accepted|received|submi(?:t|ts|tted|ssions?))\b",
+    re.IGNORECASE,
+)
+_OPEN_UNTIL = re.compile(r"\bopen(?=\s+(?:until|till|through|thru)\b)", re.IGNORECASE)
 _BARE_AOE = re.compile(r"\bAoE\b|\b(?i:anywhere\s+on\s+earth)\b")
 _AOE_RULE = re.compile(
     r"(?i:all\s+(?:application\s+)?deadlines\s+are)\s+\(?(?:AoE|(?i:anywhere\s+on\s+earth))\)?"
@@ -361,6 +371,29 @@ def _aoe_rule(page: Sequence[str]) -> str | None:
     return None
 
 
+def _opening_time(sentence: str) -> bool:
+    """Whether ``sentence`` names an opening or a session (``_OPENING``) and a clock time in it
+    may be that one's: no closing word (``_CLOSING``) comes before the time with no opening word
+    between ("Info session January 6 at 3 PM ET, applications due January 6"); with no time,
+    whether no closing word is in it at all. Linear in the sentence (bar a log factor)."""
+    text = _OPEN_UNTIL.sub("    ", sentence)
+    opens = [(o.start(), o.end()) for o in _OPENING.finditer(text)]
+    if not opens:
+        return False
+    times = [t.start() for t in _TIME.finditer(_blank_zones(text))]
+    ends = [c.end() for c in _CLOSING.finditer(text)]
+    if not times:  # "Applications open January 6 (AoE)": a bare AoE is the opening's
+        return not ends
+    for at in times:
+        k = bisect_right(ends, at) - 1  # the last closing word before the time
+        if k < 0:
+            return True
+        j = bisect_left(opens, (ends[k], 0))  # the first opening word after it
+        if j < len(opens) and opens[j][1] <= at:
+            return True
+    return False
+
+
 def _about(day: date, sentence: str) -> bool:
     """Whether ``sentence`` may give the time of the deadline on ``day``: it is about a deadline
     and names that date or no date at all ("Recommendation letters are due January 20" is not
@@ -383,14 +416,15 @@ def read_deadline_time(
     told = (quote, *(a for a in also if _about(day, a)))
     for sentence in told:
         found = _from(day, sentence, page)
+        if found is not None and found.at is not None and _opening_time(sentence):
+            # "Info session January 6 at 3 PM ET, applications due January 6"
+            return DeadlineTime(None, None, "the time stated may be an opening's; date only")
         if found is not None:
             return found
-    bare = next((s for s in told if _aoe_by_date(day, s)), None)
+    bare = next((s for s in told if _aoe_by_date(day, s) and not _opening_time(s)), None)
     readings: dict[tuple[str | None, str], DeadlineTime] = {}
     for sentence in page:
-        if not _about(day, sentence) or (
-            _OPENING.search(sentence) and not re.search(r"\b(?:due|deadline|close)", sentence)
-        ):
+        if not _about(day, sentence) or _opening_time(sentence):
             continue
         found = _from(day, sentence, page)
         if found is not None:
@@ -426,7 +460,6 @@ _PAST_CYCLE = re.compile(
     r"\b(?P<y>20\d\d)\s+(?:cycle|round)\b|\b(?:last|previous|prior|past)\s+(?:year|cycle)",
     re.IGNORECASE,
 )
-_CLOSING = re.compile(r"\b(?:due|deadline|close)", re.IGNORECASE)
 # each text is read up to this many characters (the reading is not instant)
 TEXT_CAP = 4000
 _YEAR_AFTER = re.compile(r"(?:st|nd|rd|th)?,?\s*(?:(?P<y>\d{4})\b|'(?P<yy>\d\d)\b)")
@@ -476,7 +509,7 @@ def text_deadline_time(day: date, texts: Iterable[str | None]) -> DeadlineTime |
             sentence = sentence.strip(" '\"\u2018\u2019\u201c\u201d")
             if not sentence or _HUB_WORDS.search(sentence) or not _of_day(day, sentence):
                 continue
-            if _OPENING.search(sentence) and not _CLOSING.search(sentence):
+            if _opening_time(sentence):
                 continue  # "Applications open January 6 at 9am ET", an info session's time
             if time_in_sentence(sentence) is None and not _aoe_by_date(day, sentence):
                 continue

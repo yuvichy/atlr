@@ -19,7 +19,7 @@ never "Turing Test Hackathon") or a single lowercase word without
 
 A gathering (``is_gathering``) is a page on an event platform (``EVENT_HOSTS``: Luma, Partiful,
 Eventbrite, Meetup) or a title that names one: a webinar, an info session, a title starting
-"Meetup", or a title ending in "call" ("Redacted Program", "Monthly
+"Meetup", or a title ending in "call" ("PauseExample Arcadia First Country Call", "Monthly
 community call"; never "Open Call" or "Call for Proposals", which ask for applications). Only
 positions are retyped, never a catalogue entry (curated by hand).
 """

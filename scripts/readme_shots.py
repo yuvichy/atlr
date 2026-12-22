@@ -75,7 +75,6 @@ def demo_state(site_items: list) -> dict:
 
 # Invented names for the fixture programs (only in this script's data; tests keep the originals).
 RENAMES = {
-    "Redacted Program": "Commons Inquiry Grants",
     "Argonne summer internship": "Riverbend National Lab Summer Internship",
     "Winter research travel grant": "Lakeshore Winter Travel Grant",
     "Second-year research fellowship": "Harlow Second-Year Research Fellowship",

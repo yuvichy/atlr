@@ -224,7 +224,7 @@ def _ai_wording(a: Opportunity, b: Opportunity) -> bool:
     """An AI wording of a program on the program's listing page: one of the two is AI-found,
     both state the same date, and the words that say which program it is (at least two) of
     one are all in the other's ("Kites - Norway Fellows (10-week kite internship)" and
-    "Redacted Program 2027)")."""
+    "Specialized internship on kites in Norway (Summer 2027)")."""
     if not (_ai(a) or _ai(b)):
         return False
     da, db = _days(a), _days(b)

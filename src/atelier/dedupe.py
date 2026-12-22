@@ -227,7 +227,8 @@ def _acronyms(title: str) -> set[str]:
 
 def _both_differ(a: str, b: str) -> bool:
     """Whether each name has a word of its own outside brackets (acronym labels kept), years
-    and seasons (``base_tokens``): "Redacted Program" and "Redacted Program Program (... research grant)" are two programs on one site."""
+    and seasons (``base_tokens``): "Commons Kite Grant" and "Commons Kite Builders
+    Program (... grant)" are two programs on one site."""
     ta, tb = (base_tokens(t) | _acronyms(t) for t in (a, b))
     return bool(ta - tb and tb - ta)
 

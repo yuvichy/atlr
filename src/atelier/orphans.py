@@ -342,14 +342,14 @@ def _survivors(dedupe: Path) -> dict[str, str]:
 
 
 def _middle_initials(name: str) -> list[str]:
-    """The one-letter words between a name's first and last ("Name Redacted" -> a, b)."""
+    """The one-letter words between a name's first and last ("Corin A. B. Halloway" -> a, b)."""
     words = re.sub(r"[\W_]+", " ", name.casefold()).split()
     return [w for w in words[1:-1] if len(w) == 1]
 
 
 def _name_match(was: str, now: str) -> str | None:
     """How two names with one matching key (``normalized_name``) match, in words the Status page
-    shows beside both (P11 QA: "same name" under "Name Redacted" and "Name Redacted" read as
+    shows beside both (P11 QA: "same name" under "Corin A. Halloway" and "Corin Halloway" read as
     false); None when they name two people (two different middle initials)."""
     if was.strip() == now.strip():
         return "same name"

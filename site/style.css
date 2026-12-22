@@ -738,7 +738,7 @@ tr.t2 td.date, tr.t2 td.left { }
 .dl-rec .rec { color: var(--ink); }
 .dl-rec .aside { color: var(--ink-3); }
 
-/* v7b: words for screen readers only (aria-live), e.g. "Starred Ada Lindqvist." */
+/* v7b: words for screen readers only (aria-live), e.g. "Starred Azra Lindqvist." */
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 /* v8: the To do page (DESIGN.md v8). Red and yellow are filled labels with words, never a

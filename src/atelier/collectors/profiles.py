@@ -208,7 +208,11 @@ _UCHICAGO_PLACE = re.compile(
 )
 _ON_LEAVE = re.compile(r"\bon (?:a\s+)?(?:\w+\s+)?leave\b", re.IGNORECASE)
 _CLAUSE_END = re.compile(r"[,;:()]|\band\b|\bwhere\b")
-_SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(])")
+# a sentence ends at . ! or ?, but never after an honorific abbreviation ("Prof. X's group")
+_SENTENCE = re.compile(
+    r"(?<!\bProf\.)(?<!\bDr\.)(?<!\bSt\.)(?<!\bMr\.)(?<!\bMs\.)(?<!\bMrs\.)"
+    r"(?<=[.!?])\s+(?=[A-Z\"'(])"
+)
 
 
 def academic_year_start(today: date) -> int:

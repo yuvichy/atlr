@@ -1,16 +1,44 @@
 #!/usr/bin/env bash
 # Push a branch, then wait for the CI run on its exact head commit.
 #
-#   scripts/ci-wait.sh <branch>
+#   scripts/ci-wait.sh [--allow-ci-change] <branch>
 #
 # Exits 0 only when that run succeeds. On failure it prints the tail of the failed steps' log.
 # The full suite (≈6,000 tests, ~600 of them in headless Chromium) runs on GitHub's free
 # runners instead of the laptop; see CONTRIBUTING.md ("How changes are merged").
+#
+# Two refusals keep "green" meaning what dev gets:
+# - the branch must contain origin/dev, so `git merge --ff-only` lands exactly the tested SHA;
+# - a push run uses the gate stored at its own SHA, so a branch that changes the gate (the
+#   workflows, pyproject.toml, tests/conftest.py, this script) could grade itself. That needs
+#   --allow-ci-change, a deliberate choice to review the gate change on its own.
 set -euo pipefail
 
-branch=${1:?usage: scripts/ci-wait.sh <branch>}
+usage="usage: scripts/ci-wait.sh [--allow-ci-change] <branch>"
+allow_ci_change=0
+if [ "${1:-}" = "--allow-ci-change" ]; then
+  allow_ci_change=1
+  shift
+fi
+branch=${1:?$usage}
 repo=${CI_REPO:-$(gh repo view --json nameWithOwner --jq .nameWithOwner)}
 sha=$(git rev-parse --verify "refs/heads/$branch^{commit}")
+
+git fetch -q origin dev
+if ! git merge-base --is-ancestor origin/dev "$sha"; then
+  echo "ci-wait: $branch does not contain origin/dev; rebase it on origin/dev first" >&2
+  exit 1
+fi
+gate=(.github/workflows pyproject.toml tests/conftest.py scripts/ci-wait.sh)
+if ! git diff --quiet "origin/dev...$sha" -- "${gate[@]}"; then
+  if [ "$allow_ci_change" -ne 1 ]; then
+    echo "ci-wait: $branch changes the CI gate:" >&2
+    git diff --stat "origin/dev...$sha" -- "${gate[@]}" >&2
+    echo "ci-wait: review that change itself, then rerun with --allow-ci-change" >&2
+    exit 1
+  fi
+  echo "ci-wait: $branch changes the CI gate (allowed by --allow-ci-change)"
+fi
 
 git -c http.postBuffer=157286400 push -q origin "$branch"
 

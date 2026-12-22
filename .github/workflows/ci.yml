@@ -123,15 +123,30 @@ jobs:
       - name: Every collected test ran in exactly one shard
         run: |
           uv run python - <<'PY'
-          import glob, re, subprocess
+          import collections, glob, re, subprocess
           import xml.etree.ElementTree as ET
-          ran = sum(int(s.get("tests")) for f in sorted(glob.glob("junit-*.xml"))
-                    for s in ET.parse(f).getroot().iter("testsuite"))
+
+          def junit_name(nodeid):
+              # pytest's own mapping (junitxml.mangle_test_address): the file path becomes the
+              # dotted start of the classname, the last "::" part (with its [params]) the name
+              path, bracket, params = nodeid.partition("[")
+              names = path.split("::")
+              names[0] = re.sub(r"\.py$", "", names[0].replace("/", "."))
+              return ".".join(names[:-1]) + "::" + names[-1] + bracket + params
+
+          ran = collections.Counter(
+              c.get("classname") + "::" + c.get("name")
+              for f in sorted(glob.glob("junit-*.xml"))
+              for c in ET.parse(f).getroot().iter("testcase"))
           out = subprocess.run(["uv", "run", "pytest", "--collect-only", "-q", "--no-cov"],
                                capture_output=True, text=True, check=True).stdout
-          collected = int(re.search(r"^(\d+) tests? collected", out, re.M).group(1))
-          print(f"shards ran {ran} tests; the suite has {collected}")
-          assert ran == collected, "a test was lost or run twice across the shards"
+          collected = [junit_name(n) for n in out.splitlines() if "::" in n]
+          print(f"shards ran {sum(ran.values())} tests; the suite has {len(collected)}")
+          assert len(set(collected)) == len(collected), "two collected tests share a junit name"
+          twice = sorted(n for n, k in ran.items() if k > 1)
+          lost = sorted(set(collected) - set(ran))
+          extra = sorted(set(ran) - set(collected))
+          assert not (twice or lost or extra), f"twice={twice[:20]} lost={lost[:20]} extra={extra[:20]}"
           PY
 
       - name: Coverage (100% on the combined shards)

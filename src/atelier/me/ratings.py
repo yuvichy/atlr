@@ -123,8 +123,8 @@ def about_ai(text: str) -> bool:
     """True when ``text`` (an ``ai_evidence`` phrase) can make AI the object of study, as
     "studies_ai" requires: it names AI as a thing in the world ("how Medicare should pay for
     AI", "chatbot performance") or a question about it ("existential risk", "disparities").
-    "Loops applied to a network of looms" and "knots in the diffusion
-    model" do neither: that is ML theory or another field's model, not a study of AI."""
+    "Lattice gauge methods for wide neural network models" and "blow-up rates in the
+    diffusion model" do neither: that is ML theory or another field's model, not a study of AI."""
     return bool(_ABOUT_AI.search(text) or _AI_OBJECT.search(text))
 
 

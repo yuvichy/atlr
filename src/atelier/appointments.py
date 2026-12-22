@@ -531,7 +531,7 @@ _PRONOUN = frozenset({"she", "he", "they"})
 
 def _about_person(item: Opportunity, text: str, start: int) -> bool:
     """The word right before "has moved to" is the person: a pronoun or a word of their
-    name ("Demarest has moved to", not "alumni of the lab have moved to" or "her postdoc Jurek
+    name ("Vantreck has moved to", not "alumni of the lab have moved to" or "her postdoc Jurek
     Roe has moved to")."""
     before = re.findall(r"[\w'’-]+", text[:start])
     name = {w.lower() for w in re.findall(r"[\w'’-]+", item.contact_name or item.title)}

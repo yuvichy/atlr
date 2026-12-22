@@ -18,14 +18,15 @@ strict eligibility rule. Its answer is data only and is checked before anything 
   are never pinned on this person.
 * ``undergrad_policy`` needs a verified quote (none: no quote and "not_mentioned"), and a
   deterministic gate checks the model's label against the quote's words (``undergrad_policy``):
-  "no" only with the model's "no"; "welcomes" only with the model's "welcomes" and invitation
-  wording ("welcome", "looking for", "reach out", "email me", "please apply"...; a bare
-  "contact" or "e-mail" on a roster line is none); "past" for a quote with no invitation that
-  is dated before the current academic year (from the model's "welcomes" only) (``quote_year``: only a year that dates the
-  statement, "updated 2025", "summer 2024", "2023-24"; "since 2015" or "our 2024 paper" is no
-  date) or is about former members; a live invitation is never made "past" by a year; the
-  model's "welcomes" on a roster or bio line ("Undergraduate Students") becomes "has"; any
-  other verified quote keeps "not_mentioned" (the site shows it as "mentions undergrads").
+  "no" only with the model's "no"; "welcomes" only with the model's "welcomes"; that
+  "welcomes" becomes "past" when the quote has no invitation wording ("welcome", "looking
+  for", "reach out", "email me", "please apply"...; a bare "contact" or "e-mail" on a roster
+  line is none) and is dated before the current academic year (``quote_year``: only a year
+  that dates the statement, "updated 2025", "summer 2024", "2023-24"; "since 2015" or "our
+  2024 paper" is no date) or is about former members; a live invitation is never made "past"
+  by a year. No "has" is produced: one quoted sentence cannot tell a roster line from an
+  invitation in the surrounding text (docs/known-limits.md). Any other verified quote keeps
+  "not_mentioned" (the site shows it as "mentions undergrads").
 * Summary sentences that say the person left UChicago ("left UChicago", "no longer at
   UChicago", "joined Example University", "now at Example U") without a cited URL are taken out of
   ``summary`` into ``departure_claim`` (the status check and a reviewer can still read them;
@@ -241,7 +242,7 @@ def undergrad_policy(quote: str, label: object, today: date) -> tuple[UndergradP
     old = year is not None and year < academic_year_start(today)
     if not invites and (old or _PAST.search(quote)):
         return "past", year
-    return ("welcomes" if invites else "has"), year
+    return "welcomes", year
 
 
 def _claims_departure(sentence: str) -> bool:
@@ -275,8 +276,8 @@ def split_departure(summary: str | None) -> tuple[str | None, str | None]:
 
 def _cleaned(profile: LabProfile, today: date) -> LabProfile:
     """A cached profile with uncited departure sentences moved out of its summary, its
-    undergrad label gated again (``undergrad_policy``; a gated "has" or "past" came from the
-    model's "welcomes") and a legacy sentinel-dated stub dated ``today``."""
+    undergrad label gated again (``undergrad_policy``; a cached "has" or "past" came from
+    the model's "welcomes") and a legacy sentinel-dated stub dated ``today``."""
     summary, claim = split_departure(profile.summary)
     if claim is not None:
         joined = " ".join(c for c in (profile.departure_claim, claim) if c)

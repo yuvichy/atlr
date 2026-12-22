@@ -36,7 +36,8 @@ ORIGINS = ("parser", "openalex", "ai", "directory", "catalogue", "reporter")
 
 
 # "welcomes": the lab invites undergraduates; "has": a roster or bio line shows undergraduates
-# (no invitation); "past": only former undergraduates or an old quote (``quote_year`` before the
+# (no invitation; the profiles gate no longer produces it, kept for old data and the crawl
+# signal); "past": only former undergraduates or an old quote (``quote_year`` before the
 # current academic year); "no": it says it does not take them (``collectors.profiles``).
 UndergradPolicy = Literal["welcomes", "has", "past", "no", "not_mentioned"]
 UNDERGRAD_POLICIES: tuple[UndergradPolicy, ...] = ("welcomes", "has", "past", "no", "not_mentioned")

@@ -29,7 +29,7 @@ if ! git merge-base --is-ancestor origin/dev "$sha"; then
   echo "ci-wait: $branch does not contain origin/dev; rebase it on origin/dev first" >&2
   exit 1
 fi
-gate=(.github/workflows pyproject.toml tests/conftest.py scripts/ci-wait.sh)
+gate=(.github/workflows pyproject.toml uv.lock pytest.ini .pytest.ini tox.ini setup.cfg .coveragerc conftest.py ':(glob)tests/**/conftest.py' scripts/ci-wait.sh)
 if ! git diff --quiet "origin/dev...$sha" -- "${gate[@]}"; then
   if [ "$allow_ci_change" -ne 1 ]; then
     echo "ci-wait: $branch changes the CI gate:" >&2

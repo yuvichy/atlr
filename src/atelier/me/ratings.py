@@ -99,7 +99,7 @@ _ABOUT_AI = re.compile(
     r"|bias\w*|disparit\w*|discriminat\w*|human\w*|people|social\w*|societ\w*|interaction\w*"
     r"|hci|trust\w*|audit\w*|interpretab\w*|explain\w*|explanation\w*|align\w*|evaluat\w*"
     r"|benchmark\w*|impacts?|labou?r|workers?|philosoph\w*|minds?|moral\w*|decept\w*|secur\w*"
-    r"|privacy|harms?|elections?|democra\w*|persua\w*|misinformation|disinformation"
+    r"|privacy|adversarial|harms?|elections?|democra\w*|persua\w*|misinformation|disinformation"
     r"|education\w*|existential|agi|race|accountab\w*|transparen\w*|oversight|cognit\w*"
     r"|users?|adoption|politic\w*|journalis\w*|creativ\w*|culture|slop)\b",
     re.IGNORECASE,

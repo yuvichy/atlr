@@ -1,0 +1,42 @@
+# How atlr shows "getting there" on Opportunities and Funded. Yours to change; nothing here hides
+# a row. Copy it to local/reach.toml (gitignored) and add your own bases. After an edit, the next
+# refresh (or `atlr dismiss`/any site rewrite) picks it up.
+#
+# Without a [[reach.base]], the cells say only remote, no trip, flight, abroad and –.
+
+[reach]
+order = "off"              # "off": date order only. ("sink" is not built yet.)
+sink_below = 0.0
+core_protects = true       # a core-fit row never sinks (used once "sink" exists)
+
+# One table per place you travel from. Example (uncomment and edit):
+# [[reach.base]]
+# label = "Home"             # the word the cell prints for a program in one of `cities`
+# lat = 41.88
+# lon = -87.63
+# cities = ["Home"]          # programs in these cities print the label
+# when = "always"            # "always" | "breaks" (counts only in the break ranges below)
+
+[reach.breaks]             # used only by bases with when = "breaks"; the program's own dates decide (its first day, else its season), else its deadline
+ranges = [["06-01", "08-31"], ["12-19", "01-03"], ["03-08", "03-16"]]   # summer, winter, spring break
+
+[reach.distance]
+near_km = 100              # "near <label>": no overnight
+ground_km = 500            # "no flight": a drive or train
+domestic = ["US", "CA"]    # farther than ground_km: "flight" here, "abroad" anywhere else
+
+[reach.effort]             # for the order (not built yet); points, payoff is log2 of days
+hassle = { ground = 0.5, flight = 0.5, abroad = 1.0 }
+fare   = { ground = 0.5, flight = 3.0, abroad = 5.0 }
+housing = 1.5
+hybrid_factor = 1.0        # 0.5 = count a hybrid trip as half
+
+[reach.share]              # the part you pay
+travel  = { full = 0.0, partial = 0.5, no = 1.0, unknown = 1.0 }
+housing = { full = 0.0, partial = 0.5, no = 1.0, unknown = 0.5 }
+
+[reach.payoff]
+cap_days = 28
+unknown_days = { attend = 2, compete = 2, apply = 28 }   # "Length: not stated. Counted as N days."
+no_trip = ["grant", "scholarship", "financial assistance", "award", "prize", "loan", "credits"]
+funded_bonus = 0.0

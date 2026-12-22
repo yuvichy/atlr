@@ -33,6 +33,7 @@ from atelier.models import (
     canonical_url,
 )
 from atelier.netguard import public_url
+from atelier.reach import ReachConfig, annotate
 from atelier.search_index import build_blob
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
@@ -222,8 +223,12 @@ def build_payload(
     ratings: dict[str, dict[str, Any]] | None = None,
     evidence: dict[str, dict[str, Any]] | None = None,
     orphans: dict[str, dict[str, Any]] | None = None,
+    reach: tuple[list[dict[str, Any]], ReachConfig] | None = None,
 ) -> dict[str, Any]:
-    """``evidence``: ``{item id: {fit, why, signals}}`` (``export_evidence``); every item carries
+    """Every program carries its ``kind`` (``{verb, noun}``, ``atelier.kind``) and
+    ``date_role``; with ``reach`` (the imported rows and the config, ``atelier.reach``) a
+    program with something to say also carries ``reach``, and rows that join nothing are
+    warnings. ``evidence``: ``{item id: {fit, why, signals}}`` (``export_evidence``); every item carries
     ``evidence`` (that object, or null). ``ratings``: ``{item id: {score, why}}`` (``atelier.me.ratings.export_ratings``); every
     item carries ``rating`` (that object, or null when unrated). ``health``: feed-health items (e.g. pages waiting for `atelier unblock`), shown on the
     Coverage tab apart from failures and warnings and never counted as issues. ``fit``: the
@@ -243,6 +248,8 @@ def build_payload(
     for item in payload["items"]:
         item["rating"] = best_copy(item, ratings or {}, _rating_weight)
         item["evidence"] = best_copy(item, evidence or {}, _evidence_weight)
+    rows, config = reach if reach is not None else (None, None)
+    annotate(payload["items"], rows, config, payload["warnings"])
     add_tiebreak(payload["items"])
     add_status_tiebreak(payload["items"])
     add_lab_fit(payload["items"])
@@ -287,6 +294,7 @@ def write_site(
     ratings: dict[str, dict[str, Any]] | None = None,
     evidence: dict[str, dict[str, Any]] | None = None,
     orphans: dict[str, dict[str, Any]] | None = None,
+    reach: tuple[list[dict[str, Any]], ReachConfig] | None = None,
 ) -> Path:
     """Write ``data.json`` and ``data.js`` into ``out_dir`` (copying the static UI there when
     it is not the repo's ``site/``) and return the path of ``index.html``.
@@ -321,6 +329,7 @@ def write_site(
         ratings=ratings,
         evidence=evidence,
         orphans=orphans,
+        reach=reach,
     )
     _atomic_write(
         out_dir / "data.json",

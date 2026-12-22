@@ -115,6 +115,7 @@ from atelier.pipeline import (
     run_profiles,
     unreadable_report,
 )
+from atelier.reach_import import GAZETTEER, Gazetteer, import_file
 from atelier.refresh_health import (
     REFRESH_FILE,
     RunTracker,
@@ -601,6 +602,28 @@ def cmd_dismiss(args: argparse.Namespace, hooks: Hooks) -> int:
     return 0
 
 
+def cmd_reach_import(args: argparse.Namespace, hooks: Hooks) -> int:
+    """``atlr reach import READINGS``: geocode the getting-there readings into the private
+    ``reach.jsonl`` (``atelier.reach_import``)."""
+    del hooks
+    paths = _paths(args)
+    src = Path(args.source)
+    gaz_path = Path(args.gazetteer) if args.gazetteer else paths.profile.with_name(GAZETTEER)
+    out = Path(args.out) if args.out else paths.reach_rows
+    try:
+        gaz = Gazetteer.from_json(gaz_path)
+        read_on = date.fromtimestamp(src.stat().st_mtime).isoformat()
+        counts = import_file(src, gaz, out, read_on)
+    except (OSError, ValueError, KeyError, IndexError, TypeError) as exc:
+        return _err(f"reach import: {type(exc).__name__}: {exc}")
+    print(
+        f"imported {counts['rows']} readings to {out}: {counts['located']} with a located place, "
+        f"{counts['unlocated']} places not found"
+    )
+    print("the next refresh (atlr run --light) puts them on the site")
+    return 0
+
+
 def cmd_check(args: argparse.Namespace, hooks: Hooks) -> int:
     del hooks
     paths = _paths(args)
@@ -792,6 +815,7 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
             me=build_service(paths, _me_runner_for(args, hooks), models=args.models),
             meaning=meaning,
             weights_path=paths.tracking.parent / FILE_NAME,
+            writing_dir=paths.writing,
         )
     except OSError as exc:
         return _err(f"could not listen on 127.0.0.1:{args.port}: {exc}")
@@ -1177,6 +1201,18 @@ def build_parser() -> argparse.ArgumentParser:
     dismiss.add_argument("id", help="the item id shown in the site's details")
     dismiss.add_argument("--undo", action="store_true", help="bring a dismissed item back")
     dismiss.set_defaults(func=cmd_dismiss)
+
+    reach = sub.add_parser("reach", help="getting there: where programs are and who pays")
+    reach_sub = reach.add_subparsers(dest="reach_command", required=True)
+    reach_import = reach_sub.add_parser(
+        "import", help="geocode a reachability reading into private-data/reach.jsonl"
+    )
+    reach_import.add_argument("source", help="the readings (a JSON list)")
+    reach_import.add_argument(
+        "--gazetteer", help=f"offline gazetteer (default: local/{GAZETTEER}; see scripts/)"
+    )
+    reach_import.add_argument("--out", help="default: private-data/reach.jsonl")
+    reach_import.set_defaults(func=cmd_reach_import)
 
     check = sub.add_parser("check", help="verify every known.toml entry was found")
     check.add_argument("--known", help="known list (default: ROOT/known.toml)")

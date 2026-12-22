@@ -24,7 +24,8 @@ Security:
 ``GET /api/kit?name=<file>`` (v8) returns one application kit from ``local/applications`` as
 the To do page's panel shows it (see ``atelier.kits``): one plain ``.md`` name, no path.
 ``GET /api/kits`` lists them all as typed blocks for the To do page's Apply list (see
-``atelier.apply_kits``).
+``atelier.apply_kits``). ``GET /api/apply`` (P17) returns what each application asks for, for
+the page's "copy for Docs" (``atelier.apply_details``; 404 without a writing folder).
 
 Two more routes (v7): ``GET /api/status`` returns ``local/status.json`` as the Status tab shows
 it (see ``atelier.status``), read on every request. ``GET /api/inbox`` lists the screenshots
@@ -73,6 +74,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from atelier.apply_details import listing_first_years, load_details
 from atelier.apply_kits import list_kits
 from atelier.calendar_feed import CALENDAR_PATH, build_calendar
 from atelier.inbox import MAX_UPLOAD, Inbox, UnsupportedType, UploadError
@@ -182,6 +184,7 @@ def local_now() -> datetime:
 API_INBOX = "/api/inbox"
 API_KIT = "/api/kit"
 API_KITS = "/api/kits"
+API_APPLY = "/api/apply"
 API_EXPAND = "/api/expand"
 API_EXPAND_SEARCH = "/api/expand-search"
 API_SMART = "/api/smart_filters"
@@ -697,7 +700,9 @@ class AtelierServer(ThreadingHTTPServer):
         me: MeService | None = None,
         meaning: "MeaningSearch | None" = None,
         weights_path: Path | None = None,
+        writing_dir: Path | None = None,
     ) -> None:
+        self.writing_dir = writing_dir
         self.me = me
         self.weights_path = weights_path
         self.weights_token = secrets.token_urlsafe(32)
@@ -801,6 +806,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == API_KITS:
             self._get_kits()
+            return
+        if path == API_APPLY:
+            self._get_apply()
             return
         if path == API_INBOX:
             if self.server.inbox is None:
@@ -1153,6 +1161,26 @@ class _Handler(BaseHTTPRequestHandler):
         kits = [] if self.server.kits_dir is None else list_kits(self.server.kits_dir)
         self._json(HTTPStatus.OK, {"kits": kits})
 
+    def _get_apply(self) -> None:
+        """``GET /api/apply``: what each application asks for, for the page's "copy for Docs"
+        (``atelier.apply_details``), read fresh from ``local/writing``; 404 without it. The
+        same Host and Origin checks as ``/api/kits``: a page on another origin cannot read it.
+        Never written under ``site/``: it holds verbatim prompts and Drive links."""
+        if self.server.writing_dir is None:
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+        if not self._same_origin(required=False):
+            self._send(HTTPStatus.FORBIDDEN, b"forbidden origin\n")
+            return
+        try:
+            listing = listing_first_years(self.server.site_dir / "data.json")
+            details = load_details(self.server.writing_dir, listing)
+        except (OSError, ValueError) as exc:
+            print(f"atelier serve: application details unavailable: {exc}", file=sys.stderr)
+            self._send(HTTPStatus.INTERNAL_SERVER_ERROR, b"application details unavailable\n")
+            return
+        self._json(HTTPStatus.OK, {"apply": details})
+
     def do_PUT(self) -> None:
         if not self._guard():
             return
@@ -1354,6 +1382,7 @@ def make_server(
     me: MeService | None = None,
     meaning: "MeaningSearch | None" = None,
     weights_path: Path | None = None,
+    writing_dir: Path | None = None,
 ) -> AtelierServer:
     """A server bound to 127.0.0.1:``port`` (0 picks a free port); ``status_path`` is the
     ``local/status.json`` that ``GET /api/status`` reads; ``kits_dir`` the
@@ -1372,4 +1401,5 @@ def make_server(
         me=me,
         meaning=meaning,
         weights_path=weights_path,
+        writing_dir=writing_dir,
     )

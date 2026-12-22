@@ -428,7 +428,7 @@ td.who .sep, td.program .sep { color: var(--faint); }
    so even the first tag drops when it does not fit; the why is
    prose, kept on that line at most 100% wide, and is the one part cut with an ellipsis. */
 .grid td.program .pwi { display: flex; flex-wrap: wrap; align-items: baseline; height: 1lh; overflow: hidden; min-width: 0; }
-.grid td.program .pwi::before { content: "\200b"; width: 0; }
+.grid td.program .pwi::before { content: "\200b"; width: 0; font-family: var(--sans); font-size: 13.5px; } /* set as the " · " is, so the line keeps its baseline when every part has dropped */
 .grid td.program .pp { flex: none; white-space: nowrap; }
 .grid td.program .pp.why { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 /* a tail left less than 8ch shows nothing, not a stub ("· …", "×…"): whole-ish or not at all */

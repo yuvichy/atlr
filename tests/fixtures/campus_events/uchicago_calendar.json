@@ -1,0 +1,303 @@
+{
+ "meta": {
+  "type": "events",
+  "total_results": 14,
+  "per_page": 100,
+  "page": 1,
+  "total_pages": 1
+ },
+ "data": [
+  {
+   "id": 961801,
+   "title": "Research Abroad Planning Night",
+   "url": "https://events.uchicago.edu/event/961801-research-abroad-planning-night",
+   "date_iso": "2027-01-21T18:00:00-06:00",
+   "date_time": "6:00pm - 7:30pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "location": "Sample Commons, East Room",
+   "group_title": "Example Office of Away Programs",
+   "summary": null,
+   "description": "Students who spent a term elsewhere share what they packed and what they would skip. Advisers then go over how to pick a site and when forms are due, with snacks at the end of",
+   "event_types": [
+    "International",
+    "Open Houses"
+   ],
+   "event_types_audience": [
+    "Undergraduate Student"
+   ]
+  },
+  {
+   "id": 961802,
+   "title": "Scholarship Question Hour",
+   "url": "https://events.uchicago.edu/event/961802-scholarship-question-hour",
+   "date_iso": "2027-01-14T14:00:00-06:00",
+   "date_time": "2:00pm - 3:00pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "location": "Sample Reading Room, Room 2",
+   "group_title": "Example Awards Office",
+   "summary": null,
+   "description": "Drop by with any question about a national scholarship and an adviser will talk it over with you. Thursdays, 2:00 PM - 3:00 PM.",
+   "event_types": null,
+   "event_types_audience": [
+    "Undergraduate Student"
+   ]
+  },
+  {
+   "id": 961803,
+   "title": "Scholarship Question Hour",
+   "url": "https://events.uchicago.edu/event/961803-scholarship-question-hour",
+   "date_iso": "2027-01-28T14:00:00-06:00",
+   "date_time": "2:00pm - 3:00pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "location": "Sample Reading Room, Room 2",
+   "group_title": "Example Awards Office",
+   "summary": null,
+   "description": "Drop by with any question about a national scholarship and an adviser will talk it over with you. Thursdays, 2:00 PM - 3:00 PM.",
+   "event_types": null,
+   "event_types_audience": [
+    "Undergraduate Student"
+   ]
+  },
+  {
+   "id": 961804,
+   "title": "Neuroscience Lunch Talk: Oriel Pashko, PhD",
+   "url": "https://events.uchicago.edu/event/961804-neuroscience-lunch-talk-example",
+   "date_iso": "2027-02-09T12:00:00-06:00",
+   "date_time": "12:00pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "location": "Sample Pavilion, Room 3",
+   "group_title": "Example Neural Sciences Center",
+   "summary": null,
+   "description": "Neuroscience Lunch Talk Tuesday, February 9th, 12:00 pm Oriel Pashko, PhD Example University Sample Pavilion 3 “An invented talk title” Abstract : an invented abstract about how a toy network learns to count.",
+   "event_types": [
+    "Lectures-Seminars"
+   ],
+   "event_types_audience": [
+    "Academic-Faculty",
+    "Graduate Student",
+    "Post-Docs"
+   ]
+  },
+  {
+   "id": 961805,
+   "title": "Lattice Puzzles seminar: Tamsin Orlo",
+   "url": "https://events.uchicago.edu/event/961805-lattice-puzzles-seminar-tamsin-orlo",
+   "date_iso": "2027-01-26T15:10:00-06:00",
+   "date_time": "3:10pm - 4:10pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "location": null,
+   "group_title": "Example Department of Mathematics",
+   "summary": null,
+   "description": null,
+   "event_types": null,
+   "event_types_audience": null
+  },
+  {
+   "id": 961806,
+   "title": "Data Science Lunch Talks: Wren Albescu (UChicago)",
+   "url": "https://events.uchicago.edu/event/961806-data-science-lunch-talks-example",
+   "date_iso": "2027-02-17T12:30:00-06:00",
+   "date_time": "12:30pm - 1:30pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "location": "Sample Commons, Room 4",
+   "group_title": "Example Center for Data Science",
+   "summary": null,
+   "description": "An invented lunch series on data science. Food at 12:15pm, talk at 12:30pm, questions until 1:30pm, in the commons on the first floor.",
+   "event_types": [
+    "Lectures-Seminars"
+   ],
+   "event_types_audience": [
+    "Academic-Faculty",
+    "Alumni",
+    "Graduate Student",
+    "Post-Docs",
+    "Public",
+    "Staff",
+    "Undergraduate Student"
+   ]
+  },
+  {
+   "id": 961807,
+   "title": "Data Science Lunch Talks: Wren Albescu (UChicago)",
+   "url": "https://events.uchicago.edu/event/961807-data-science-lunch-talks-example",
+   "date_iso": "2027-02-17T12:30:00-06:00",
+   "date_time": "12:30pm - 1:30pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "location": "Sample Commons, Room 4",
+   "group_title": "Example Master's Program in Data",
+   "summary": null,
+   "description": "An invented lunch series on data science. Food at 12:15pm, talk at 12:30pm, questions until 1:30pm, in the commons on the first floor.",
+   "event_types": [
+    "Lectures-Seminars"
+   ],
+   "event_types_audience": null
+  },
+  {
+   "id": 961808,
+   "title": "Lecture on Lighthouse Keepers and Their Logs",
+   "url": "https://events.uchicago.edu/event/961808-lecture-on-lighthouse-keepers-and-their-logs",
+   "date_iso": "2027-02-23T16:00:00-06:00",
+   "date_time": "4:00pm - 5:15pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "location": "Sample Hall, Room 8",
+   "group_title": "Example Center for Coastal Studies",
+   "summary": null,
+   "description": "Given by the visiting fellowship holder for this year, an invented lecture on what lighthouse logbooks say about weather and ships.",
+   "event_types": [
+    "Featured",
+    "International",
+    "Ongoing"
+   ],
+   "event_types_audience": [
+    "Academic-Faculty",
+    "Alumni",
+    "Graduate Student",
+    "Post-Docs",
+    "Public",
+    "Staff",
+    "Undergraduate Student"
+   ]
+  },
+  {
+   "id": 961809,
+   "title": "PhD Thesis Defense: Quill Sample, Program in Example Studies",
+   "url": "https://events.uchicago.edu/event/961809-phd-thesis-defense-example",
+   "date_iso": "2027-02-24T10:30:00-06:00",
+   "date_time": "10:30am - 12:00pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "location": "Example Annex, Room 12",
+   "group_title": "Example Department of Sample Chemistry",
+   "summary": null,
+   "description": "An invented defense used to test the drop-words filter.",
+   "event_types": [
+    "Lectures-Seminars"
+   ],
+   "event_types_audience": [
+    "Graduate Student",
+    "Staff"
+   ]
+  },
+  {
+   "id": 961810,
+   "title": "Everyday Choices Talks: Ansel Vorrimek",
+   "url": "https://events.uchicago.edu/event/961810-everyday-choices-talks-ansel-vorrimek",
+   "date_iso": "2027-02-12T10:30:00-06:00",
+   "date_time": "10:30am - 11:45am",
+   "is_all_day": null,
+   "is_canceled": null,
+   "location": "Sample Hall, Room 14",
+   "group_title": "Example Department of Behavior Studies",
+   "summary": null,
+   "description": "An invented talk on why people queue in the order they do.",
+   "event_types": [
+    "Discussions-Forums",
+    "Lectures-Seminars",
+    "Research"
+   ],
+   "event_types_audience": [
+    "Academic-Faculty",
+    "Graduate Student",
+    "Post-Docs",
+    "Staff",
+    "Undergraduate Student"
+   ]
+  },
+  {
+   "id": 961811,
+   "title": "Stretch Break for Reading Period",
+   "url": "https://events.uchicago.edu/event/961811-stretch-break-for-reading-period",
+   "date_iso": "2027-01-15T13:20:00-06:00",
+   "date_time": "1:20pm - 1:50pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "location": "Sample Wellness House",
+   "group_title": "Student Wellness",
+   "summary": null,
+   "description": "A short weekly stretch break for anyone on campus, no experience needed.",
+   "event_types": [
+    "Training-Workshops"
+   ],
+   "event_types_audience": [
+    "Academic-Faculty",
+    "Graduate Student",
+    "Staff",
+    "Undergraduate Student"
+   ]
+  },
+  {
+   "id": 961812,
+   "title": "Postgraduate Award Information Session – February 18, 2027",
+   "url": "https://events.uchicago.edu/event/961812-postgraduate-award-information-session",
+   "date_iso": "2027-02-18T15:00:00-06:00",
+   "date_time": "3:00pm - 4:00pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "location": null,
+   "group_title": "Example Awards Office",
+   "summary": null,
+   "description": "An invented session on awards that fund a year of study or project work after graduation. In this session, you",
+   "event_types": null,
+   "event_types_audience": [
+    "Alumni",
+    "Undergraduate Student"
+   ]
+  },
+  {
+   "id": 961813,
+   "title": "Folded Paper Birds Display",
+   "url": "https://events.uchicago.edu/event/961813-folded-paper-birds-display",
+   "date_iso": "2026-12-30T00:00:00-06:00",
+   "date_time": null,
+   "is_all_day": 1,
+   "is_canceled": null,
+   "location": "Example Arts Center",
+   "group_title": "Example Arts Center",
+   "summary": null,
+   "description": "An invented display of folded paper birds made by a student design team, on view in the lobby.",
+   "event_types": [
+    "Arts",
+    "Exhibitions"
+   ],
+   "event_types_audience": null
+  },
+  {
+   "id": 961814,
+   "title": "Open Rehearsal: An Invented Spring Play",
+   "url": "https://events.uchicago.edu/event/961814-open-rehearsal-an-invented-spring-play",
+   "date_iso": "2027-01-05T00:00:00-06:00",
+   "date_time": null,
+   "is_all_day": 1,
+   "is_canceled": null,
+   "location": null,
+   "group_title": "Court Theatre",
+   "summary": null,
+   "description": "An invented open rehearsal followed by a talk with the cast about staging a new play.",
+   "event_types": [
+    "Arts",
+    "Community Events",
+    "Discussions-Forums",
+    "Lectures-Seminars",
+    "Performances",
+    "Theater"
+   ],
+   "event_types_audience": [
+    "Academic-Faculty",
+    "Alumni",
+    "Graduate Student",
+    "Post-Docs",
+    "Public",
+    "Staff",
+    "Undergraduate Student"
+   ]
+  }
+ ]
+}

@@ -1,0 +1,152 @@
+<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0">
+  <channel><title>University of Chicago Public Events occurring between Saturday, December 19, 2026 9:05 AM CST and Saturday, December 26, 2026 9:05 AM CST</title>
+<description>A listing of public events for University of Chicago occurring between Saturday, December 19, 2026 9:05 AM CST and Saturday, December 26, 2026 9:05 AM CST.</description>
+<language>en-us</language>
+<lastBuildDate>Sat, 19 Dec 2026 15:05:00 GMT</lastBuildDate>
+<category>Public Events</category>
+<generator>Campus Labs Engage</generator>
+<ttl>300</ttl>
+<pubDate>Sat, 19 Dec 2026 15:05:00 GMT</pubDate>
+<link>https://blueprint.uchicago.edu/events</link><item>
+  <title>Quiet Saturday Gathering</title>
+  <guid>https://engage-a.example.edu/event/900411</guid>
+  <link>https://engage-a.example.edu/event/900411</link>
+  <description><![CDATA[<div class="h-event vevent">
+  <div class="p-name summary">Quiet Saturday Gathering</div>
+  <div class="p-description description"><p>Quiet Saturday Gathering is an invented weekly meeting with songs, a short reading and tea afterwards, and anyone who is new is welcome to</p></div>
+  <div>
+    <p>
+      From <time class="dt-start dtstart" datetime="2026-12-26T11:30:00.0000000-05:00" title="2026-12-26T11:30:00.0000000-05:00">Saturday, December 26, 2026 11:30 AM</time>
+      to <time class="dt-end dtend" datetime="2026-12-26T13:00:00.0000000-05:00" title="2026-12-26T13:00:00.0000000-05:00">1:00 PM EST</time>
+      at <span class="p-location location">Example Chapel Annex 12</span>.
+    </p>
+  </div>
+</div>]]></description>
+  <category>Spirituality</category>
+  <pubDate>Sat, 19 Dec 2026 15:06:10 GMT</pubDate>
+  <start xmlns="events">Sat, 26 Dec 2026 16:30:00 GMT</start>
+  <end xmlns="events">Sat, 26 Dec 2026 18:00:00 GMT</end>
+  <location xmlns="events">Example Chapel Annex 12</location>
+  <status xmlns="events">confirmed</status>
+</item>
+<item>
+  <title>Example Student Choir Rehearsal</title>
+  <guid>https://engage-a.example.edu/event/900412</guid>
+  <link>https://engage-a.example.edu/event/900412</link>
+  <description><![CDATA[<div class="h-event vevent">
+  <div class="p-name summary">Example Student Choir Rehearsal</div>
+  <div class="p-description description"><p>&nbsp;Open rehearsal of an invented student choir</p></div>
+  <div>
+    <p>
+      From <time class="dt-start dtstart" datetime="2027-01-04T18:00:00.0000000-05:00" title="2027-01-04T18:00:00.0000000-05:00">Monday, January 4, 2027 6:00 PM</time>
+      to <time class="dt-end dtend" datetime="2027-01-04T20:00:00.0000000-05:00" title="2027-01-04T20:00:00.0000000-05:00">8:00 PM EST</time>
+      at <span class="p-location location">Example Music Hall 4</span>.
+    </p>
+  </div>
+</div>]]></description>
+  <category>Arts</category>
+  <pubDate>Sat, 19 Dec 2026 15:06:10 GMT</pubDate>
+  <start xmlns="events">Mon, 04 Jan 2027 23:00:00 GMT</start>
+  <end xmlns="events">Tue, 05 Jan 2027 01:00:00 GMT</end>
+  <location xmlns="events">Example Music Hall 4</location>
+  <status xmlns="events">confirmed</status>
+  <host xmlns="events">Example Student Choir</host>
+</item>
+<item>
+  <title>Meet AI Startups Hiring Students</title>
+  <guid>https://engage-b.example.edu/event/900413</guid>
+  <link>https://engage-b.example.edu/event/900413</link>
+  <description><![CDATA[<div class="h-event vevent">
+  <div class="p-name summary">Meet AI Startups Hiring Students</div>
+  <div class="p-description description"><p>
+
+Small AI teams with open student roles</p></div>
+</div>
+<div class="structured-content text" data-testid="text-content">
+<div>
+<p>Drop by <a href="https://hub.example.edu/">the Example Hub</a> to meet a handful of invented AI companies with internships and first jobs. A few tables in one room, so there is time to talk.</p>
+<p>Expect:</p>
+<ul>
+<li>Teams with open internships</li>
+<li>What each team makes and who it needs</li>
+<li>Support for students starting their own company</li>
+</ul>
+<p>All majors welcome: the teams hire for design and operations as well as engineering.</p>
+</div>
+</div></div>
+  <div>
+    <p>
+      From <time class="dt-start dtstart" datetime="2027-01-14T17:30:00.0000000-05:00" title="2027-01-14T17:30:00.0000000-05:00">Thursday, January 14, 2027 5:30 PM</time>
+      to <time class="dt-end dtend" datetime="2027-01-14T19:00:00.0000000-05:00" title="2027-01-14T19:00:00.0000000-05:00">7:00 PM EST</time>
+      at <span class="p-location location">Example Hub</span>.
+    </p>
+  </div>
+</div>]]></description>
+  <category>ThoughtfulLearning</category>
+  <category><![CDATA[Career Exploration & Development]]></category>
+  <category>Campus Life Experience</category>
+  <category><![CDATA[Campus Life Experience: Career Exploration & Leadership Development]]></category>
+  <pubDate>Sat, 19 Dec 2026 15:04:31 GMT</pubDate>
+  <start xmlns="events">Thu, 14 Jan 2027 22:30:00 GMT</start>
+  <end xmlns="events">Fri, 15 Jan 2027 00:00:00 GMT</end>
+  <location xmlns="events">Example Hub</location>
+  <status xmlns="events">confirmed</status>
+  <host xmlns="events">Example Founders Hub</host>
+</item>
+<item>
+  <title>Agentic AI for Everyone</title>
+  <guid>https://engage-b.example.edu/event/900414</guid>
+  <link>https://engage-b.example.edu/event/900414</link>
+  <description><![CDATA[<div class="h-event vevent">
+  <div class="p-name summary">Agentic AI for Everyone</div>
+  <div class="p-description description"><p>An invented plain-language hour on programs that work toward a goal over many steps: what they are good at, how they fail, and how much to let them decide, with time for</p></div>
+  <div>
+    <p>
+      From <time class="dt-start dtstart" datetime="2027-02-03T12:00:00.0000000-05:00" title="2027-02-03T12:00:00.0000000-05:00">Wednesday, February 3, 2027 12:00 PM</time>
+      to <time class="dt-end dtend" datetime="2027-02-03T13:00:00.0000000-05:00" title="2027-02-03T13:00:00.0000000-05:00">1:00 PM EST</time>
+      at <span class="p-location location"><a href="https://library.example.edu/event/900416" class="url">Online</a></span>.
+    </p>
+  </div>
+</div>]]></description>
+  <category>ThoughtfulLearning</category>
+  <category><![CDATA[Civic Engagement, Public Service, & Philanthropy]]></category>
+  <category><![CDATA[Science & Nature]]></category>
+  <category>Campus Life Experience: Academic Enhancement  </category>
+  <pubDate>Sat, 19 Dec 2026 15:04:31 GMT</pubDate>
+  <start xmlns="events">Wed, 03 Feb 2027 17:00:00 GMT</start>
+  <end xmlns="events">Wed, 03 Feb 2027 18:00:00 GMT</end>
+  <location xmlns="events">https://library.example.edu/event/900416</location>
+  <status xmlns="events">confirmed</status>
+  <host xmlns="events">Example Library</host>
+</item>
+<item>
+  <title>From Classroom to Career: Actuarial Info Session with Example Mutual Co. </title>
+  <guid>https://engage-b.example.edu/event/900415</guid>
+  <link>https://engage-b.example.edu/event/900415</link>
+  <description><![CDATA[<div class="h-event vevent">
+  <div class="p-name summary">From Classroom to Career: Actuarial Info Session with Example Mutual Co. </div>
+  <div class="p-description description"><p>From Classroom to Career: Actuarial Info Session with Example Mutual
+&nbsp;
+Wondering what an actuary does all day? Invented junior analysts from Example Mutual talk about their first year and take questions about what it&rsquo;s</p></div>
+  <div>
+    <p>
+      From <time class="dt-start dtstart" datetime="2027-01-12T13:40:00.0000000-05:00" title="2027-01-12T13:40:00.0000000-05:00">Tuesday, January 12, 2027 1:40 PM</time>
+      to <time class="dt-end dtend" datetime="2027-01-12T15:10:00.0000000-05:00" title="2027-01-12T15:10:00.0000000-05:00">3:10 PM EST</time>
+      at <span class="p-location location"><a href="https://careers.example.edu/events/900417" class="url">Online</a></span>.
+    </p>
+  </div>
+</div>]]></description>
+  <category>Social</category>
+  <category><![CDATA[Career Exploration & Development]]></category>
+  <category>Leadership Development</category>
+  <category><![CDATA[Community Building & Social Activities]]></category>
+  <pubDate>Sat, 19 Dec 2026 15:04:31 GMT</pubDate>
+  <start xmlns="events">Tue, 12 Jan 2027 18:40:00 GMT</start>
+  <end xmlns="events">Tue, 12 Jan 2027 20:10:00 GMT</end>
+  <location xmlns="events">https://careers.example.edu/events/900417</location>
+  <status xmlns="events">confirmed</status>
+  <host xmlns="events">Example Career Center </host>
+</item>
+</channel>
+</rss>

@@ -295,7 +295,7 @@ def names_agree(a: PersonName, b: PersonName) -> str | None:
 
 def looks_like_name(text: str) -> bool:
     """A person's name: two to five words, each capitalised or an initial, none of them a
-    department or topic word ("Human Genetics", "AI & Computer-Aided Reading" are not)."""
+    department or topic word ("Human Genetics", "Signal & Pattern-Based Methods" are not)."""
     words = strip_credentials(text).split()
     if not 2 <= len(words) <= 5:
         return False

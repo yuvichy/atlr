@@ -192,10 +192,17 @@ def _add(sites: list[dict[str, Any]], place: Place | None) -> None:
 
 
 _QUOTE = re.compile(r"(?:^|(?<=[\s(\[:;,]))['\"“‘]([^'\"“”‘’]{4,}?)['\"”’](?=[\s.,;:)\]]|$)")
+# whole words only: "ASTRIP" is no trip, "Leaderboard" no board, "MoonHouse" no housing (and
+# a board of directors is no board)
 _TRAVEL = re.compile(
-    r"travel|flight|airfare|air fare|transport|fares?\b|visa|trip|reimburs", re.IGNORECASE
+    r"\b(?:travel\w*|flights?|air ?fares?|fares?|transport\w*|visas?|trips?|reimburs\w*)\b",
+    re.IGNORECASE,
 )
-_HOUSING = re.compile(r"hous|accommodat|lodg|dorm|room|hotel|board|residence hall", re.IGNORECASE)
+_HOUSING = re.compile(
+    r"\b(?:housing|housed|accommodat\w*|lodg\w*|dorms?|dormitor(?:y|ies)|rooms?|hotels?"
+    r"|board(?!\s+(?:of|members?|meetings?)\b)|residence halls?)\b",
+    re.IGNORECASE,
+)
 _SENTENCE = re.compile(r"(?<=[.;])\s+")
 _BLOCKED = re.compile(
     r"\b403\b|\bblocked\b|search[- ]only|search results? only|could not (?:be )?(?:read|load|"

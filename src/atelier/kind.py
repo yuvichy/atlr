@@ -11,12 +11,17 @@ file, because it is a classification and not a preference.
 
 ``date_role`` says what the item's one date is: ``"happens"`` (the day the thing takes place:
 calendar talks and campus events, and catalogue events whose date text names no apply or
-register date), ``"closes"`` (an application or entry deadline) or None (no date, or the
-evidence does not decide). The page prints ``on Mar 19`` only for ``"happens"``.
+register date, or whose reading's dates hold it), ``"closes"`` (an application or entry
+deadline) or None (no date, or the evidence does not decide). The page prints ``on Mar 19``
+only for ``"happens"``.
 """
 
 import re
+from collections.abc import Mapping
+from datetime import date
 from typing import Any
+
+from atelier.program_dates import program_span
 
 VERBS = ("apply", "attend", "compete")
 
@@ -166,8 +171,13 @@ def kind_text(kind: dict[str, str | None] | None) -> str:
     return f"{verb} · {noun}" if noun else verb
 
 
-def date_role(item: dict[str, Any]) -> str | None:
-    """``"happens"``, ``"closes"`` or None (no date, or the evidence does not decide)."""
+def date_role(item: dict[str, Any], reading: Mapping[str, Any] | None = None) -> str | None:
+    """``"happens"``, ``"closes"`` or None (no date, or the evidence does not decide).
+
+    A catalogue event whose own date text is empty is decided by its reachability
+    ``reading``: a date inside the dates the reading's duration names is the day it happens
+    (for an attend or compete reading), a date before them closes, and an apply reading's
+    date closes."""
     if item.get("type") == "lab" or not item.get("deadline"):
         return None
     if item.get("deadline_kind") == "placeholder":
@@ -178,6 +188,21 @@ def date_role(item: dict[str, Any]) -> str | None:
         assessment = item.get("assessment") or {}
         text = assessment.get("deadline_text") or item.get("evidence_quote") or ""
         if not text.strip():
-            return None
+            return _role_from_reading(str(item["deadline"]), reading)
         return "closes" if _CLOSES_TEXT.search(text) else "happens"
     return "closes"
+
+
+def _role_from_reading(deadline: str, reading: Mapping[str, Any] | None) -> str | None:
+    if not reading:
+        return None
+    try:
+        day = date.fromisoformat(deadline[:10])
+    except ValueError:
+        return None
+    span = program_span(str(reading.get("duration") or ""), day)
+    if span is not None and day < span.start:
+        return "closes"
+    if span is not None and day <= span.end and reading.get("kind") in ("attend", "compete"):
+        return "happens"
+    return "closes" if reading.get("kind") == "apply" and span is None else None

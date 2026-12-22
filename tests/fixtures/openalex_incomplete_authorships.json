@@ -1,0 +1,51 @@
+{
+ "meta": {
+  "count": 1,
+  "next_cursor": null
+ },
+ "results": [
+  {
+   "id": "https://openalex.org/W0000000301",
+   "display_name": "Example study 301",
+   "publication_date": "2025-03-17",
+   "authorships": [
+    {
+     "author": {
+      "id": null,
+      "display_name": "Sol Sample"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I40347166",
+       "display_name": "University of Chicago"
+      }
+     ]
+    },
+    {
+     "author": {
+      "id": "https://openalex.org/A0000000302",
+      "display_name": null
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I40347166",
+       "display_name": "University of Chicago"
+      }
+     ]
+    },
+    {
+     "author": {
+      "id": "https://openalex.org/A0000000303",
+      "display_name": "Dagmar Example"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I40347166",
+       "display_name": "University of Chicago"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

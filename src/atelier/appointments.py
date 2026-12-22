@@ -219,17 +219,23 @@ _NOTES = {
 }
 
 
-def _titles(item: Opportunity) -> list[str]:
+def _own_titles(item: Opportunity) -> list[str]:
+    """The profile's and the roster's titles (not the one read from a profile page)."""
     out = []
     if item.profile is not None and item.profile.title is not None:
         out.append(item.profile.title.text)
     if item.extras is not None and item.extras.title:
         out.append(item.extras.title)
+    return [_ADMIN_EMERITUS.sub(" ", t) for t in out]
+
+
+def _titles(item: Opportunity) -> list[str]:
+    out = _own_titles(item)
     # only a title read from a profile page: a cache entry kept by name alone (no page) may
     # belong to someone else with the same name
     if item.contacts is not None and item.contacts.title and item.contacts.page_url:
-        out.append(item.contacts.title)
-    return [_ADMIN_EMERITUS.sub(" ", t) for t in out]
+        out.append(_ADMIN_EMERITUS.sub(" ", item.contacts.title))
+    return out
 
 
 def _texts(item: Opportunity) -> list[str]:
@@ -386,9 +392,13 @@ def classify(item: Opportunity, config: FacultyStatus) -> Status:
 
 def _by_title(item: Opportunity) -> Status | None:
     titles = _titles(item)
+    own = _own_titles(item)
     # a professorship in any title (the profile's, the directory's, the page's) makes a
-    # lecturer, trainee or affiliate role read from another title secondary
-    professor = any(_holds_professorship(t) for t in titles)
+    # lecturer, trainee or affiliate role read from another title secondary; but a page
+    # title never cancels a more specific professor rank the profile or the roster gives
+    # ("Professor" read from a page against "Assistant Instructional Professor")
+    ranked = any(_PROFESSOR.search(t) for t in own)
+    professor = any(_holds_professorship(t) for t in (own if ranked else titles))
     for title in titles:
         status = _title_status(title, professor)
         if status is not None:
@@ -511,8 +521,22 @@ def _departure(item: Opportunity, config: FacultyStatus) -> _Claim | None:
             ):
                 continue
             said = " ".join(match.group(0).split())
-            return _Claim(_PLACE_END.split(said)[0][:80], bool(match.group("strong")))
+            strong = bool(match.group("strong")) and _about_person(item, text, match.start())
+            return _Claim(_PLACE_END.split(said)[0][:80], strong)
     return None
+
+
+_PRONOUN = frozenset({"she", "he", "they"})
+
+
+def _about_person(item: Opportunity, text: str, start: int) -> bool:
+    """The word right before "has moved to" is the person: a pronoun or a word of their
+    name ("Demarest has moved to", not "alumni of the lab have moved to" or "her postdoc Jane
+    Roe has moved to")."""
+    before = re.findall(r"[\w'’-]+", text[:start])
+    name = {w.lower() for w in re.findall(r"[\w'’-]+", item.contact_name or item.title)}
+    word = before[-1].lower() if before else ""
+    return word in _PRONOUN or word in name
 
 
 # Hosts of UChicago and its partners and operated labs: a lab site there is not elsewhere.

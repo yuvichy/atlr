@@ -186,7 +186,13 @@ from atelier.confirm import (
 from atelier.dedupe import fold_cycles, fold_into_catalogue
 from atelier.enrich import lab_research, labcrawl
 from atelier.enrich.connections import apply_connections, link_talks
-from atelier.enrich.contacts import CONTACTS_FILE, load_contacts, read_contacts, save_contacts
+from atelier.enrich.contacts import (
+    CONTACTS_FILE,
+    distrust_old_titles,
+    load_contacts,
+    read_contacts,
+    save_contacts,
+)
 from atelier.enrich.digest import LABEL as DIGEST_LABEL
 from atelier.enrich.digest import digest_people
 from atelier.enrich.grants import collect_grants
@@ -2251,6 +2257,10 @@ def run_light(paths: Paths, env: Env) -> Path:
 
     env.log(LIGHT_STEPS[4])
     items = apply_placeholders(items, today)
+    # saved titles an older contacts parser read (page menus) must not rank anyone
+    items = distrust_old_titles(
+        items, load_contacts(paths.contacts, today=today, warnings=warnings)
+    )
     env.log(LIGHT_STEPS[5])
     items = rank(items, profile)
     env.log(LIGHT_STEPS[6])
@@ -2341,6 +2351,9 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
     env.log("enrich: prestige")
     items = apply_prestige(items)
     env.log("rank")
+    items = distrust_old_titles(
+        items, load_contacts(paths.contacts, today=today, warnings=warnings)
+    )
     items = rank(items, profile)
     env.log("save state and profiles")
     save_state(paths.state, items)

@@ -1,0 +1,14 @@
+# Reviewed false positives (2026-12-22). All values are invented or names; none is a credential.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "reviewed non-secrets: storage-key names and invented test keys"
+regexTarget = "match"
+regexes = [
+  '''atelier\.forgotten\.v1''',
+  '''atelier\.lenses\.v1\.adopted''',
+  '''0123456789abcdef''',
+  '''sk-test-0123456789abcdef''',
+  '''algoliaApiKey:"0{32}"''',
+]

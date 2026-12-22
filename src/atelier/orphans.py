@@ -300,3 +300,94 @@ def repair_tracking_orphans(
         return items
     warnings.append(f"Saved records re-attached to the person they belong to: {len(fixed)}")
     return out
+
+
+def _read_json(path: Path) -> Any:
+    """``path`` parsed, or None when it is missing, unreadable or not JSON."""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _one_liners(profiles: Path, wanted: set[str]) -> dict[str, str]:
+    """The checked one-liner (``one_liner_key`` set, as the page shows them) of each wanted id
+    in ``data/profiles.json``."""
+    data = _read_json(profiles)
+    cache = data.get("profiles") if isinstance(data, dict) else None
+    out: dict[str, str] = {}
+    for key in wanted:
+        entry = cache.get(key) if isinstance(cache, dict) else None
+        if not isinstance(entry, dict) or not entry.get("one_liner_key"):
+            continue
+        line = entry.get("one_liner")
+        if isinstance(line, str) and line.strip():
+            out[key] = line.strip()
+    return out
+
+
+def _survivors(dedupe: Path) -> dict[str, str]:
+    """``{folded id: survivor id}`` from ``data/people_dedupe.json``'s merges."""
+    data = _read_json(dedupe)
+    merged = data.get("merged") if isinstance(data, dict) else None
+    out: dict[str, str] = {}
+    for m in merged if isinstance(merged, list) else []:
+        if not isinstance(m, dict) or not isinstance(m.get("survivor"), str):
+            continue
+        for i in _strs(m.get("ids")):
+            if i != m["survivor"]:
+                out[i] = m["survivor"]
+    return out
+
+
+def orphan_notes(
+    tracking: Path,
+    items: list[Opportunity],
+    backups: Path,
+    profiles: Path,
+    dedupe: Path,
+) -> dict[str, dict[str, Any]]:
+    """What the Status page can say about each orphaned saved record, in words (P11,
+    DESIGN.md 43): ``{orphan id: {"name", "kind", "one_liner", "move_to", "evidence"}}``.
+
+    ``name`` and ``kind`` ("person" or "program") come from the newest earlier state file that
+    has the id (``local/backups``), ``one_liner`` from ``data/profiles.json`` (checked ones
+    only); each is "" when unknown. ``move_to`` names the one current person the record may
+    belong to, only with evidence: ``data/people_dedupe.json`` folded the id into that person
+    (``evidence`` "merged"), or exactly one current person has the same name (``evidence``
+    "same name"). A why text that mentions someone is never evidence. The page only offers
+    the move; nothing moves until you press Enter. No orphans: an empty dict, nothing read."""
+    orphans = find_orphans(tracking, items)
+    if not orphans:
+        return {}
+    wanted = set(orphans)
+    history = load_history(backups, wanted)
+    lines = _one_liners(profiles, wanted)
+    survivors = _survivors(dedupe)
+    current = {i.id for i in items}
+    people: dict[str, list[str]] = defaultdict(list)
+    for item in items:
+        if item.type is OppType.LAB:
+            people[normalized_name(item.title)].append(item.id)
+    out: dict[str, dict[str, Any]] = {}
+    for key in orphans:
+        old = history.get(key) or {}
+        name = str(old.get("title") or "").strip()
+        kind = "" if not old else "person" if old.get("type") == OppType.LAB.value else "program"
+        move_to: str | None = None
+        evidence = ""
+        if survivors.get(key) in current:
+            move_to, evidence = survivors[key], "merged"
+        elif kind == "person":
+            norm = normalized_name(name)
+            same = people.get(norm, []) if " " in norm else []
+            if len(same) == 1:
+                move_to, evidence = same[0], "same name"
+        out[key] = {
+            "name": name,
+            "kind": kind,
+            "one_liner": lines.get(key, ""),
+            "move_to": move_to,
+            "evidence": evidence,
+        }
+    return out

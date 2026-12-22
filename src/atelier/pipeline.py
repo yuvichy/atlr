@@ -231,7 +231,7 @@ from atelier.models import (
 from atelier.netguard import public_url, safe_url
 from atelier.normalize import apply_placeholders, apply_status, merge_duplicates, refresh_deadline
 from atelier.normalize_tidy import tidy
-from atelier.orphans import repair_tracking_orphans
+from atelier.orphans import orphan_notes, repair_tracking_orphans
 from atelier.people_dedupe import (
     Ambiguous,
     Merge,
@@ -2137,6 +2137,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         out_dir=paths.site,
         now=env.now,
         health=feed_health(paths),
+        orphans=_orphan_notes(paths, site_items),
     )
     mark_seen(paths.inbox, run.seen)
     save_last_run(
@@ -2198,8 +2199,21 @@ def regenerate_site(
         health=feed_health(paths),
         ratings=export_ratings(paths.me / "ratings.json"),
         evidence=export_evidence(paths.me / "ratings.json"),
+        orphans=_orphan_notes(paths, site_items),
     )
     return index, last
+
+
+def _orphan_notes(paths: Paths, items: list[Opportunity]) -> dict[str, dict[str, Any]]:
+    """What the Status page can say about saved records that match no item (the last-known
+    name and one-liner, and a move it may offer: ``atelier.orphans.orphan_notes``)."""
+    return orphan_notes(
+        paths.tracking,
+        items,
+        paths.tracking.with_name("backups"),
+        paths.profiles,
+        paths.people_dedupe,
+    )
 
 
 def run_light(paths: Paths, env: Env) -> Path:

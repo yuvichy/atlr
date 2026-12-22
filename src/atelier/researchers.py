@@ -10,15 +10,21 @@
   ``recent_years`` window: the count lookup gave 0, or the yearly counts' last work is older),
   and no active grant; also, as before, when OpenAlex counted fewer than ``min_recent_works``
   works, the profile page was read and no other signal fired;
-* otherwise True when an undated research signal fires, else None (unknown, never hidden).
+* otherwise True when a strong undated research signal fires, None (unknown, never hidden)
+  when only a weak one does or nothing is known.
 
 Undated research signals (``research_evidence`` lists them; they never make a quiet person
-active, but they keep a quiet person on the site): a lab link from their own pages
-(``LAB_FROM_PAGE``, or the AI profile's lab URL; a link found only by web search is
-unverified and does not count; ``lab_page_counts``), research wording on their profile page
-or an AI profile summary that describes a lab or research program (``profile_text_counts``;
-a stub profile written from paper titles does not count), and a listing on a research roster
+active, but they keep a quiet person on the site). Strong (they make an unknown person
+active, as before the people audit): a lab link from their own pages (``LAB_FROM_PAGE``, or
+the AI profile's lab URL; a link found only by web search is unverified and does not count;
+``lab_page_counts``) and research wording on their profile page (``profile_text_counts``).
+Weak (they only keep the person on the site: research words are in almost any AI summary): an
+AI profile summary that describes a lab or research program (``profile_text_counts``; a stub
+profile written from paper titles does not count) and a listing on a research roster
 (``RESEARCH_ROSTERS``, e.g. the Computational Neuroscience faculty).
+
+People without a profile URL are keyed by name (``cache_key``); when two people in a run share
+that key, its OpenAlex count could be either person's, so it is neither looked up nor used.
 
 With ``only_active`` on, ``researchers_only`` moves a person out of the site into
 ``data/non_research_faculty.json`` only when ``research_active`` is False, their profile page
@@ -84,8 +90,8 @@ def _ai_profile_describes_research(item: Opportunity) -> bool:
     )
 
 
-def _support(item: Opportunity, entry: Entry | None, config: Researchers) -> list[str]:
-    """Undated research signals (see the module docstring)."""
+def _strong(item: Opportunity, entry: Entry | None, config: Researchers) -> list[str]:
+    """Strong undated research signals (see the module docstring)."""
     found: list[str] = []
     contacts = entry.contacts if entry is not None else None
     if config.lab_page_counts:
@@ -98,6 +104,12 @@ def _support(item: Opportunity, entry: Entry | None, config: Researchers) -> lis
             found.append(f"lab page: {lab}")
     if config.profile_text_counts and contacts is not None and contacts.research_text:
         found.append("profile describes research")
+    return found
+
+
+def _weak(item: Opportunity, config: Researchers) -> list[str]:
+    """Weak undated research signals: they keep a person on the site only."""
+    found: list[str] = []
     if config.profile_text_counts and _ai_profile_describes_research(item):
         found.append("AI profile describes research")
     roster = _roster(item)
@@ -146,14 +158,15 @@ def research_signal(
     item: Opportunity, entry: Entry | None, config: Researchers, today: date
 ) -> tuple[bool | None, tuple[str, ...]]:
     """(research_active, research_evidence) for one person (see the module docstring)."""
-    support = _support(item, entry, config)
+    strong = _strong(item, entry, config)
+    support = (*strong, *_weak(item, config))
     now = _recent(item, entry, config, today) or _grant(item, config, today)
     if now is not None:
         return True, (now, *support)
     if _quiet(item, entry, config, today):
         return False, (f"{QUIET_PREFIX} {since_year(today, config)}", *support)
     if support:
-        return True, tuple(support)
+        return (True if strong else None), support
     answered = entry is not None and entry.works is not None and entry.contacts.page_read
     return (False if answered else None), ()
 
@@ -161,16 +174,32 @@ def research_signal(
 def mark_research(
     items: Iterable[Opportunity], cache: ContactCache, config: Researchers, today: date
 ) -> list[Opportunity]:
-    """Every person with ``research_active`` and ``research_evidence`` set; others as given."""
+    """Every person with ``research_active`` and ``research_evidence`` set; others as given.
+    A count cached under a name key shared by two people is not used (module docstring)."""
+    items = list(items)
+    shared = _shared_name_keys(items)
     out: list[Opportunity] = []
     for item in items:
         if item.type is not OppType.LAB:
             out.append(item)
             continue
         key = cache_key(item)
-        active, evidence = research_signal(item, cache.get(key) if key else None, config, today)
+        entry = cache.get(key) if key else None
+        if entry is not None and key in shared:
+            entry = replace(entry, works=None, works_checked=None)
+        active, evidence = research_signal(item, entry, config, today)
         out.append(replace(item, research_active=active, research_evidence=evidence))
     return out
+
+
+def _shared_name_keys(items: Iterable[Opportunity]) -> set[str]:
+    """``name:`` cache keys that two or more different people (item ids) share."""
+    ids: dict[str, set[str]] = {}
+    for item in items:
+        key = cache_key(item) if item.type is OppType.LAB else None
+        if key is not None and key.startswith("name:"):
+            ids.setdefault(key, set()).add(item.id)
+    return {k for k, v in ids.items() if len(v) > 1}
 
 
 def _due(entry: Entry | None, today: date, config: Researchers) -> bool:
@@ -199,17 +228,26 @@ def lookup_works(
     whose count is missing or older than ``max_age_days``: people with no other research
     signal first, then everyone else, at most ``budget`` people per run. A person with no
     cache entry gets one (empty contacts) to keep the count in. A failed lookup leaves the
-    count unknown (retried next run)."""
+    count unknown (retried next run). People sharing a name key are skipped (module
+    docstring)."""
+    items = list(items)
+    shared = _shared_name_keys(items)
+    if shared:
+        warnings.append(
+            f"Research activity: {len(shared)} name(s) without a profile page share a name "
+            "with another person; their OpenAlex counts are not looked up"
+        )
     first: dict[str, tuple[str, tuple[str, ...]]] = {}
     later: dict[str, tuple[str, tuple[str, ...]]] = {}
     for item in items:
         key = cache_key(item) if item.type is OppType.LAB else None
-        if key is None or key in first or key in later:
+        if key is None or key in shared or key in first or key in later:
             continue
         entry = cache.get(key)
         if not _due(entry, today, config) or _known(item, config, today):
             continue
-        quiet = not _support(item, entry, config) and _grant(item, config, today) is None
+        support = _strong(item, entry, config) + _weak(item, config)
+        quiet = not support and _grant(item, config, today) is None
         (first if quiet else later)[key] = (item.contact_name or item.title, author_urls(item))
     wanted = {**first, **later}
     chosen = dict(list(wanted.items())[: max(config.budget, 0)])

@@ -121,17 +121,34 @@ _DATES = re.compile(
 )
 _PLACE = re.compile(r"\b[A-Z][a-z]+,\s*$")  # "Hartford, " before CT or MT
 _OPENING = re.compile(
-    r"\b(?:opens?|opening|begins?|starts?|webinar|info(?:rmation)?\s+session|event)\b",
+    r"\b(?:opens?|opening|begins?|starts?|starting|webinar|info(?:rmation)?\s+session|event)\b",
     re.IGNORECASE,
+)
+# a date, with no groups (for lookaheads)
+_A_DATE = (
+    rf"(?:(?:{_MON})\.?\s+{_DAY}(?:st|nd|rd|th)?\b|{_DAY}(?:st|nd|rd|th)?\s+(?:of\s+)?(?:{_MON})\b"
+    rf"|\d{{4}}-[01]\d-[0-3]\d\b|(?<![\d/])(?:1[0-2]|0?[1-9])/{_DAY}(?![\d]))"
 )
 # words that state the close: a time in a sentence with an opening or session word counts only
 # when one of these comes before it with no opening word between ("Applications open December 1
-# and close January 6 at 5 PM"); "open until" and "open through" state the close
+# and close January 6 at 5 PM"). "Until" and "through" count only before a date ("through
+# Zoom", "runs until 4 PM" close nothing); "submitted", "received" and "accepted" only of an
+# application ("Applications must be received by", not "those who submitted drafts")
 _CLOSING = re.compile(
-    r"\b(?:due|deadlines?|clos(?:e[sd]?|ing)|until|till|through|thru|no\s+later\s+than"
-    r"|accepted|received|submi(?:t|ts|tted|ssions?))\b",
+    r"\b(?:due|deadlines?|clos(?:e[sd]?|ing)|no\s+later\s+than|submit|apply\s+(?:\w+\s+)?by"
+    rf"|(?:until|till|through|thru)(?=\s+{_A_DATE})"
+    r"|(?:must|should|will|needs?\s+to)\s+be\s+(?:submitted|received|in)"
+    r"|(?:applications?|submissions?|materials|nominations?|proposals?|forms?)\s+"
+    r"(?:(?:are|is|will\s+be|must\s+be|should\s+be)\s+)?(?:submitted|received|accepted))\b",
     re.IGNORECASE,
 )
+# a date range ("Applications open November 1 to January 6 at 5 PM"): after "open" it closes on
+# its second date
+_RANGE = re.compile(
+    rf"{_A_DATE},?\s*(?:to|through|thru|until|till|[-\u2013\u2014])\s*(?={_A_DATE})",
+    re.IGNORECASE,
+)
+_OPEN_WORD = re.compile(r"open", re.IGNORECASE)
 _OPEN_UNTIL = re.compile(r"\bopen(?=\s+(?:until|till|through|thru)\b)", re.IGNORECASE)
 _BARE_AOE = re.compile(r"\bAoE\b|\b(?i:anywhere\s+on\s+earth)\b")
 _AOE_RULE = re.compile(
@@ -382,6 +399,12 @@ def _opening_time(sentence: str) -> bool:
         return False
     times = [t.start() for t in _TIME.finditer(_blank_zones(text))]
     ends = [c.end() for c in _CLOSING.finditer(text)]
+    starts = [a for a, _b in opens]
+    for r in _RANGE.finditer(text):
+        k = bisect_right(starts, r.start()) - 1  # the last opening word before the range
+        if k >= 0 and _OPEN_WORD.match(text, starts[k]):
+            ends.append(r.end())
+    ends.sort()
     if not times:  # "Applications open January 6 (AoE)": a bare AoE is the opening's
         return not ends
     for at in times:

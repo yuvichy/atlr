@@ -560,7 +560,9 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .st-note { margin: 16px 0 8px; padding: 0 10px; color: var(--ink-2); max-width: 80ch; line-height: 1.55; }
 .st-note.error { color: var(--red); }
 /* P11: the first line says what the page watches (the last refresh) and how it stands */
-.st-note.st-top { margin-top: 12px; }
+.st-note.st-top { margin-top: 12px; max-width: none; scroll-margin-top: 16px; }
+/* P11 QA: each part of the refresh line stays whole; the line breaks only after a "·" */
+.st-top .st-part { white-space: nowrap; }
 .st-problems { margin: 8px 0 4px; color: var(--ink-3); }
 .st-problems .st-list > li { color: var(--ink-3); padding-top: 2px; padding-bottom: 2px; }
 .st-sec { position: relative; margin: 0 0 20px; padding-bottom: 6px; scroll-margin-top: 8px; }
@@ -622,15 +624,16 @@ code.path > span { white-space: nowrap; }
 .orphan.forgotten .st-path-label { color: var(--ink-2); }
 
 /* Add from Handshake. P11: a plain rule row at rest; the dashed outline only during a drag */
+/* P11 QA: no side borders, so its text lines up with every other row (x=426, not 427); the
+   cursor is the one every row has; the drag outline is an outline, so nothing shifts */
 .drop {
-  margin: 4px 0; padding: 6px 8px 6px 10px; border: 1px solid transparent;
-  border-bottom-color: var(--rule-soft); line-height: 1.55;
+  margin: 4px 0; padding: 6px 8px 6px 10px; border: 0;
+  border-bottom: 1px solid var(--rule-soft); line-height: 1.55;
   display: flex; flex-direction: column; gap: 2px; cursor: pointer;
 }
 .drop-main { color: var(--ink); }
 .drop-sub { color: var(--ink-3); font-size: 12px; }
-.st-col .drop:focus { border-color: var(--ink-2); box-shadow: none; }
-body.dropping .drop { border-style: dashed; border-color: var(--ink-2); background: var(--here); }
+body.dropping .st-col .drop, body.dropping .drop { outline: 1px dashed var(--ink-2); outline-offset: -1px; background: var(--here); }
 body.dropping #views { box-shadow: inset 0 0 0 2px var(--ink-2); }
 .up-log { list-style: none; margin: 0; padding: 0; }
 .up-row { padding: 3px 8px 3px 10px; line-height: 1.5; }

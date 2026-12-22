@@ -17,6 +17,7 @@ record on its next load. An orphan nobody can place stays an orphan (the page li
 
 import json
 import os
+import re
 import stat
 from collections import defaultdict
 from collections.abc import Iterable
@@ -340,6 +341,28 @@ def _survivors(dedupe: Path) -> dict[str, str]:
     return out
 
 
+def _middle_initials(name: str) -> list[str]:
+    """The one-letter words between a name's first and last ("Name Redacted" -> a, b)."""
+    words = re.sub(r"[\W_]+", " ", name.casefold()).split()
+    return [w for w in words[1:-1] if len(w) == 1]
+
+
+def _name_match(was: str, now: str) -> str | None:
+    """How two names with one matching key (``normalized_name``) match, in words the Status page
+    shows beside both (P11 QA: "same name" under "Name Redacted" and "Name Redacted" read as
+    false); None when they name two people (two different middle initials)."""
+    if was.strip() == now.strip():
+        return "same name"
+    a, b = _middle_initials(was), _middle_initials(now)
+    if a and b and a != b:
+        return None
+    if a and not b:
+        return "same name without the middle initial" + ("s" if len(a) > 1 else "")
+    if b and not a:
+        return "same name with a middle initial"
+    return "same name, written differently"
+
+
 def orphan_notes(
     tracking: Path,
     items: list[Opportunity],
@@ -354,8 +377,9 @@ def orphan_notes(
     has the id (``local/backups``), ``one_liner`` from ``data/profiles.json`` (checked ones
     only); each is "" when unknown. ``move_to`` names the one current person the record may
     belong to, only with evidence: ``data/people_dedupe.json`` folded the id into that person
-    (``evidence`` "merged"), or exactly one current person has the same name (``evidence``
-    "same name"). A why text that mentions someone is never evidence. The page only offers
+    (``evidence`` "merged"), or exactly one current person has the same name (``evidence`` says
+    how: "same name", "same name without the middle initial", …; two different middle initials
+    are two people, so no move). A why text that mentions someone is never evidence. The page only offers
     the move; nothing moves until you press Enter. No orphans: an empty dict, nothing read."""
     orphans = find_orphans(tracking, items)
     if not orphans:
@@ -366,9 +390,11 @@ def orphan_notes(
     survivors = _survivors(dedupe)
     current = {i.id for i in items}
     people: dict[str, list[str]] = defaultdict(list)
+    titles: dict[str, str] = {}
     for item in items:
         if item.type is OppType.LAB:
             people[normalized_name(item.title)].append(item.id)
+            titles[item.id] = item.title
     out: dict[str, dict[str, Any]] = {}
     for key in orphans:
         old = history.get(key) or {}
@@ -381,8 +407,9 @@ def orphan_notes(
         elif kind == "person":
             norm = normalized_name(name)
             same = people.get(norm, []) if " " in norm else []
-            if len(same) == 1:
-                move_to, evidence = same[0], "same name"
+            how = _name_match(name, titles[same[0]]) if len(same) == 1 else None
+            if how:
+                move_to, evidence = same[0], how
         out[key] = {
             "name": name,
             "kind": kind,

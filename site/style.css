@@ -299,15 +299,18 @@ html.in-mac-app .side-head { padding-top: 34px; }
 #jump-input::placeholder { color: var(--ink-3); }
 #jump-input:focus { box-shadow: none; outline-offset: -2px; }
 .jump-list { max-height: 50vh; overflow: auto; padding: 4px 0; }
+/* two columns that share the line: the note is whole whenever name and note fit side by side.
+   When they don't, a grid hands the room out equally, so the shorter of the two stays whole
+   ("program" beside a long title, a short name beside a long note) and the longer gives way,
+   never below half the line; the name's column takes what is left (QA P10). */
 .jump-opt {
-  display: flex; align-items: baseline; gap: 2ch; height: var(--row-h); padding: 0 16px;
+  display: grid; grid-template-columns: minmax(0, auto) minmax(0, max-content); align-items: baseline;
+  column-gap: 2ch; height: var(--row-h); padding: 0 16px;
   line-height: var(--row-h); cursor: pointer; white-space: nowrap;
 }
 .jump-opt[aria-selected="true"] { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); }
-.jump-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
-/* a note never takes more than its share: the name keeps the rest (QA P10: a roster label
-   pushed a name to 0px) */
-.jump-kind { flex: 0 0 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); font-size: 12px; }
+.jump-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
+.jump-kind { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); font-size: 12px; }
 .jump-none { padding: 6px 16px; color: var(--ink-3); }
 .jump-foot { margin: 0; padding: 6px 16px 8px; border-top: 1px solid var(--rule-soft); font-size: 12px; }
 

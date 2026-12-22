@@ -1,0 +1,99 @@
+{
+ "response": {
+  "metadata": {
+   "totalCount": 12,
+   "rpp": 25,
+   "offset": 0
+  },
+  "award": [
+   {
+    "abstractText": "Eight-week summer site at Example Technical Institute: participants fly small drones under model bridges and train machine-learning models that flag cracks, then demo them at a closing showcase.",
+    "awardeeCity": "ASHVALE",
+    "awardeeName": "Example Technical Institute",
+    "awardeeStateCode": "OR",
+    "expDate": "05/31/2029",
+    "id": "9000101",
+    "pdPIName": "Ottilie J Brennock",
+    "startDate": "06/01/2026",
+    "title": "REU Site: Example Bridge Inspection with AI (EBIA)"
+   },
+   {
+    "abstractText": "Participants study the counting and strategy questions behind tiling puzzles and board games in pairs with a faculty mentor and give a short talk on what they proved.",
+    "awardeeCity": "BROOKFALL",
+    "awardeeName": "Example State University-Brookfall",
+    "awardeeStateCode": "NM",
+    "expDate": "01/31/2029",
+    "id": "9000102",
+    "pdPIName": "Casimir Dunholt",
+    "startDate": "02/15/2026",
+    "title": "REU Site: Example Mathematics of Puzzles and Games"
+   },
+   {
+    "abstractText": "Students film small fish as they school, learn to track movement and read nerve signals, and present a poster at the end of the summer.",
+    "awardeeCity": "LARKMOOR",
+    "awardeeName": "Regents of Example State University - Larkmoor",
+    "awardeeStateCode": "ND",
+    "expDate": "02/28/2029",
+    "id": "9000103",
+    "pdPIName": "Philippa R Venn",
+    "startDate": "03/01/2026",
+    "title": "REU Site: Example Neuroscience of Fish Schooling (ENFS)"
+   },
+   {
+    "abstractText": "Participants build short memory games for adult volunteers, a cognition question, run the sessions and write up the results.",
+    "awardeeCity": "LARKMOOR",
+    "awardeeName": "Regents of Example State University - Larkmoor",
+    "awardeeStateCode": "ND",
+    "expDate": "04/30/2028",
+    "id": "9000104",
+    "pdPIName": "Anselm Grayle",
+    "startDate": "05/15/2025",
+    "title": "REU Site: Example Cognition of Everyday Memory (ECEM)"
+   },
+   {
+    "abstractText": "Participants test whether machine-learning models treat groups of users alike when their training data are skewed, with a faculty mentor, and share results at a summer poster day.",
+    "awardeeCity": "TALLBROOK",
+    "awardeeName": "Example University Northwest",
+    "awardeeStateCode": "ID",
+    "expDate": "12/31/2028",
+    "id": "9000105",
+    "pdPIName": "Leocadia Fenn",
+    "startDate": "01/10/2026",
+    "title": "REU Site: Example Fair Machine Learning (EFML)"
+   },
+   {
+    "abstractText": "Undergraduates and school teachers build simple lasers and lenses in physics labs at Example Lakes University for the summer, ending with a demo day.",
+    "awardeeCity": "LAKEMONT",
+    "awardeeName": "Example Lakes University",
+    "awardeeStateCode": "WI",
+    "expDate": "01/31/2027",
+    "id": "9000106",
+    "pdPIName": "Ignatius Rowle",
+    "startDate": "02/01/2022",
+    "title": "REU/RET Site: Example Optics and Physics for Teachers"
+   },
+   {
+    "abstractText": "Participants dig and sort prairie soil cores, splitting the summer between the field and the lab, with faculty mentors.",
+    "awardeeCity": "WILLOWMEAD",
+    "awardeeName": "Example Plains College",
+    "awardeeStateCode": "SD",
+    "expDate": "08/31/2029",
+    "id": "9000108",
+    "pdPIName": "Hester Quarrington",
+    "startDate": "09/01/2026",
+    "title": "REU Site: Example Prairie Soil Field Studies (EPSF)"
+   },
+   {
+    "abstractText": "Earlier award for the same prairie site, where participants dug soil cores with faculty mentors.",
+    "awardeeCity": "Willowmead",
+    "awardeeName": "Example Plains College",
+    "awardeeStateCode": "SD",
+    "expDate": "05/31/2027",
+    "id": "9000107",
+    "pdPIName": "Hester Quarrington",
+    "startDate": "06/15/2023",
+    "title": "REU Site: Example Prairie Soil Field Studies (EPSF)"
+   }
+  ]
+ }
+}

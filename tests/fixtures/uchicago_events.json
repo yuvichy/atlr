@@ -1,0 +1,156 @@
+{
+ "meta": {
+  "type": "events",
+  "total_results": 9,
+  "per_page": 100,
+  "page": 1,
+  "total_pages": 1
+ },
+ "links": {
+  "next": null
+ },
+ "data": [
+  {
+   "id": 970514,
+   "group_title": "Example Sensing Institute",
+   "title": "Sample Sensing Colloquium: Mirela Duskwater, PhD",
+   "url": "https://events.uchicago.edu/event/970514-sample-sensing-colloquium",
+   "date_iso": "2027-01-19T15:00:00-06:00",
+   "date_time": "3:00pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "summary": null,
+   "description": "<p>\n  <strong>Sample Sensing Colloquium</strong><br />\n  Tuesday, January 19th, 3:00 pm<br />\n  <strong>Mirela Duskwater, PhD<br /></strong>Example University<br />\n  Host: Pell Quorran\n</p>\n<p>\n  “An invented colloquium title”\n</p>",
+   "location": "Sample Pavilion, Room 4",
+   "event_types": [
+    "Lectures-Seminars"
+   ]
+  },
+  {
+   "id": 970522,
+   "group_title": "Department of Example Care",
+   "title": "Example Care Research Hour",
+   "url": "https://events.uchicago.edu/event/970522-example-care-research-hour",
+   "date_iso": "2027-02-10T09:00:00-06:00",
+   "date_time": "9:00am - 10:00am",
+   "is_all_day": null,
+   "is_canceled": null,
+   "summary": null,
+   "description": "<p>\n  Idris Marrowfeld, PhD<br />\n  Professor of Example Care\n</p>\n<p>\n  “An invented research hour title”<br />\n  Aims: an invented aim.\n</p>",
+   "location": "Sample Clinic Wing, Room 11",
+   "event_types": [
+    "Lectures-Seminars"
+   ]
+  },
+  {
+   "id": 970509,
+   "group_title": "Example Center for Sample Methods",
+   "title": "Sample Methods Tea: Senna Halvorick (UChicago)",
+   "url": "https://events.uchicago.edu/event/970509-sample-methods-tea",
+   "date_iso": "2027-01-28T15:30:00-06:00",
+   "date_time": "3:30pm - 4:30pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "summary": "<p>\n  An afternoon talk series on sample methods.&#160;\n</p>",
+   "description": "<p>\n  An afternoon talk series on sample methods, open to every department.&#160;\n</p>\n<p>\n  For rooms and topics, <a href=\"https://lists.example.edu/methods-tea\" target=\"_blank\" rel=\"noopener\">join the mailing list.</a>\n</p>",
+   "location": "Sample Hall, Room 205",
+   "event_types": [
+    "Lectures-Seminars",
+    "Research"
+   ]
+  },
+  {
+   "id": 970531,
+   "group_title": "Example Reading Room",
+   "title": "A Ledger of Quiet Bells",
+   "url": "https://events.uchicago.edu/event/970531-a-ledger-of-quiet-bells",
+   "date_iso": "2027-03-16T18:00:00-05:00",
+   "date_time": "6:00pm - 7:00pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "summary": "<p>\n  A public reading. Professor Corwen Lastovic will be in conversation with an invited guest about the new book A Ledger of Quiet Bells.\n</p>",
+   "description": "<p>\n  A public reading. Professor Corwen Lastovic will be in conversation with an invited guest about the new book A Ledger of Quiet Bells, an invented essay on bells.\n</p>",
+   "location": null,
+   "event_types": null
+  },
+  {
+   "id": 970517,
+   "group_title": "Example Cell Program",
+   "title": "Cell Program Student Talks: Kit Student (Azra Example Lab) &amp; Lou Student (Idris Marrowfeld Lab)",
+   "url": "https://events.uchicago.edu/event/970517-cell-program-student-talks",
+   "date_iso": "2027-02-22T11:00:00-06:00",
+   "date_time": "11:00am",
+   "is_all_day": null,
+   "is_canceled": null,
+   "summary": null,
+   "description": "<p>\n  Monday, February 22, 2027 from 11:00 am – 12:00 pm in Sample Pavilion 2\n</p>\n<p>\n  Kit Student (<a href=\"https://azra-lab.example.edu/\">Azra Example Lab)</a> Title: “An invented student talk”\n</p>\n<p>\n  Lou Student (<a href=\"https://marrowfeld-lab.example.edu/\">Idris Marrowfeld Lab</a>) </p>",
+   "location": "Sample Pavilion, Room 2",
+   "event_types": [
+    "Research",
+    "Suppress from Main Campus Calendar"
+   ]
+  },
+  {
+   "id": 970540,
+   "group_title": "Example Signals Institute",
+   "title": "Thessaly Tolland Kemperly (UChicago): Example Signals Talks",
+   "url": "https://events.uchicago.edu/event/970540-thessaly-tolland-kemperly-example-signals-talks",
+   "date_iso": "2027-03-04T13:00:00-06:00",
+   "date_time": "1:00pm - 2:00pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "summary": null,
+   "description": null,
+   "location": "Sample Commons",
+   "event_types": [
+    "Lectures-Seminars"
+   ]
+  },
+  {
+   "id": 970541,
+   "group_title": "Example Graduate Program in Signals",
+   "title": "Thessaly Tolland Kemperly (UChicago): Example Signals Talks",
+   "url": "https://events.uchicago.edu/event/970541-thessaly-tolland-kemperly-example-signals-talks",
+   "date_iso": "2027-03-04T13:00:00-06:00",
+   "date_time": "1:00pm - 2:00pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "summary": null,
+   "description": null,
+   "location": "Sample Commons",
+   "event_types": [
+    "Lectures-Seminars"
+   ]
+  },
+  {
+   "id": 970556,
+   "group_title": "Department of Example Ocean Sciences",
+   "title": "Sample Ocean Seminar: Hollis Brandquist, Example University",
+   "url": "https://events.uchicago.edu/event/970556-sample-ocean-seminar",
+   "date_iso": "2027-04-06T16:00:00-05:00",
+   "date_time": "4:00pm - 5:00pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "summary": null,
+   "description": "<p>\n  <strong>Title:</strong> TBD\n</p>\n<p>\n  <strong>Abstract:</strong> TBD\n</p>\n<p>\n  <strong>Host:</strong> Anouk Tessaline\n</p>\n<p>\n  <em>Also streamed online: email <a href=\"mailto:talks@example.edu\">talks@example.edu</a> for the link.</em>\n</p>",
+   "location": "Sample Laboratory, Room 6",
+   "event_types": [
+    "Lectures-Seminars"
+   ]
+  },
+  {
+   "id": 970563,
+   "group_title": "Department of Example Geometry",
+   "title": "Rafe Okonmere (Example): TBA [Example shapes seminar]",
+   "url": "https://events.uchicago.edu/event/970563-rafe-okonmere-example-tba",
+   "date_iso": "2027-04-08T13:30:00-05:00",
+   "date_time": "1:30pm - 2:30pm",
+   "is_all_day": null,
+   "is_canceled": null,
+   "summary": null,
+   "description": null,
+   "location": null,
+   "event_types": null
+  }
+ ]
+}

@@ -1,0 +1,55 @@
+{
+ "response": {
+  "metadata": {
+   "totalCount": 12,
+   "rpp": 25,
+   "offset": 8
+  },
+  "award": [
+   {
+    "abstractText": "Participants net insects from ponds near campus, sort them by kind and report at a closing poster day.",
+    "awardeeCity": "FERNHOLLOW",
+    "awardeeName": "Example Hills University",
+    "awardeeStateCode": "WV",
+    "expDate": "06/30/2027",
+    "id": "9000109",
+    "pdPIName": "Clementine A Dorsey",
+    "startDate": "07/01/2024",
+    "title": "REU Site: Example Pond Insect Survey"
+   },
+   {
+    "abstractText": "Sensors frozen into an example river track how the ice breaks up in spring; a few undergraduates help place sensors.",
+    "awardeeCity": "FROSTGATE",
+    "awardeeName": "Example Northern University",
+    "awardeeStateCode": "AK",
+    "expDate": "12/31/2028",
+    "id": "9000110",
+    "pdPIName": "Barnaby Wells",
+    "startDate": "01/15/2026",
+    "title": "Example River Ice Survey"
+   },
+   {
+    "abstractText": "Interdisciplinary materials center with shared instruments and outreach for schools.",
+    "awardeeCity": "Seaport",
+    "awardeeName": "University of Example-Seaport",
+    "awardeeStateCode": "DE",
+    "expDate": "07/31/2030",
+    "id": "9000111",
+    "pdPIName": "Rosalind V Achterberg",
+    "startDate": "08/01/2024",
+    "title": "Example MRSEC"
+   },
+   {
+    "abstractText": "Adds undergraduate researchers to an existing project that reads past rainfall from the layers of example cave drip stones.",
+    "awardeeCity": "RED MESA",
+    "awardeeName": "Example Canyon University",
+    "awardeeStateCode": "UT",
+    "expDate": "04/30/2027",
+    "id": "9000112",
+    "pdPIName": "Thaddeus P Merriweather",
+    "startDate": "05/01/2025",
+    "title": "Collaborative Research: REU: Example Cave Drip Records"
+   }
+  ]
+ }
+}

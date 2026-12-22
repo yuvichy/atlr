@@ -34,6 +34,12 @@ if gh run watch "$run" -R "$repo" --exit-status --compact --interval 20 >/dev/nu
   exit 0
 fi
 
-echo "ci-wait: CI failed for ${sha:0:12} ($url); the end of the failed log:" >&2
-gh run view "$run" -R "$repo" --log-failed 2>&1 | tail -n 200 >&2
+echo "ci-wait: CI failed for ${sha:0:12} ($url)" >&2
+log=$(gh run view "$run" -R "$repo" --log-failed 2>&1 || true)
+# the failing tests and their assertion lines first (a shard's coverage table is long), then
+# the very end of the log for anything that is not a test failure
+echo "---- failures" >&2
+grep -E "(FAILED |ERROR |Error:|[[:space:]]E[[:space:]]{2,}|_{5,} test)" <<<"$log" | tail -n 80 >&2 || true
+echo "---- end of the failed log" >&2
+tail -n 40 <<<"$log" >&2
 exit 1

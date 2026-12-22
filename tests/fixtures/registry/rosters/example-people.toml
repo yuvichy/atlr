@@ -1,0 +1,25 @@
+# Invented manual roster for the tests: example.edu people, no real person.
+captured = 2026-10-07
+source_url = "https://data.example.edu/people/"
+note = "typed in from the listing; the fixture site serves no HTML directory"
+
+[[person]]
+name = "Odalys Quarnwell"
+title = "Lecturer"
+department = "Department of Sample Sciences"
+profile_url = "https://data.example.edu/people/odalys-quarnwell/"
+interests = []
+
+[[person]]
+name = "Teodor Brindavel"
+title = "Associate Professor"
+department = "Department of Placeholder Studies"
+profile_url = "https://data.example.edu/people/teodor-brindavel/"
+interests = []
+
+[[person]]
+name = "Keturah Vossmere"
+title = "Staff Scientist"
+department = "Example Data Institute"
+profile_url = "https://data.example.edu/people/keturah-vossmere/"
+interests = []

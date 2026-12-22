@@ -404,7 +404,7 @@ td.dept[data-mark]::before { content: attr(data-mark) " · "; color: var(--ink-3
 td.dept[data-mark]:empty::before { content: attr(data-mark); }
 td.name[data-mark]::after { content: " " attr(data-mark); color: var(--ink-3); }
 td.dept { color: var(--ink-2); }
-td.otype { color: var(--ink-2); } /* v9: the specific opportunity type, a quiet label */
+td.otype { color: var(--ink); } /* P15: the verb in ink, its noun .dim (v9 had the type word in ink-2) */
 td.dept.mine { font-style: italic; }
 td.research { color: var(--ink-2); }
 td.matches .hit-n { color: var(--ink-3); }

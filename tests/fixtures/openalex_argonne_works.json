@@ -1,0 +1,279 @@
+{
+ "meta": {
+  "next_cursor": null
+ },
+ "results": [
+  {
+   "id": "https://openalex.org/W0000000201",
+   "display_name": "Example study 201",
+   "publication_date": "2025-09-03",
+   "authorships": [
+    {
+     "author_position": "first",
+     "author": {
+      "id": "https://openalex.org/A0000000202",
+      "display_name": "Halloran Specimen"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I1282105669"
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A0000000203",
+      "display_name": "Pell Fixture"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000201"
+      }
+     ]
+    },
+    {
+     "author_position": "last",
+     "author": {
+      "id": "https://openalex.org/A0000000204",
+      "display_name": "Tovah Placeholder"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I1282105669"
+      },
+      {
+       "id": "https://openalex.org/I40347166"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "https://openalex.org/W0000000206",
+   "display_name": "Example study 206",
+   "publication_date": "2025-07-21",
+   "authorships": [
+    {
+     "author_position": "first",
+     "author": {
+      "id": "https://openalex.org/A0000000207",
+      "display_name": "Quenby Testcase"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000202"
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A0000000208",
+      "display_name": "Ines Sample"
+     },
+     "institutions": []
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A0000000209",
+      "display_name": "Rook Fixture"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000203"
+      },
+      {
+       "id": "https://openalex.org/I9000000204"
+      }
+     ]
+    },
+    {
+     "author_position": "last",
+     "author": {
+      "id": "https://openalex.org/A0000000202",
+      "display_name": "Halloran Specimen"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I1282105669"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "https://openalex.org/W0000000212",
+   "display_name": "Example study 212",
+   "publication_date": "2025-05-14",
+   "authorships": [
+    {
+     "author_position": "first",
+     "author": {
+      "id": "https://openalex.org/A0000000213",
+      "display_name": "Marisol Dummy"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I1282105669"
+      },
+      {
+       "id": "https://openalex.org/I9000000205"
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A0000000214",
+      "display_name": "Corin Mockett"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I1282105669"
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A0000000215",
+      "display_name": "Outside Author 1"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000206"
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A0000000216",
+      "display_name": "Outside Author 2"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000206"
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A0000000217",
+      "display_name": "Outside Author 3"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000206"
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A0000000218",
+      "display_name": "Outside Author 4"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000206"
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A0000000219",
+      "display_name": "Outside Author 5"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000206"
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A0000000220",
+      "display_name": "Outside Author 6"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000206"
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A0000000221",
+      "display_name": "Outside Author 7"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000206"
+      }
+     ]
+    },
+    {
+     "author_position": "middle",
+     "author": {
+      "id": "https://openalex.org/A0000000222",
+      "display_name": "Outside Author 8"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000206"
+      }
+     ]
+    },
+    {
+     "author_position": "last",
+     "author": {
+      "id": "https://openalex.org/A0000000240",
+      "display_name": "Outside Author 9"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000207"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "https://openalex.org/W0000000217",
+   "display_name": "Example study 217",
+   "publication_date": "2025-02-26",
+   "authorships": [
+    {
+     "author": {
+      "id": "https://openalex.org/A0000000214",
+      "display_name": "Corin Mockett"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I1282105669"
+      }
+     ]
+    },
+    {
+     "author_position": "last",
+     "author": {
+      "id": "https://openalex.org/A0000000241",
+      "display_name": "Wystan Sample"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000207"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

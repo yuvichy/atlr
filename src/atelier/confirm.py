@@ -59,6 +59,7 @@ from atelier.deadline_time import (
     DeadlineTime,
     instant_from_iso,
     read_deadline_time,
+    time_in_sentence,
 )
 from atelier.eligibility import _YEAR_TAG, _year_label, eligibility_tags
 from atelier.models import (
@@ -968,6 +969,7 @@ def with_research(item: Opportunity, research: PageReading | None) -> Opportunit
         found.deadline_at is not None
         or instant_from_iso(research.deadline_at, item.deadline) is None
         or _untimable(found.deadline_note or "")
+        or not _keeps_clock(found.deadline_note or "", research.deadline_at)
     ):
         return item
     note = f"{research.deadline_note}; from a deep-research reading of the official page"
@@ -981,6 +983,29 @@ def with_research(item: Opportunity, research: PageReading | None) -> Opportunit
             deadline_text=research.deadline_text,
             deadline_note=note,
         ),
+    )
+
+
+_ZONELESS = re.compile(r"\btime (.+?) stated with no time zone")
+
+
+def _keeps_clock(note: str, at: str | None) -> bool:
+    """Whether the instant ``at`` keeps the clock time the page states with no zone, as its
+    note says ("time 5:00 PM stated with no time zone"): research may give the zone, never
+    another time ("midnight", which may mean either end of the day, is never matched). True
+    when the note states no such time."""
+    m = _ZONELESS.search(note)
+    if m is None:
+        return True
+    found = time_in_sentence(m[1])
+    when = instant_from_iso(at, None)
+    if found is None or len(found[0]) != 1 or when is None:
+        return False
+    clock = found[0][0]
+    return clock.note != "midnight" and (when.hour, when.minute, when.second) == (
+        clock.hour,
+        clock.minute,
+        clock.second,
     )
 
 

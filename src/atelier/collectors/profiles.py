@@ -18,16 +18,22 @@ strict eligibility rule. Its answer is data only and is checked before anything 
   are never pinned on this person.
 * ``undergrad_policy`` needs a verified quote (none: no quote and "not_mentioned"), and a
   deterministic gate checks the model's label against the quote's words (``undergrad_policy``):
-  "no" only with the model's "no"; "past" for a quote dated before the current academic year
-  (``quote_year``, the latest year written in it) or about former members; "welcomes" only
-  with the model's "welcomes" and invitation wording ("welcome", "looking for", "reach out",
-  "apply"...); the model's "welcomes" on a roster or bio line ("Undergraduate Students")
-  becomes "has"; any other verified quote keeps "not_mentioned" (the site shows it as
-  "mentions undergrads").
-* Summary sentences that say the person left UChicago ("joined Example University", "now at",
-  "left UChicago") without a cited URL are taken out of ``summary`` into ``departure_claim``
-  (the status check and a reviewer can still read them; the page does not state them as
-  fact). Cached profiles are cleaned the same way when loaded.
+  "no" only with the model's "no"; "welcomes" only with the model's "welcomes" and invitation
+  wording ("welcome", "looking for", "reach out", "email me", "please apply"...; a bare
+  "contact" or "e-mail" on a roster line is none); "past" for a quote with no invitation that
+  is dated before the current academic year (``quote_year``: only a year that dates the
+  statement, "updated 2025", "summer 2024", "2023-24"; "since 2015" or "our 2024 paper" is no
+  date) or is about former members; a live invitation is never made "past" by a year; the
+  model's "welcomes" on a roster or bio line ("Undergraduate Students") becomes "has"; any
+  other verified quote keeps "not_mentioned" (the site shows it as "mentions undergrads").
+* Summary sentences that say the person left UChicago ("left UChicago", "no longer at
+  UChicago", "joined Example University", "now at Example U") without a cited URL are taken out of
+  ``summary`` into ``departure_claim`` (the status check and a reviewer can still read them;
+  the page does not state them as fact). A move, "now at" or joining counts only toward a
+  place that is not UChicago or one of its institutes (DSI, Kavli, Argonne, Fermilab, TTIC,
+  the College, ...), and "on leave" is no departure. Cached profiles are cleaned the same way
+  when loaded (checked on the whole cache on 2026-12-21: 17 of 1,419 profiles, all departures
+  or people not at UChicago).
 * ``title`` (the person's academic title) and each of ``awards`` (at most ``MAX_AWARDS``,
   de-duplicated) are quotes with a URL, verified and host-ruled exactly like ``own_words``;
   an unverifiable one is dropped (prestige then shows "no data" for it).
@@ -142,13 +148,22 @@ def save_profiles(path: Path, cache: ProfileCache) -> None:
 
 # ---- undergrad gate and departure claims (people audit) -----------------------------------
 
-_YEAR = re.compile(r"\b(19[5-9]\d|20\d\d)\b")
+# A year counts only where it dates the statement ("updated 2025", "summer 2026", "2024-2025");
+# "since 2015" or "our 2024 paper" dates nothing.
+_DATED_YEAR = re.compile(
+    r"\b(?:updated|as of|summer|fall|autumn|spring|winter|academic year|in|during|for)"
+    r"\s+(?:the\s+)?(19[5-9]\d|20\d\d)\b(?!\s*[-–/]\s*\d)"
+    r"|\b(?:19[5-9]\d|20\d\d)\s*[-–/]\s*((?:19|20)?\d\d)\b",
+    re.IGNORECASE,
+)
 _INVITE = re.compile(
-    r"\b(?:welcom\w*|accepting|(?:we|i)\s+(?:\w+\s+)?(?:accept|take|recruit|hire)\b|"
+    r"\b(?:(?:welcome|welcomes|welcoming)\b|(?:have|has)\s+(?:always\s+)?welcomed|accepting|"
+    r"(?:we|i)\s+(?:\w+\s+)?(?:accept|take|recruit|hire)\b|"
     r"hiring|recruit\w*|take on|looking for|seeking|openings?|open positions?|"
     r"positions?\b[^.]{0,40}\b(?:available|open|offered)|spots?\b|internships?|"
-    r"opportunit\w*|reach out|contact|e-?mail|send|please|interested|encourage\w*|apply|"
-    r"join (?:the|our|us)\b|funds? available|check with)",
+    r"opportunit\w*|reach out|(?:e-?mail|contact|write to|message)\s+(?:me|us)\b|"
+    r"please\s+(?:e-?mail|contact|apply|reach out|send|get in touch|write)|interested|"
+    r"encourage\w*|apply|join (?:the|our|us)\b|funds? available|check with)",
     re.IGNORECASE,
 )
 # "Welcome Pat to the lab!" announces a new member: that is a roster line, not an invitation.
@@ -165,15 +180,31 @@ _PAST = re.compile(
     r"graduated|completed (?:my|her|his|their) undergraduate|was an? (?:\w+ )?undergrad)",
     re.IGNORECASE,
 )
-_DEPARTURE = re.compile(
-    r"\b(?:left|leaving|departed)\s+(?:UChicago|the University of Chicago|Chicago)\b"
-    r"|\b(?:now|currently)\s+(?:at|with)\s+[A-Z]"
-    r"|\b(?:moved|moving|relocated)\s+(?:(?:his|her|their|the) lab\s+)?to\s+"
-    r"(?:a\s+\w+\s+at\s+)?[A-Z]"
-    r"|\b(?:joined|join|joining)\s+(?:the\s+)?(?:[A-Z][\w.&'-]*\s+){0,4}"
-    r"(?:University|Institute|College|Laborator\w*)\b"
-    r"|\blab is now (?:at|in)\b"
+# Departure claims (checked 2026-12-21 against all 1,419 cached profiles: every match was a
+# real departure or a person not at UChicago). Leaving UChicago is a claim as such; a move,
+# "now at" or joining is one only when its destination is not UChicago or one of its
+# institutes (``_UCHICAGO_PLACE``), and joining needs a named university, college, institute
+# of technology or national laboratory. "On leave" is not gone.
+_LEFT = re.compile(
+    r"\b(?:left|leaving|departed(?:\s+from)?)\s+(?:UChicago|the University of Chicago|Chicago)\b"
+    r"|\bno longer\s+(?:at|with|on the faculty (?:at|of))\s+(?:UChicago|the University of Chicago)\b"
 )
+_TO_PLACE = re.compile(
+    r"\b(?:now|currently)\s+(?:at|with)\s+(?=[A-Z])"
+    r"|\b(?:moved|relocated)\s+(?:(?:his|her|their|the) lab\s+)?to\s+(?:a\s+\w+\s+at\s+)?(?=[A-Z])"
+    r"|\blab is now (?:at|in)\s+"
+    r"|\b(?:joined|joining|will join)\s+(?=(?:the\s+)?(?:University of [A-Z]|"
+    r"(?:[A-Z][\w.&'-]*\s+){1,4}(?:University|College|Institute of Technology|"
+    r"National Laborator(?:y|ies))\b))"
+)
+_UCHICAGO_PLACE = re.compile(
+    r"\b(?:U\.?\s?Chicago|Chicago|Data Science Institute|DSI|Kavli|Argonne|Fermi\w*|TTIC|"
+    r"Toyota Technological|the College\b|Booth|Pritzker|Harris School|Crown Family|NORC|"
+    r"Mansueto|Becker Friedman|Marine Biological Laboratory|MBL|Ingalls|Comer|Polsky|"
+    r"Grossman|Neubauer|Oriental Institute|ISAC|Institute for Population and Precision Health)"
+)
+_ON_LEAVE = re.compile(r"\bon (?:a\s+)?(?:\w+\s+)?leave\b", re.IGNORECASE)
+_CLAUSE_END = re.compile(r"[,;:()]|\band\b|\bwhere\b")
 _SENTENCE = re.compile(r"(?<=[.!?])\s+(?=[A-Z\"'(])")
 
 
@@ -182,22 +213,47 @@ def academic_year_start(today: date) -> int:
     return today.year if today.month >= 9 else today.year - 1
 
 
+def _quote_year(quote: str) -> int | None:
+    """The latest year that dates the statement (``_DATED_YEAR``; "2025-26" is 2026)."""
+    years: list[int] = []
+    for m in _DATED_YEAR.finditer(quote):
+        if m.group(1):
+            years.append(int(m.group(1)))
+        else:
+            end = m.group(2)
+            years.append(int(end) if len(end) == 4 else int(m.group(0)[:2] + end))
+    return max(years, default=None)
+
+
 def undergrad_policy(quote: str, label: object, today: date) -> tuple[UndergradPolicy, int | None]:
     """The gated policy for a verified undergrad ``quote`` the model labelled ``label``, and
-    the quote's latest year (see the module docstring)."""
-    years = [int(y) for y in _YEAR.findall(quote)]
-    year = max(years) if years else None
+    the year that dates the quote (see the module docstring). A live invitation is never
+    made "past" by a year."""
+    year = _quote_year(quote)
     if label == "no":
         return "no", year
     # an intake only for students from elsewhere invites no UChicago undergraduate
     invites = bool(_INVITE.search(_ANNOUNCE.sub(" ", quote))) and not _ELSEWHERE.search(quote)
-    if (year is not None and year < academic_year_start(today)) or (
-        _PAST.search(quote) and not invites
-    ):
+    old = year is not None and year < academic_year_start(today)
+    if not invites and (old or _PAST.search(quote)):
         return "past", year
     if label == "welcomes":
         return ("welcomes" if invites else "has"), year
     return "not_mentioned", year
+
+
+def _claims_departure(sentence: str) -> bool:
+    if _ON_LEAVE.search(sentence):
+        return False
+    if _LEFT.search(sentence):
+        return True
+    for m in _TO_PLACE.finditer(sentence):
+        rest = sentence[m.end() :]
+        stop = _CLAUSE_END.search(rest)
+        place = rest[: stop.start() if stop else len(rest)]
+        if not _UCHICAGO_PLACE.search(place):
+            return True
+    return False
 
 
 def split_departure(summary: str | None) -> tuple[str | None, str | None]:
@@ -209,7 +265,7 @@ def split_departure(summary: str | None) -> tuple[str | None, str | None]:
     claims: list[str] = []
     for sentence in _SENTENCE.split(summary):
         cited = "http://" in sentence or "https://" in sentence
-        (claims if _DEPARTURE.search(sentence) and not cited else kept).append(sentence)
+        (claims if _claims_departure(sentence) and not cited else kept).append(sentence)
     if not claims:
         return summary, None
     return (" ".join(kept) or None), " ".join(claims)

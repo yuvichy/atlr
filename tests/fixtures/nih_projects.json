@@ -1,0 +1,67 @@
+{
+  "meta": {
+    "search_id": "synthetic",
+    "total": 4,
+    "offset": 0,
+    "limit": 50,
+    "sort_field": null,
+    "sort_order": "ASC",
+    "sorted_by_relevance": true,
+    "properties": {"URL": "https:/reporter.nih.gov/search/synthetic/projects"}
+  },
+  "results": [
+    {
+      "project_num": "5R01GM000001-03",
+      "core_project_num": "R01GM000001",
+      "fiscal_year": 2026,
+      "organization": {"org_name": "UNIVERSITY OF CHICAGO", "org_city": "CHICAGO", "org_state": "IL"},
+      "award_amount": 456789,
+      "principal_investigators": [
+        {"profile_id": 111, "first_name": "Azra", "middle_name": "B.", "last_name": "Example", "is_contact_pi": true, "full_name": "Azra B. Example", "title": "PROFESSOR"}
+      ],
+      "contact_pi_name": "EXAMPLE, AZRA B.",
+      "project_end_date": "2029-03-31T00:00:00",
+      "project_title": "Example cells in example tissue",
+      "project_detail_url": "https://reporter.nih.gov/project-details/90000001"
+    },
+    {
+      "project_num": "5R01GM000001-02",
+      "core_project_num": "R01GM000001",
+      "fiscal_year": 2025,
+      "organization": {"org_name": "UNIVERSITY OF CHICAGO"},
+      "award_amount": 400000,
+      "principal_investigators": [
+        {"profile_id": 111, "first_name": "Azra", "middle_name": "B.", "last_name": "Example", "is_contact_pi": true, "full_name": "Azra B. Example"}
+      ],
+      "project_end_date": "2029-03-31T00:00:00",
+      "project_title": "Example cells in example tissue",
+      "project_detail_url": "https://reporter.nih.gov/project-details/10000000"
+    },
+    {
+      "project_num": "1R21AI000002-01",
+      "core_project_num": "R21AI000002",
+      "fiscal_year": 2026,
+      "organization": {"org_name": "UNIVERSITY OF ILLINOIS AT CHICAGO"},
+      "award_amount": 175500,
+      "principal_investigators": [
+        {"profile_id": 111, "first_name": "Azra", "last_name": "Example", "full_name": "Azra Example"}
+      ],
+      "project_end_date": "2028-10-31T00:00:00",
+      "project_title": "Another university",
+      "project_detail_url": "https://reporter.nih.gov/project-details/90000012"
+    },
+    {
+      "project_num": "5U01CA900003-04",
+      "core_project_num": "U01CA900003",
+      "fiscal_year": 2024,
+      "organization": {"org_name": "UNIVERSITY OF CHICAGO"},
+      "award_amount": 99000,
+      "principal_investigators": [
+        {"profile_id": 111, "first_name": "Azra", "last_name": "Example", "full_name": "Azra Example"}
+      ],
+      "project_end_date": "2025-08-31T00:00:00",
+      "project_title": "Ended project",
+      "project_detail_url": "https://reporter.nih.gov/project-details/90000013"
+    }
+  ]
+}

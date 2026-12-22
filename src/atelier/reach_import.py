@@ -55,11 +55,15 @@ class Gazetteer:
         regions: Mapping[str, tuple[str, str]] | None = None,
         aliases: Mapping[str, tuple[str, str, str]] | None = None,
     ) -> None:
+        # a place's own name wins over another place's alternate (GeoNames lists "Corvallis"
+        # among Norwalk's alternates)
         self._by_name: dict[str, list[Place]] = {}
+        self._by_alt: dict[str, list[Place]] = {}
         alt = alternates or {}
         for p in cities:
-            for name in (p.name, *alt.get(f"{p.name}|{p.cc}|{p.admin1}", ())):
-                self._by_name.setdefault(_norm(name), []).append(p)
+            self._by_name.setdefault(_norm(p.name), []).append(p)
+            for name in alt.get(f"{p.name}|{p.cc}|{p.admin1}", ()):
+                self._by_alt.setdefault(_norm(name), []).append(p)
         self._countries = {_norm(k): v.upper() for k, v in (countries or {}).items()}
         self._regions = {_norm(k): (v[0].upper(), v[1].upper()) for k, v in (regions or {}).items()}
         self._aliases = {_norm(k): v for k, v in (aliases or {}).items()}
@@ -102,14 +106,17 @@ class Gazetteer:
         if key in self._aliases:
             alias, cc, admin1 = self._aliases[key]
             key, countries, region = _norm(alias), (cc,), (cc, admin1)
-        found = self._by_name.get(key, [])
         wanted = [c for c in countries if c]
-        if wanted:
-            found = [p for p in found if p.cc in wanted]
-        if region is not None:
-            narrowed = [p for p in found if (p.cc, p.admin1) == region]
-            found = narrowed or found
-        return max(found, key=lambda p: p.pop) if found else None
+        for index in (self._by_name, self._by_alt):
+            found = index.get(key, [])
+            if wanted:
+                found = [p for p in found if p.cc in wanted]
+            if region is not None:
+                narrowed = [p for p in found if (p.cc, p.admin1) == region]
+                found = narrowed or found
+            if found:
+                return max(found, key=lambda p: p.pop)
+        return None
 
 
 def _norm(text: str) -> str:
@@ -189,6 +196,7 @@ _TRAVEL = re.compile(
     r"travel|flight|airfare|air fare|transport|fares?\b|visa|trip|reimburs", re.IGNORECASE
 )
 _HOUSING = re.compile(r"hous|accommodat|lodg|dorm|room|hotel|board|residence hall", re.IGNORECASE)
+_SENTENCE = re.compile(r"(?<=[.;])\s+")
 _BLOCKED = re.compile(
     r"\b403\b|\bblocked\b|search[- ]only|search results? only|could not (?:be )?(?:read|load|"
     r"fetch|open)|couldn'?t (?:read|load|open)|not readable|captcha|cloudflare",
@@ -202,13 +210,19 @@ def quotes_in(evidence: str) -> list[str]:
 
 
 def _funding(
-    claim: object, quotes: list[str], words: re.Pattern[str]
-) -> tuple[str, str | None, str | None]:
+    claim: object, evidence: str, quotes: list[str], words: re.Pattern[str]
+) -> tuple[str, str | None, str | None, str | None]:
+    """(the claim, the page's words about it, the reading's own sentence when the page's words
+    were not quoted, a note). A funding claim the evidence says nothing about is downgraded to
+    "unknown" with the note "unquoted"."""
     value = str(claim) if claim in FUNDING else "unknown"
     quote = next((q for q in quotes if words.search(q)), None)
-    if value in ("full", "partial") and quote is None:
-        return "unknown", None, "unquoted"
-    return value, quote, None
+    said = None
+    if quote is None:
+        said = next((s.strip(" ;") for s in _SENTENCE.split(evidence) if words.search(s)), None)
+    if value in ("full", "partial") and quote is None and said is None:
+        return "unknown", None, None, "unquoted"
+    return value, quote, said, None
 
 
 def import_row(raw: Mapping[str, Any], gaz: Gazetteer, read_on: str) -> dict[str, Any]:
@@ -216,8 +230,12 @@ def import_row(raw: Mapping[str, Any], gaz: Gazetteer, read_on: str) -> dict[str
     slug = str(raw["id"])
     evidence = str(raw.get("evidence") or "")
     quotes = quotes_in(evidence)
-    travel, travel_quote, travel_note = _funding(raw.get("travel_funded"), quotes, _TRAVEL)
-    housing, housing_quote, housing_note = _funding(raw.get("housing_funded"), quotes, _HOUSING)
+    travel, travel_quote, travel_said, travel_note = _funding(
+        raw.get("travel_funded"), evidence, quotes, _TRAVEL
+    )
+    housing, housing_quote, housing_said, housing_note = _funding(
+        raw.get("housing_funded"), evidence, quotes, _HOUSING
+    )
     sites, moves = locate(raw.get("city"), raw.get("region"), raw.get("country"), gaz)
     codes = _countries(raw.get("country"), gaz)
     blocked = bool(_BLOCKED.search(evidence))
@@ -239,6 +257,8 @@ def import_row(raw: Mapping[str, Any], gaz: Gazetteer, read_on: str) -> dict[str
         "housing": housing,
         "travel_quote": travel_quote,
         "housing_quote": housing_quote,
+        "travel_said": travel_said,
+        "housing_said": housing_said,
         "travel_note": travel_note,
         "housing_note": housing_note,
         "quotes": quotes[:6],

@@ -1,0 +1,28 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Luma//Example Math Circle//EN
+X-WR-CALNAME:Example Math Circle
+X-WR-CALDESC:Luma Calendar
+REFRESH-INTERVAL;VALUE=DURATION:PT12H
+X-PUBLISHED-TTL:PT12H
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+BEGIN:VEVENT
+DTSTART:20261007T220000Z
+DTEND:20261007T230000Z
+UID:evt-EXAMPLE0000014@events.lu.ma
+SUMMARY:Tiling Puzzles Evening
+DESCRIPTION:Get up-to-date information at: https://luma.com/exmpl014\n\nAddress:\nCheck event page for more details.
+LOCATION:https://luma.com/event/evt-EXAMPLE0000014
+STATUS:TENTATIVE
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20261015T233000Z
+DTEND:20261016T003000Z
+UID:evt-EXAMPLE0000015@events.lu.ma
+SUMMARY:Math Circle: Session 1
+DESCRIPTION:Get up-to-date information at: https://luma.com/exmpl015\n\nAddress:\nExample Library\nChicago, IL\nUnited States
+LOCATION:Example Library, 300 Example Ave, Chicago, IL 60637, USA
+STATUS:TENTATIVE
+END:VEVENT
+END:VCALENDAR

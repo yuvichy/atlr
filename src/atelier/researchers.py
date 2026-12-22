@@ -8,7 +8,9 @@
   recent works listed on the item, or an active NSF/NIH grant (``grant_counts``);
 * False ("quiet"): OpenAlex answered and shows no work since ``since_year`` (the
   ``recent_years`` window: the count lookup gave 0, or the yearly counts' last work is older),
-  and no active grant; also, as before, when OpenAlex counted fewer than ``min_recent_works``
+  and no active grant (a count from a name search, for a person with no linked OpenAlex
+  author, never says quiet over an undated research signal: it can hit a split same-name record); also,
+  as before, when OpenAlex counted fewer than ``min_recent_works``
   works, the profile page was read and no other signal fired;
 * otherwise True when a strong undated research signal fires, None (unknown, never hidden)
   when only a weak one does or nothing is known.
@@ -139,12 +141,16 @@ def _grant(item: Opportunity, config: Researchers, today: date) -> str | None:
     return None if grant is None else f"active {grant.source} grant: {grant.title}"
 
 
-def _quiet(item: Opportunity, entry: Entry | None, config: Researchers, today: date) -> bool:
+def _quiet(
+    item: Opportunity, entry: Entry | None, config: Researchers, today: date, support: bool
+) -> bool:
     """OpenAlex answered and shows no work since ``since_year`` (nothing on the item says
-    otherwise)."""
+    otherwise). A count from a name search (no linked author) can hit a split same-name
+    record, so it never says quiet over other research evidence."""
     first = since_year(today, config)
     extras = item.extras or Enrichment()
-    counted = entry is not None and entry.works is not None
+    by_name = support and not author_urls(item)
+    counted = entry is not None and entry.works is not None and not by_name
     yearly = extras.works_24mo is not None
     if not (counted or yearly) or len(item.recent_works) >= config.min_recent_works:
         return False
@@ -163,7 +169,7 @@ def research_signal(
     now = _recent(item, entry, config, today) or _grant(item, config, today)
     if now is not None:
         return True, (now, *support)
-    if _quiet(item, entry, config, today):
+    if _quiet(item, entry, config, today, bool(support)):
         return False, (f"{QUIET_PREFIX} {since_year(today, config)}", *support)
     if support:
         return (True if strong else None), support

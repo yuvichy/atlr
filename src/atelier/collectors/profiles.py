@@ -21,7 +21,7 @@ strict eligibility rule. Its answer is data only and is checked before anything 
   "no" only with the model's "no"; "welcomes" only with the model's "welcomes" and invitation
   wording ("welcome", "looking for", "reach out", "email me", "please apply"...; a bare
   "contact" or "e-mail" on a roster line is none); "past" for a quote with no invitation that
-  is dated before the current academic year (``quote_year``: only a year that dates the
+  is dated before the current academic year (from the model's "welcomes" only) (``quote_year``: only a year that dates the
   statement, "updated 2025", "summer 2024", "2023-24"; "since 2015" or "our 2024 paper" is no
   date) or is about former members; a live invitation is never made "past" by a year; the
   model's "welcomes" on a roster or bio line ("Undergraduate Students") becomes "has"; any
@@ -160,7 +160,8 @@ _INVITE = re.compile(
     r"\b(?:(?:welcome|welcomes|welcoming)\b|(?:have|has)\s+(?:always\s+)?welcomed|accepting|"
     r"(?:we|i)\s+(?:\w+\s+)?(?:accept|take|recruit|hire)\b|"
     r"hiring|recruit\w*|take on|looking for|seeking|openings?|open positions?|"
-    r"positions?\b[^.]{0,40}\b(?:available|open|offered)|spots?\b|internships?|"
+    r"positions?\b[^.]{0,40}\b(?:available|open|offered|applicable (?:for|to))|"
+    r"\bprospective undergrad|spots?\b|internships?|"
     r"opportunit\w*|reach out|(?:e-?mail|contact|write to|message)\s+(?:me|us)\b|"
     r"please\s+(?:e-?mail|contact|apply|reach out|send|get in touch|write)|"
     r"feel free to\s+(?:e-?mail|contact|apply|reach out|get in touch|write)|interested|"
@@ -233,14 +234,14 @@ def undergrad_policy(quote: str, label: object, today: date) -> tuple[UndergradP
     year = _quote_year(quote)
     if label == "no":
         return "no", year
+    if label != "welcomes":
+        return "not_mentioned", year
     # an intake only for students from elsewhere invites no UChicago undergraduate
     invites = bool(_INVITE.search(_ANNOUNCE.sub(" ", quote))) and not _ELSEWHERE.search(quote)
     old = year is not None and year < academic_year_start(today)
     if not invites and (old or _PAST.search(quote)):
         return "past", year
-    if label == "welcomes":
-        return ("welcomes" if invites else "has"), year
-    return "not_mentioned", year
+    return ("welcomes" if invites else "has"), year
 
 
 def _claims_departure(sentence: str) -> bool:

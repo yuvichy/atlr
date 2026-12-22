@@ -428,9 +428,9 @@ def last_name(name: str) -> str | None:
 
 
 def surnames(name: str) -> list[str]:
-    """The family name and its hyphen/space parts, diacritics folded ("Dunmul-Example" gives
-    "dunmul-example", "dunmul", "example"), each at least two letters (mind ``mentions``: "ma" is
-    also inside "Mason")."""
+    """The family name and its hyphen/space parts, diacritics folded ("Quelaç-Example" gives
+    "quelac-example", "quelac", "example"), each at least two letters (mind ``mentions``: "ko"
+    is also inside "kobold")."""
     whole = last_name(name)
     if whole is None:
         return []
@@ -438,8 +438,8 @@ def surnames(name: str) -> list[str]:
 
 
 def mentions(folded: str, part: str) -> bool:
-    """Whether the folded text names ``part``: a short family name ("ma", "wu") only as a whole
-    word, a longer one anywhere ("vulpitlab" counts)."""
+    """Whether the folded text names ``part``: a short family name ("ko", "wu") only as a whole
+    word, a longer one anywhere ("examplelab" counts)."""
     if len(part) >= 4:
         return part in folded
     return re.search(rf"(?<![a-z]){re.escape(part)}(?![a-z])", folded) is not None
@@ -620,7 +620,7 @@ def _parse_answer(text: str, page: Page) -> _Verdict | None:
     ):
         return None  # the model's label must be backed by the sentence's own words
     if labsite.is_bare_heading(shown):
-        return None  # a heading ("Former MSc Students, ... Undergraduate Students:") proves nothing
+        return None  # a heading ("Past Visitors and Undergraduate Students:") proves nothing
     if len(shown.split()) < 5 and signal == "has undergrads":
         return None  # a bare heading ("Masters and Undergraduates") names nobody
     if signal == "has undergrads":  # only a members page can show who is in the lab now
@@ -631,7 +631,7 @@ def _parse_answer(text: str, page: Page) -> _Verdict | None:
             or labsite.has_role(shown)
             or labsite.in_member_list(page.blocks, shown)
         ):
-            return None  # a sentence about students in general (a study "may guide undergraduates")
+            return None  # a sentence about students in general (a survey "helps undergraduates")
         elif not _PEOPLE_URL.search(urlsplit(page.url).path):
             return None
     elif page.past:

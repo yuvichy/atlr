@@ -585,7 +585,7 @@ def name_of(text: str) -> str | None:
         if low in _NOT_NAME or not _TOKEN.match(token) or any(ch.isdigit() for ch in token):
             return None
         if token.isupper() and len(token) <= 3 and "." not in token:
-            return None  # "AM Quarry": a site title, not a person
+            return None  # "AM Quill": a site title, not a person
     return " ".join(tokens)
 
 
@@ -685,7 +685,7 @@ _INLINE = re.compile(
 
 
 def _inline_list(html: str, scan: MemberScan) -> None:
-    """Undergraduates named outside list items: "UNDERGRADUATES Jory Redacted" in one
+    """Undergraduates named outside list items: "UNDERGRADUATES Ada Example Bo Sample" in one
     block (a bold label then plain text), or the label in a block of its own followed by one
     block per name. Stops at an alumni heading, so nobody from there is counted."""
     blocks = segments(html)

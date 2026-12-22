@@ -1,0 +1,93 @@
+# Demo source registry: INVENTED pages on example.edu plus two public hackathon feeds, shipped so
+# the code runs without anyone's private data. Put your own registry in private-data/sources.toml
+# (or in the folder $ATELIER_DATA names); see docs/your-data.md.
+#
+# Source registry for the public-pages collector.
+#
+# Fields:
+#   name           unique label; reported by name when a source fails
+#   url            public page (https only; robots.txt is honored)
+#   kind           lab | position | funding | event
+#   gated          true when a login is required (never scraped)
+#   automation     "auto" (default) or "manual" (terms or bot checks forbid automation)
+#   fields         topical tags inherited by every item parsed or extracted from the page, so
+#                  posted opportunities can be ranked (titles alone rarely match interests)
+#   general        true for college-wide pages open to students of every field; their items
+#                  score a fixed 0.5 ("Open to all fields") when nothing topical matches
+#   selector_hint  omit when the page cannot be parsed deterministically; those pages are left
+#                  to the AI discovery collector.
+#     * opportunity sources (kind != lab): CSS selector for each item heading; the item body is
+#       the heading's following siblings up to the next heading matching the same selector.
+#     * faculty directories (kind = lab): "card selector :: name selector :: link selector",
+#       evaluated per person card (collectors/faculty.py sweeps them; enrich_contacts reuses
+#       them); "card selector :: name selector" for names-only lists (name = text before the
+#       first comma). Never parsed as opportunities.
+#   pages          (lab only) extra URLs of a paginated list, swept after url
+#   adapter        (lab only) "cqe_json" for the Chicago Quantum Exchange people feed, instead of
+#                  selector_hint
+#   note           shown in the coverage panel (why a page is checked by hand, what covers it)
+#   allow_http     true only for a host whose https is broken (robots.txt is still honoured)
+#   fetch          "http" (default) or "browser": rendered in a real Chrome by the opt-in browser
+#                  step (README "Browser reading").
+#                  Browser sources keep automation = "manual", so the HTTP collectors never
+#                  request them; with the browser step off they stay "check by hand". Pages with
+#                  selector_hint go to the parsers, the rest to the AI extraction.
+#   robots_override (browser only) true skips the robots.txt check. Only for pages the user
+#                  approved by name in approvals.toml (next to this file:
+#                  robots_override = ["name", ...]) whose name and URL digest is also in
+#                  APPROVED_OVERRIDE_DIGESTS (collectors/public.py); refused on any other source.
+#   adapter        on lab directories: "cqe_json"; on browser opportunity sources: a listing
+#                  parser, "handshake_jobs" or "ccrf_search" (collectors/listings.py)
+#   login          (browser only) "handshake": read only after `atelier browser-login handshake`;
+#                  otherwise the coverage row says "needs login"
+#   pages          also allowed on browser sources: extra URLs read in the same Chrome session
+#   layout         "headings" (default: selector_hint names item headings) or "table":
+#                  selector_hint names key-dates tables; each row is one program (its link is the
+#                  program's own page), its date comes from the column whose header says
+#                  "Deadline"; link-less rows are grouped under the heading above the table
+#
+
+[[source]]
+name = "Example Physics"
+url = "https://physics.example.edu/people/faculty"
+kind = "lab"
+fields = ["physics"]
+selector_hint = "div.person :: h3 :: a"
+
+[[source]]
+name = "Example Neuroscience"
+url = "https://neuro.example.edu/faculty"
+kind = "lab"
+fields = ["neuroscience"]
+selector_hint = "li.faculty :: a :: a"
+
+[[source]]
+name = "Example College research opportunities"
+url = "https://college.example.edu/research/opportunities"
+kind = "funding"
+general = true
+selector_hint = "h3"
+
+[[source]]
+name = "Example career site"
+url = "https://careers.example.edu/students"
+kind = "position"
+gated = true
+automation = "manual"
+note = "needs a login; check by hand"
+
+[[source]]
+name = "Devpost hackathons"
+url = "https://devpost.com/api/hackathons?status[]=upcoming&status[]=open"
+kind = "event"
+automation = "auto"
+adapter = "devpost_api"
+fields = ["hackathon", "software"]
+
+[[source]]
+name = "MLH hackathons"
+url = "https://www.mlh.com/seasons/2027/events"
+kind = "event"
+automation = "auto"
+adapter = "mlh_events"
+fields = ["hackathon", "software"]

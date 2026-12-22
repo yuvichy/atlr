@@ -26,7 +26,7 @@ Matching (never on a name alone):
   ``_personal_labs``), or a shared work title. A concrete identifier joins common names and
   records in different department families too.
 * *context* joins two UChicago records (at least one read off a roster) of an uncommon name
-  (``PersonName.common``: "Wenxi Tsai", "Name Redacted" never join on context): one profile path on
+  (``PersonName.common``: "Wenxi Tsai", "Bo Kobayashi" never join on context): one profile path on
   two UChicago hosts, rosters in one department family (``FAMILIES``: CS, Statistics and TTIC;
   Physics, JFI and PME), or an interdisciplinary roster (Neubauer Collegium, DSI) or a
   department-less record (NIH RePORTER, OpenAlex with a UChicago affiliation) listing someone
@@ -41,7 +41,7 @@ Matching (never on a name alone):
   link (a directory listing the name twice means two people). A group whose members would be
   joined through a third record but conflict with each other is not merged at all; context
   joins two groups only when no member of one conflicts with a member of the other.
-* a lab row named only for a surname ("Redacted Lab") folds into the one person of that surname
+* a lab row named only for a surname ("Harlow Lab") folds into the one person of that surname
   in its department family or with its lab page; with several or none it stays a lab row.
 
 Pairs with the same key that are not merged are returned as ``ambiguous`` in the report
@@ -904,7 +904,7 @@ def _clean(item: Opportunity, name: PersonName) -> Opportunity:
 def _lab_surnames(
     items: list[Opportunity], listings: Collection[str], personal: Collection[str] = ()
 ) -> tuple[list[Opportunity], list[Merge]]:
-    """Fold a lab row named only for a surname ("Redacted Lab") into the one person row of
+    """Fold a lab row named only for a surname ("Harlow Lab") into the one person row of
     that surname in the same department family or with the same lab page. Several such people
     (two Yangs in one family) or none: the lab row stays."""
     recs = [_parse(i) if i.type is OppType.LAB else None for i in items]

@@ -70,6 +70,7 @@ from atelier.confirm import DEFAULT_BUDGET as CONFIRM_BUDGET
 from atelier.confirm import DEFAULT_MAX_AGE as CONFIRM_MAX_AGE
 from atelier.confirm import DEFAULT_MINUTES as CONFIRM_MINUTES
 from atelier.confirm import DEFAULT_WEB_BUDGET as CONFIRM_WEB_BUDGET
+from atelier.datadir import demo_notice, resolve_data
 from atelier.enrich.thin import enrich_thin
 from atelier.enrich.thin import load_cache as load_thin
 from atelier.enrich.thin import save_cache as save_thin
@@ -277,7 +278,10 @@ def _err(message: str) -> int:
 
 
 def _paths(args: argparse.Namespace) -> Paths:
-    paths = Paths.under(Path(args.root))
+    data = resolve_data(Path(args.root))
+    if (notice := demo_notice(data)) is not None:
+        print(f"atelier: {notice}", file=sys.stderr)
+    paths = Paths.under(Path(args.root), data=data.path)
     overrides = {
         name: Path(value)
         for name in ("sources", "profile", "state", "site")
@@ -311,7 +315,7 @@ def _dry_run(paths: Paths) -> int:
     """Wire the full pipeline with fakes in a temporary folder and print the step order."""
     today, now = _today_now()
     with tempfile.TemporaryDirectory(prefix="atelier-dry-run-") as tmp:
-        fake = Paths.under(Path(tmp))
+        fake = Paths.under(Path(tmp), data=Path(tmp))
         fake.profile.parent.mkdir(parents=True)
         shutil.copyfile(paths.sources, fake.sources)
         shutil.copyfile(ROOT / "profile.example.toml", fake.profile)
@@ -996,7 +1000,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--root", default=str(ROOT), help="repository folder (default: %(default)s)"
     )
-    parser.add_argument("--sources", help="registry (default: ROOT/sources.toml)")
+    parser.add_argument(
+        "--sources",
+        help="registry (default: DATA/sources.toml; DATA is $ATELIER_DATA, else ROOT/private-data, else ROOT/demo)",
+    )
     parser.add_argument("--profile", help="interest profile (default: ROOT/local/profile.toml)")
     parser.add_argument("--state", help="state file (default: ROOT/data/state.json)")
     parser.add_argument("--site", help="site folder (default: ROOT/site)")
@@ -1179,7 +1186,7 @@ def build_parser() -> argparse.ArgumentParser:
     dismiss.set_defaults(func=cmd_dismiss)
 
     check = sub.add_parser("check", help="verify every known.toml entry was found")
-    check.add_argument("--known", help="known list (default: ROOT/known.toml)")
+    check.add_argument("--known", help="known list (default: DATA/known.toml)")
     check.set_defaults(func=cmd_check)
 
     serve = sub.add_parser("serve", help="serve the site on 127.0.0.1 with saved tracking")

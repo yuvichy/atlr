@@ -80,7 +80,7 @@ def _name(item: Opportunity) -> str:
 
 
 def _surname(name: str) -> str:
-    """The family name: the last word before a comma ("Name Redacted"), else the last word,
+    """The family name: the last word before a comma ("Example, Ada"), else the last word,
     leaving out suffixes such as "Jr."; empty when it is a single letter."""
     head = name.split(",")[0] if "," in name else name
     words = [w for w in _NAME_WORD.findall(head) if w.casefold() not in _SUFFIXES]

@@ -65,7 +65,6 @@ from atelier.challenge import CHALLENGE_MARK, challenge_page
 from atelier.collectors.programs import trusted
 from atelier.collectors.public import (
     LOGIN_SITES,
-    ROBOTS_OVERRIDE_APPROVED,
     Source,
     load_sources,
 )
@@ -712,7 +711,7 @@ def _gate(
     """Why ``source`` must not be opened at all, or None."""
     if source.login is not None and not login_marker(profile_dir, source.login).exists():
         return "needs_human", f"needs login — run `atelier browser-login {source.login}` once"
-    if not (source.robots_override and source.name in ROBOTS_OVERRIDE_APPROVED):
+    if not (source.robots_override and source.override_approved):
         for url in (source.url, *source.pages):
             if not robots_allows(source.name, url):
                 return "failed", f"robots.txt disallows {url}; not read in the browser"

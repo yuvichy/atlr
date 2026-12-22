@@ -173,9 +173,9 @@ def is_person_name(name: str) -> bool:
 
 def split_name_tail(name: str) -> tuple[str, tuple[str, ...]] | None:
     """The person's name and topic hints from a roster entry, or None when it is not a person.
-    "Name Redacted, MD MPH - Harbor Imaging & AI" gives ("Name Redacted, MD MPH", ("Harbor Imaging
-    & AI",)); a lab-first entry "NOVA Lab - Name Redacted (Psychology)" is turned around
-    (name "Name Redacted", hints "NOVA Lab" and "Psychology"). The text after a spaced dash
+    "Jordan Vale, MD MPH - Harbor Imaging & AI" gives ("Jordan Vale, MD MPH", ("Harbor Imaging
+    & AI",)); a lab-first entry "NOVA Lab - Robin Ashgrove (Psychology)" is turned around
+    (name "Robin Ashgrove", hints "NOVA Lab" and "Psychology"). The text after a spaced dash
     is the topic; a parenthesised part of a lab-first entry is its department."""
     clean = re.sub(r"\s+[\u2013\u2014-]$", "", " ".join(name.split()))
     parts = _NAME_TAIL.split(clean, maxsplit=1)
@@ -523,7 +523,7 @@ def _same_person(a: _Card, b: _Card) -> bool:
     """Two same-name cards are one person: same directory, profile links on one host, or
     overlapping departments (a shared word in the directories' fields). A shared path alone
     is no evidence: departments reuse one page template on their own hosts (Chemistry and
-    Philosophy both use /faculty/<name>). Otherwise they are two people (e.g. "Wenxi Tamsett" in
+    Philosophy both use /faculty/<name>). Otherwise they are two people (e.g. "Wenxi Tsai" in
     Chemistry and in Medicine)."""
     if a.source.name == b.source.name:
         return True
@@ -776,7 +776,7 @@ def _same_author(
     one: Opportunity, two: Opportunity, coauthors: Mapping[str, Collection[str]]
 ) -> bool:
     """Evidence that two OpenAlex author ids with one name are one person (different people
-    share names: "Name Redacted" in particle physics and in materials). All of them are UChicago
+    share names: "Bo Kobayashi" in particle physics and in materials). All of them are UChicago
     authors by construction, so the institution holds; what is needed is topic evidence: a
     shared work title, a shared coauthor, or a shared topic with at least ``MIN_SHARED_WORDS``
     content words in common between their work titles. Two records listed together on one

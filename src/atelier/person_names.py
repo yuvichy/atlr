@@ -1,8 +1,8 @@
 """People's names as rosters print them, cleaned and parsed for matching (``people_dedupe``).
 
-Rosters print one person many ways: "Name Redacted, PhD", "Jane Doe – Harbor Imaging & AI",
-"Name Redacted (Neurobiology)", "Name Redacted" next to "Name Redacted", "Name Redacted" next
-to "Name Redacted". ``parse_name`` turns each into a ``PersonName``: the display name with
+Rosters print one person many ways: "Ada Example, PhD", "Jane Doe – Harbor Imaging & AI",
+"Bo Sample (Neurobiology)", "Nate Quill" next to "Nathan Quill", "Andrew N. Harlow" next
+to "Andrew Harlow". ``parse_name`` turns each into a ``PersonName``: the display name with
 credentials, parenthetical notes and " – topic" tails removed (the tail and notes are kept as
 hints), and the parts used for matching (given name with nicknames mapped, middle initials,
 surname, all accent-folded).
@@ -14,8 +14,8 @@ the name a person goes by ("Y. Quinn Doe" and "Yara Quinn Doe"). Only listed sho
 a given name that merely starts another ("Yan" and "Yang", "Vusdol" and "Vakliklon", "Jean" and
 "Jeanne") is a different name.
 
-Lab rows ("Yevrandt Laboratory (Name Redacted)", "Name Redacted Lab", "Redacted Lab",
-"Name Redacted - Deep Harbor Imaging Laboratory") are read by ``parse_lab``: the PI's name
+Lab rows ("Quill Laboratory (Elliot Quill)", "Bo Sample Lab", "Harlow Lab",
+"Bo Kobayashi - Deep Harbor Imaging Laboratory") are read by ``parse_lab``: the PI's name
 when the title gives it, else the surname the lab is named for.
 """
 
@@ -310,7 +310,7 @@ def looks_like_name(text: str) -> bool:
 @dataclass(frozen=True)
 class LabTitle:
     """A lab row's title read for its PI: ``pi`` when the title names them, else ``surname``
-    (folded) of the person the lab is named for ("Redacted Lab"); ``hints`` the title's other
+    (folded) of the person the lab is named for ("Harlow Lab"); ``hints`` the title's other
     parts (a department in parentheses, a topic after a dash)."""
 
     pi: PersonName | None

@@ -9,7 +9,7 @@ deadline, ``speakers`` naming the people). A speaker is found by exact name (the
 people and lab names never match), and only when the context says they speak:
 
 * in the title, any whole-word mention counts, unless a host cue comes first ("hosted by",
-  "host:", "organizers", "moderated by", ...) or the name is a lab's ("Name Redacted Lab");
+  "host:", "organizers", "moderated by", ...) or the name is a lab's ("Ada Example Lab");
 * in the summary or description, a speaker cue is also needed: one of the six words before the
   name ("speaker", "talk by", "professor", "featuring", ...) or a position right after it
   ("Ada Example, PhD, Professor of ..."). The nearest cue wins, so "Faculty host: X. Speaker:

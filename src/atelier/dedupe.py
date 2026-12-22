@@ -2,9 +2,9 @@
 
 ``normalize.merge_duplicates`` merges copies that share an id, a canonical URL or a long
 enough title on one site. Copies of a catalogued program found elsewhere (the AISafety.com feed,
-a UChicago listing, the AI step) often differ in all three: "QUILL: Summer 2027" on
-www.quillprogram.example.org/program/summer-2027 vs the catalogue's "QUILL Summer 2027" on
-quillprogram.example.org/apply. ``fold_into_catalogue`` folds such a copy into the catalogue entry when
+a UChicago listing, the AI step) often differ in all three: "Example Fellows: Summer 2027" on
+www.fellows.example.org/program/summer-2027 vs the catalogue's "Example Fellows Summer 2027"
+on fellows.example.org/apply. ``fold_into_catalogue`` folds such a copy into the catalogue entry when
 
 * the two share a site (host without "www.", never a shared hosting site such as Greenhouse
   job boards or Google Docs; a sister domain such as cooperativeai.org and cooperativeai.com
@@ -15,8 +15,9 @@ quillprogram.example.org/apply. ``fold_into_catalogue`` folds such a copy into t
   out when the organisation was the link); and
 * their deadlines are no more than 14 days apart (or one is undated).
 
-A copy whose name equals the entry's once the organisation is left out ("Exemplar Fellows Program" under the organisation Anthropic) matches on that one word too, and two names that are
-the same including a year ("Tidal Summit: Duluth 2027") on one site match with deadlines up to
+A copy whose name equals the entry's once the organisation is left out ("Example Fellows
+Program" under the organisation Example) matches on that one word too, and two names that are
+the same including a year ("Example Summit: London 2027") on one site match with deadlines up to
 ``SAME_NAME_DAYS`` apart (a catalogued event's date is the event, a feed's the application
 close).
 
@@ -34,9 +35,10 @@ people are never folded here; tracks with different names ("Research Track", "Ap
 stay apart.
 
 An undated item with no cycle under its exact base name also folds into the next of its wider
-cycles (``_wider_cycle``): an item on the same URL whose name matches (``TIDECAMP`` and ``TIDECAMP5``,
-"CQMX Quiet Machines Fellowship" and its spelled-out name), or a dated item on its own site whose
-title has a year and whose base name contains all of its two or more base words ("Lantern Field School (LFSX)" and "Redacted Program 2027").
+cycles (``_wider_cycle``): an item on the same URL whose name matches (``CAMPx`` and ``CAMPx5``,
+"XYZ Policy Fellowship" and its spelled-out name), or a dated item on its own site whose
+title has a year and whose base name contains all of its two or more base words ("Example Security
+Bootcamp (ESB)" and "Example Security Bootcamp (ESB): London, February 2027").
 """
 
 import re

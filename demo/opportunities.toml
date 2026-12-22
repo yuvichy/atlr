@@ -1,0 +1,161 @@
+# Demo opportunity catalogue: INVENTED programs on example.org, shipped so the code runs
+# without anyone's private data. Put your own catalogue in private-data/opportunities.toml
+# (or in the folder $ATELIER_DATA names); see docs/your-data.md.
+#
+# Each [[opportunity]] needs:
+#   id            stable slug (the item id is derived from it, so stars and notes survive edits
+#                 to every other field; never reuse or rename one)
+#   ref           where the entry came from (a row in your own survey, a note)
+#   name          program name (the item title)
+#   organisation  who runs it
+#   category      ai_safety | industry | fellowship | competition | travel | ai_tools | other
+#   opp_type      one of the [opp_types] below (fellowship, hackathon, bootcamp, course, ...)
+#   kind          position | funding | event (an event's `deadline` is the event date)
+#   url           official page (https; `allow_http = true` for an http-only host)
+#   description   one line
+#   eligibility   free text, as stated on the page
+#   first_year    "yes" | "no" | "unclear": can a first-year student apply this cycle?
+#   status        open | upcoming | rolling | next_year | closed | unknown
+#                 ("next_year": closed to the user this cycle; kept as a watchlist)
+#   track         stable | listing | rss | api | manual (how a collector can follow it; the page
+#                 check re-reads "stable" and "rss" pages and flags changes)
+#   verified      the date the official page was read, or "unverified"
+# and either
+#   deadline      ISO date, with deadline_kind = "real" (stated on a verified official page) or
+#                 "unconfirmed" (year not shown, search snippet, aggregator or recalled)
+# or
+#   cadence       when it recurs (undated entries)
+# Optional: paid (true/false when known: stipend, travel or grant), fields (topic tags used by
+# ranking and recommendations), also_urls (other official URLs of the same program, e.g. the
+# URL the AISafety.com feed uses, so the two are merged), apply_url (the direct application
+# form or portal), apply_source ("page", the default: read on the official page;
+# "search": found by a web search because the page blocks automated reading), allow_http.
+# Two entries with the same name (case, punctuation and word order ignored) are refused.
+
+[feeds]
+aisafety = true      # AISafety.com Data API: training, events, funding (individuals), internships
+uchicago_events = true  # events.uchicago.edu calendar: upcoming talks by swept people
+campus_events = true    # campus and club events (rules: events.example.toml)
+
+[page_check]
+enabled = true
+budget = 20          # official pages re-read per full run (politely: robots.txt, rate limit)
+interval_days = 7    # a page is re-read at most this often
+
+# Opportunity types (the item field `opp_type`; edit labels or add types here). `keywords`
+# infer a type for items from outside the catalogue (whole words in the title; the first type
+# that matches wins, in this order; funding without a match is "grant", the rest "other").
+[opp_types.hackathon]
+label = "Hackathon"
+keywords = ["hackathon", "hacks", "datathon"]
+
+[opp_types.competition]
+label = "Competition"
+keywords = ["competition", "prize", "olympiad", "contest"]
+
+[opp_types.bootcamp]
+label = "Training bootcamp"
+keywords = ["bootcamp", "intensive"]
+
+[opp_types.course]
+label = "Course"
+keywords = ["course", "reading group", "academy", "summer school"]
+
+[opp_types.first_year_program]
+label = "First-year program / flyout"
+keywords = ["first-year", "flyout", "insight", "discover", "launchpad", "futurefocus"]
+
+[opp_types.internship]
+label = "Internship"
+keywords = ["internship", "intern"]
+
+[opp_types.research_program]
+label = "Research program"
+keywords = ["reu", "research program", "lab"]
+
+[opp_types.scholarship]
+label = "Scholarship"
+keywords = ["scholarship", "scholars"]
+
+[opp_types.fellowship]
+label = "Fellowship"
+keywords = ["fellowship", "fellows", "residency"]
+
+[opp_types.conference_travel]
+label = "Conference / travel grant"
+keywords = ["conference", "travel", "summit"]
+
+[opp_types.grant]
+label = "Grant / funding"
+keywords = ["grant", "stipend", "fund", "funding"]
+
+[opp_types.credits_tools]
+label = "Credits / tools"
+keywords = ["credits", "compute", "student plan"]
+
+[opp_types.other]
+label = "Other"
+keywords = []
+
+
+# ---- invented entries -------------------------------------------------------------------------
+
+[[opportunity]]
+id = "example-summer-research-fellowship-2027"
+ref = "demo-1"
+name = "Example Summer Research Fellowship 2027"
+organisation = "Example Institute"
+category = "fellowship"
+opp_type = "fellowship"
+kind = "position"
+url = "https://fellowship.example.org/apply"
+description = "Ten paid weeks of mentored research in an Example Institute lab"
+eligibility = "Undergraduates in any year; all majors"
+first_year = "yes"
+paid = true
+deadline = 2027-02-01
+deadline_kind = "real"
+cadence = "every summer"
+status = "open"
+track = "stable"
+verified = 2026-12-01
+fields = ["research", "travel"]
+
+[[opportunity]]
+id = "placeholder-hackathon-2027"
+ref = "demo-2"
+name = "Placeholder Hackathon 2027"
+organisation = "Placeholder University"
+category = "competition"
+opp_type = "hackathon"
+kind = "event"
+url = "https://hack.example.org/"
+description = "A weekend hackathon; travel reimbursed for accepted teams"
+eligibility = "Students 18 and over"
+first_year = "yes"
+paid = true
+deadline = 2027-03-14
+deadline_kind = "unconfirmed"
+status = "upcoming"
+track = "manual"
+verified = "unverified"
+fields = ["hackathon", "software", "travel"]
+
+[[opportunity]]
+id = "sample-travel-grant"
+ref = "demo-3"
+name = "Sample Conference Travel Grant"
+organisation = "Sample Society"
+category = "travel"
+opp_type = "conference_travel"
+kind = "funding"
+url = "https://society.example.org/travel-grants"
+description = "Covers airfare and lodging for students presenting at the annual meeting"
+eligibility = "Undergraduate presenters"
+first_year = "unclear"
+paid = true
+cadence = "rolling, reviewed monthly"
+status = "rolling"
+track = "manual"
+verified = "unverified"
+fields = ["travel", "conference"]

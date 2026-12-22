@@ -185,6 +185,7 @@ from atelier.confirm import (
     merge_readings,
     save_readings,
 )
+from atelier.datadir import resolve_data
 from atelier.dedupe import fold_cycles, fold_into_catalogue
 from atelier.enrich import lab_research, labcrawl
 from atelier.enrich.connections import apply_connections, link_talks
@@ -408,10 +409,13 @@ class Paths:
         return self.profile.with_name(lab_research.FILE_NAME)
 
     @classmethod
-    def under(cls, root: Path) -> "Paths":
-        """The standard layout: personal files in ``local/``, generated data in ``data/``."""
+    def under(cls, root: Path, data: Path | None = None) -> "Paths":
+        """The standard layout: personal files in ``local/``, generated data in ``data/``, and
+        the data files (registry, catalogue, acceptance list) in ``data`` (default: the folder
+        ``atelier.datadir.resolve_data`` picks: private data, else the demo)."""
+        data = resolve_data(root).path if data is None else data
         return cls(
-            sources=root / "sources.toml",
+            sources=data / "sources.toml",
             profile=root / "local" / "profile.toml",
             state=root / "data" / "state.json",
             profiles=root / "data" / "profiles.json",
@@ -419,7 +423,7 @@ class Paths:
             inbox=root / "local" / "inbox",
             tracking=root / "local" / "tracking.json",
             site=root / "site",
-            known=root / "known.toml",
+            known=data / "known.toml",
             last_run=root / "data" / "last_run.json",
             lock=root / "data" / "run.lock",
             openalex_key=root / "local" / "openalex_key",
@@ -429,7 +433,7 @@ class Paths:
             openalex_unmatched=root / "data" / "openalex_unmatched.json",
             contacts=root / CONTACTS_FILE,
             non_research=root / NON_RESEARCH_FILE,
-            opportunities=root / "opportunities.toml",
+            opportunities=data / "opportunities.toml",
             recommend=root / "local" / "recommend.toml",
             fit=root / "local" / "fit.toml",
             page_checks=root / "data" / "page_checks.json",

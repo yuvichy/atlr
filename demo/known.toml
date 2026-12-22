@@ -1,0 +1,37 @@
+# Demo acceptance list: INVENTED entries. Put your own in private-data/known.toml (or in the
+# folder $ATELIER_DATA names); see docs/your-data.md.
+#
+# Opportunities you already know about. `atelier check` fails (exit 1) if the latest run is
+# missing any of them, so this list is the tool's acceptance test. Add real entries as you
+# find them; keep personal notes out of it if you ever share the repo.
+#
+# Each [[known]] table needs at least one of title, url or professor:
+#   title      matched by normalized containment in an item's title (case, accents and
+#              punctuation ignored): "Quantum Fellowship" matches "The Quantum Fellowship 2027"
+#   url        matched against an item's source URLs or contact page (https/http, trailing
+#              slash, fragment and host case ignored)
+#   professor  for labs: the person's name, matched exactly after normalization (titles such
+#              as "Dr.", middle initials, accents and punctuation ignored; no nicknames)
+#   kind       optional: lab | position | funding | event (restricts the match)
+#   note       optional free text, ignored by the check
+#
+# Examples (commented out; replace with real ones):
+#
+# [[known]]
+# title = "Example Summer Research Fellowship"
+# kind = "funding"
+#
+# [[known]]
+# professor = "Azra Example"
+# kind = "lab"
+#
+# [[known]]
+# url = "https://example.uchicago.edu/research/opportunity"
+
+[[known]]
+title = "Example Summer Research Fellowship"
+kind = "position"
+
+[[known]]
+professor = "Azra Example"
+kind = "lab"

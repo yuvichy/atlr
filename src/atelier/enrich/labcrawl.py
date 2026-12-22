@@ -428,8 +428,8 @@ def last_name(name: str) -> str | None:
 
 
 def surnames(name: str) -> list[str]:
-    """The family name and its hyphen/space parts, diacritics folded ("Dunmul-Redacted" gives
-    "dunmul-Redacted", "dunmul", "Redacted"), each at least two letters (mind ``mentions``: "ma" is
+    """The family name and its hyphen/space parts, diacritics folded ("Dunmul-Example" gives
+    "dunmul-example", "dunmul", "example"), each at least two letters (mind ``mentions``: "ma" is
     also inside "Mason")."""
     whole = last_name(name)
     if whole is None:
@@ -769,7 +769,7 @@ def check_lab(site: Site, person: Person, lab_name: str | None) -> str:
                         return "verified" if sure else "unverified"
     own_host = in_chicago and any(
         len(x) >= 4 and x in host for x in parts
-    )  # example.edu
+    )  # examplegroup.uchicago.edu
     if not any(mentions(_fold(" ".join(p.text for p in site.pages)), x) for x in parts):
         return "verified" if own_host else "unverified"  # else analyze() withholds the pages
     title = labsite.title_of(home.html) or ""

@@ -602,6 +602,23 @@ def cmd_dismiss(args: argparse.Namespace, hooks: Hooks) -> int:
     return 0
 
 
+def _git_ignores(path: Path, code: Path) -> bool:
+    """False only when the checkout at ``code`` (this public repo) would commit ``path``:
+    ``git check-ignore`` exits 1. A path outside it (128), or no checkout or no git, leaks
+    nothing from it. A private repo nested inside and ignored by it stays free to track the
+    file."""
+    try:
+        done = subprocess.run(
+            ["git", "check-ignore", "-q", "--", str(path.absolute())],
+            cwd=code,
+            capture_output=True,
+            check=False,
+        )
+    except FileNotFoundError:  # pragma: no cover - git is part of the toolchain
+        return True
+    return done.returncode != 1
+
+
 def cmd_reach_import(args: argparse.Namespace, hooks: Hooks) -> int:
     """``atlr reach import READINGS``: geocode the getting-there readings into the private
     ``reach.jsonl`` (``atelier.reach_import``)."""
@@ -610,6 +627,11 @@ def cmd_reach_import(args: argparse.Namespace, hooks: Hooks) -> int:
     src = Path(args.source)
     gaz_path = Path(args.gazetteer) if args.gazetteer else paths.profile.with_name(GAZETTEER)
     out = Path(args.out) if args.out else paths.reach_rows
+    if not _git_ignores(out, paths.sources.parent):
+        return _err(
+            f"reach import: {out} is inside this git checkout and not ignored by git; the "
+            "readings are private, so add its folder to .gitignore (or pass --out elsewhere)"
+        )
     try:
         gaz = Gazetteer.from_json(gaz_path)
         read_on = date.fromtimestamp(src.stat().st_mtime).isoformat()

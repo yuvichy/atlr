@@ -249,7 +249,15 @@ def build_payload(
         item["rating"] = best_copy(item, ratings or {}, _rating_weight)
         item["evidence"] = best_copy(item, evidence or {}, _evidence_weight)
     rows, config = reach if reach is not None else (None, None)
-    annotate(payload["items"], rows, config, payload["warnings"])
+    try:
+        annotate(payload["items"], rows, config, payload["warnings"])
+    except Exception as exc:  # noqa: BLE001 - a bad reading must never stop the site build
+        # the failed step "Getting there", as when its files are broken: kinds and dates only
+        for item in payload["items"]:
+            item.pop("reach", None)
+        payload["failed"].append("Getting there")
+        payload["warnings"].append(f"Getting there failed: {type(exc).__name__}: {exc}")
+        annotate(payload["items"], None, None, payload["warnings"])
     add_tiebreak(payload["items"])
     add_status_tiebreak(payload["items"])
     add_lab_fit(payload["items"])

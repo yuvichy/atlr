@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import Any
 
 from atelier.catalogue import entry_id
+from atelier.reach import MAX_TEXT, days_or_none
 
 GAZETTEER = "gazetteer.json"  # in local/, built by scripts/reach_gazetteer.py
 FUNDING = ("full", "partial", "no", "unknown")
@@ -134,11 +135,17 @@ _TRIM = re.compile(
 )
 
 
+def _short(text: str) -> str:
+    """A place text cut to ``MAX_TEXT`` with its whitespace collapsed: the split patterns
+    backtrack on long runs of spaces (1,000 took over a second)."""
+    return re.sub(r"\s+", " ", text[:MAX_TEXT])
+
+
 def _countries(text: str | None, gaz: Gazetteer) -> list[str]:
     if not text:
         return []
     out: list[str] = []
-    for part in re.split(r"\s*(?:/|;|,|\band\b)\s*", text):
+    for part in re.split(r"\s*(?:/|;|,|\band\b)\s*", _short(text)):
         cc = gaz.country(part) if part.strip() else None
         if cc and cc not in out:
             out.append(cc)
@@ -157,7 +164,7 @@ def locate(
         if len(codes) == 1:
             sites.append({"name": None, "cc": codes[0], "lat": None, "lon": None})
         return sites, False
-    text = _PARENS.sub(" ", city)
+    text = _PARENS.sub(" ", _short(city))
     moves = bool(_MOVES.search(text))
     for raw in _SPLIT.split(text):
         whole = raw.strip(" .,")
@@ -259,7 +266,7 @@ def import_row(raw: Mapping[str, Any], gaz: Gazetteer, read_on: str) -> dict[str
         "sites_all": moves,
         "cc": codes[0] if len(codes) == 1 else None,
         "duration": raw.get("duration"),
-        "days": days if isinstance(days, (int, float)) and not isinstance(days, bool) else None,
+        "days": days_or_none(days),
         "travel": travel,
         "housing": housing,
         "travel_quote": travel_quote,

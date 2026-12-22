@@ -242,7 +242,7 @@ def parse_name(raw: str) -> PersonName:
         tokens.pop()
     initial = ""
     if len(tokens) >= 3 and len(tokens[0]) == 1 and len(tokens[1]) > 1:
-        initial, *tokens = tokens  # "A. Name Redacted": the given name is the second
+        initial, *tokens = tokens  # "A. Robin Ashgrove": the given name is the second
     if not tokens:
         return PersonName(display, "", (), "", tail, notes)
     if len(tokens) == 1:

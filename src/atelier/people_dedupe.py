@@ -11,11 +11,11 @@ Matching (never on a name alone):
 * names are parsed by ``atelier.person_names``: credentials, parenthetical notes and " - topic"
   tails dropped, accents folded, a small nickname map ("Nati" -> "Nathan"), middle initials
   compatible when one list fits in the other. Records are compared only when surname and given
-  name agree; "J. Smith" never matches "John Smith", nor "Name Redacted" "Name Redacted". A listed short
+  name agree; "J. Smith" never matches "John Smith", nor "Yan Kobayashi" "Yang Kobayashi". A listed short
   form of the given name ("Fred" and "Frederic"), a leading initial ("Y. Quinn Doe" and "Yara
   Quinn Doe") and different middle initials agree only weakly: they need a concrete
   identifier other than a shared work title (two co-authors of one surname share papers). Lab
-  rows ("Yevrandt Laboratory (Name Redacted)", "Name Redacted Lab") are compared under their
+  rows ("Quill Laboratory (Elliot Quill)", "Bo Sample Lab") are compared under their
   PI's name.
 * a *concrete identifier* joins two records of one name: the same email (or the same local part
   on two uchicago.edu addresses, as departments alias one address), the same OpenAlex author,
@@ -26,7 +26,7 @@ Matching (never on a name alone):
   ``_personal_labs``), or a shared work title. A concrete identifier joins common names and
   records in different department families too.
 * *context* joins two UChicago records (at least one read off a roster) of an uncommon name
-  (``PersonName.common``: "Wenxi Tsai", "Bo Kobayashi" never join on context): one profile path on
+  (``PersonName.common``: "Wenxi Tsai", "Bo Sample" never join on context): one profile path on
   two UChicago hosts, rosters in one department family (``FAMILIES``: CS, Statistics and TTIC;
   Physics, JFI and PME), or an interdisciplinary roster (Neubauer Collegium, DSI) or a
   department-less record (NIH RePORTER, OpenAlex with a UChicago affiliation) listing someone
@@ -751,7 +751,7 @@ def _components(
 
     def _names_clash(i: int, j: int) -> str | None:
         # two names that are different people's ("Yan" and "Yang") or carry different middle
-        # initials never join through a third record ("Name Redacted" on both their papers)
+        # initials never join through a third record ("Yang Kobayashi" on both their papers)
         if names_agree(bucket[i].name, bucket[j].name) in (None, "middle"):
             return "different names"
         return None

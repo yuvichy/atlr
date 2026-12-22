@@ -78,7 +78,7 @@ PAGES_FILE = Path("local") / "browser-pages.json"
 CONTACTS_PATH = Path("data") / "contacts.json"  # atelier.enrich.contacts.CONTACTS_FILE
 MIN_DELAY = 10.0
 # 15 until 2026-12-19; +3 for the Booth, Chemistry and BSD directories; +6 for walled program
-# pages of the opportunity catalogue (Harlow x2, Devpost, PQRSS, Halden Scholars, APS CUWQ)
+# pages of the opportunity catalogue
 # +15 for bsd-data department rosters (2026-12-19)
 MAX_PAGES_CAP = 40
 STORED_DAYS = 14

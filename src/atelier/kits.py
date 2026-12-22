@@ -190,7 +190,7 @@ def _first_url(lines: list[str]) -> str | None:
 
 
 def _tokens(title: str) -> set[str]:
-    """The distinctive words of a program's title ("QUILL", "QTP", "Neurocomp", "Northlight")."""
+    """The distinctive words of a program's title ("QUILL", "QTP", "Brightline")."""
     words = re.findall(r"[A-Za-z][A-Za-z0-9]{2,}", title)
     return {w for w in words if any(c.isupper() for c in w) and w.lower() not in _COMMON}
 

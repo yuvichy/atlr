@@ -305,7 +305,9 @@ html.in-mac-app .side-head { padding-top: 34px; }
 }
 .jump-opt[aria-selected="true"] { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); }
 .jump-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--ink); }
-.jump-kind { flex: 0 0 auto; color: var(--ink-3); font-size: 12px; }
+/* a note never takes more than its share: the name keeps the rest (QA P10: a roster label
+   pushed a name to 0px) */
+.jump-kind { flex: 0 0 auto; max-width: 45%; overflow: hidden; text-overflow: ellipsis; color: var(--ink-3); font-size: 12px; }
 .jump-none { padding: 6px 16px; color: var(--ink-3); }
 .jump-foot { margin: 0; padding: 6px 16px 8px; border-top: 1px solid var(--rule-soft); font-size: 12px; }
 

@@ -173,6 +173,30 @@ def text_names(item: Opportunity, text: str) -> bool:
     return len(wanted & have) >= ceil(0.6 * len(wanted))
 
 
+# title words many programs share: they never tell one program from another
+_GENERIC_WORDS = (
+    "summer winter spring fall autumn annual research fellowship fellowships fellow fellows "
+    "scholarship scholarships scholar scholars internship internships intern award awards grant "
+    "grants prize prizes student students graduate experience experiences opportunity "
+    "opportunities school institute initiative project projects training academy camp center "
+    "centre college conference workshop national international science sciences"
+)
+_GENERIC_TITLE_WORDS = frozenset(_GENERIC_WORDS.split())
+
+
+def quote_names(item: Opportunity, text: str) -> bool:
+    """Whether ``text`` (a deadline quote) names the item, strictly: every title word that
+    tells it from other programs (every word, when all are generic such as "Summer Research
+    Fellowship") appears in it, so a sibling program's sentence ("Chemistry Summer Research
+    Fellowship ...") never names "Physics Summer Research Fellowship"."""
+    wanted = set(title_words(item.title))
+    if not wanted:
+        return False
+    words = title_words(text, keep_filler=True)
+    have = set(words) | _acronyms([w for w in words if w not in ("for", "of", "and", "the")])
+    return (wanted - _GENERIC_TITLE_WORDS or wanted) <= have
+
+
 def _own_page(
     item: Opportunity, listing: set[str], blocked: frozenset[str], hosts: frozenset[str]
 ) -> str | None:

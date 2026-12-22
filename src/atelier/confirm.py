@@ -53,7 +53,7 @@ from atelier.collectors.discovery import (
     _untrusted_block,
 )
 from atelier.collectors.fetch import HttpFailure, RobotsDisallowed, page_text
-from atelier.collectors.programs import _content_text, _names, text_names, trusted
+from atelier.collectors.programs import _content_text, _names, quote_names, trusted
 from atelier.deadline_time import (
     SEVERAL_TIMES,
     DeadlineTime,
@@ -265,10 +265,14 @@ _LOOSE_DATE = (
 _CUE = re.compile(
     r"\b(?:(?:application|applications|apply|applicants?|submission|submit|nomination)s?"
     r"\b[^.;!?]{0,50}?\b(?:deadline|due|close[sd]?|by|until|before|no\s+later\s+than|received)"
-    r"|deadlines?|apply\s+by|due(?:\s+date)?)\b"
+    r"|deadlines?|apply\s+by|due(?:\s+date)?)\b",
+    re.IGNORECASE,
+)
+# the end of an application period or of acceptance: only the date right after the cue counts
+_END_CUE = re.compile(
     # "the application period is from <date> to <date>": the cue ends where the end date starts
     # (only when an end date follows the separator at once)
-    rf"|\bapplications?\s+(?:period|window)\b[^.;!?]{{0,30}}?{_LOOSE_DATE}"
+    rf"\bapplications?\s+(?:period|window)\b[^.;!?]{{0,30}}?{_LOOSE_DATE}"
     r"\s*(?:\bto\b|\buntil\b|\btill\b|\bthrough\b|[-\u2013\u2014])"
     rf"(?=\s*{_LOOSE_DATE})"
     # "applications are accepted (on a rolling basis) through <date>": the date right after it
@@ -281,8 +285,12 @@ _NOT_DEADLINE = re.compile(
     r"\b(?:notif\w*|decisions?|interviews?|recommend\w*|letters?|references?|reports?|begins?"
     r"|starts?|started|held|takes?\s+place|orientation|webinars?|info(?:rmation)?\s+sessions?"
     r"|workshops?|housing|deposit|fees?|tuition|payments?|offers?|runs?|poster|presentations?|travel"
-    r"|reimbursement|receipts?|proposals?|investigators?|early|priority|extended|previous|past|last\s+year"
-    r"|opens|opening|starting|beginning|announc\w*|finalists?|results?|selected)\b",
+    r"|reimbursement|receipts?|proposals?|investigators?|early|priority|extended|previous|past|last\s+year)\b",
+    re.IGNORECASE,
+)
+# what else makes an end cue no deadline, read from the cue to its date only
+_NOT_END = re.compile(
+    r"\b(?:opens|opening|starting|beginning|announc\w*|finalists?|results?|selected)\b",
     re.IGNORECASE,
 )
 _ANY_CUE = re.compile(r"\b(?:deadline|due|apply|applications?|closes?|submit)\b", re.IGNORECASE)
@@ -329,6 +337,19 @@ def scan_deadlines(text: str, today: date) -> Scan:
                 quote = _sentence_at(text, cue.start(), end, spans, start=cue.start())
                 scan.strong.setdefault(day, _trim(quote, end - cue.start()))
             break
+    for cue in _END_CUE.finditer(text):
+        index = bisect_left(dates, (cue.end(),))
+        if (
+            index == len(dates)
+            or text[cue.end() : dates[index][0]].strip()  # its date was dropped: not this one
+            or _NOT_DEADLINE.search(text[max(0, cue.start() - 40) : dates[index][1]])
+            or _NOT_END.search(text[cue.start() : dates[index][1]])
+        ):
+            scan.maybe = True
+        else:
+            _, end, day = dates[index]
+            quote = _sentence_at(text, cue.start(), end, spans, start=cue.start())
+            scan.strong.setdefault(day, _trim(quote, end - cue.start()))
     for start, end, _ in dates:
         sentence = _sentence_at(text, start, end, spans)
         if _ANY_CUE.search(sentence):
@@ -946,9 +967,9 @@ def with_research(item: Opportunity, research: PageReading | None) -> Opportunit
     if (
         found.deadline_at is not None
         or instant_from_iso(research.deadline_at, item.deadline) is None
-        or (found.deadline_note or "").startswith(SEVERAL_TIMES)
+        or _untimable(found.deadline_note or "")
     ):
-        return item  # a page that states several times: which one is this program's is open
+        return item
     note = f"{research.deadline_note}; from a deep-research reading of the official page"
     if found.deadline_note:
         note = f"{found.deadline_note}; {note}"
@@ -963,6 +984,15 @@ def with_research(item: Opportunity, research: PageReading | None) -> Opportunit
     )
 
 
+def _untimable(note: str) -> bool:
+    """Whether a page reading's note says no instant may be given to the deadline: the page
+    states several times or zones (which one is this program's is open), or it is a hub page
+    that does not name the program (its time may be another program's)."""
+    return note.startswith((*SEVERAL_TIMES, HUB_NOTE)) or (
+        note.startswith("several ") and "date only" in note
+    )
+
+
 def _shared_pages(items: Iterable[Opportunity]) -> frozenset[str]:
     """The pages (``canonical_url``) more than one item lists (as a source or its apply link):
     hub pages. A trailing slash, http, the host's case or a fragment never hides a shared page."""
@@ -974,18 +1004,25 @@ def _shared_pages(items: Iterable[Opportunity]) -> frozenset[str]:
     return frozenset(shared)
 
 
+_INDEX_PAGE = re.compile(r"/(?:index|default)\.(?:html?|php|aspx?)$", re.IGNORECASE)
+
+
 def _page_key(url: str) -> str:
-    """``canonical_url``, or the URL as is when it is malformed."""
+    """The page ``url`` is, for telling hub pages: ``canonical_url`` with no leading "www.",
+    no query (tracking or not: two items on one path are taken to share it) and no index file
+    name; the URL as is when it is malformed."""
     with contextlib.suppress(ValueError):
-        return canonical_url(url)
+        parts = urlsplit(canonical_url(url))
+        host = parts.netloc.removeprefix("www.")
+        return f"https://{host}{_INDEX_PAGE.sub('', parts.path).rstrip('/')}"
     return url
 
 
 def _site_home(url: str) -> bool:
-    """Whether ``url`` is a site's home page (no path), or is malformed: never one program's
-    own page."""
+    """Whether ``url`` is a site's home page (no path, or only an index file), or is
+    malformed: never one program's own page."""
     with contextlib.suppress(ValueError):
-        return urlsplit(url).path in ("", "/")
+        return _INDEX_PAGE.sub("", urlsplit(url).path) in ("", "/")
     return True
 
 
@@ -1002,7 +1039,7 @@ def _named_reading(item: Opportunity, reading: PageReading, shared: frozenset[st
         or (
             _page_key(reading.url) not in shared
             and not _site_home(reading.url)
-            and text_names(item, reading.deadline_quote or "")
+            and quote_names(item, reading.deadline_quote or "")
         )
     )
 

@@ -162,7 +162,8 @@ _INVITE = re.compile(
     r"hiring|recruit\w*|take on|looking for|seeking|openings?|open positions?|"
     r"positions?\b[^.]{0,40}\b(?:available|open|offered)|spots?\b|internships?|"
     r"opportunit\w*|reach out|(?:e-?mail|contact|write to|message)\s+(?:me|us)\b|"
-    r"please\s+(?:e-?mail|contact|apply|reach out|send|get in touch|write)|interested|"
+    r"please\s+(?:e-?mail|contact|apply|reach out|send|get in touch|write)|"
+    r"feel free to\s+(?:e-?mail|contact|apply|reach out|get in touch|write)|interested|"
     r"encourage\w*|apply|join (?:the|our|us)\b|funds? available|check with)",
     re.IGNORECASE,
 )

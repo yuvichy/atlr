@@ -53,7 +53,8 @@ previous run (so the person never re-keys), else a directory record, else the fi
 Departments, topics, works, source URLs and sources are unioned; the profile and lab crawl come
 from the best-evidenced record (most text, a verified lab) and the longest match reason is
 kept; contacts, faculty status and check and enrichment come from the freshest record, blanks
-filled from the others; a dismissal that reached a member through a re-key stays; the others'
+filled from the others; a dismissal that reached a member through a re-key stays, and so does
+one on every id the user saw when the survivor is new (``_dismissed``); the others'
 ids, former ids and merged ids become the
 survivor's ``merged_ids``, so stars, notes and statuses saved under them follow (a not-for-me on
 a merged id never hides the person: see ``Opportunity.merged_ids``). People's rows show the
@@ -575,20 +576,48 @@ def _best(everyone: list[Opportunity], score: Callable[[Opportunity], int]) -> O
     return max(everyone, key=score)
 
 
-def _fold(group: list[Opportunity], survivor: int) -> Opportunity:
+def _dismissed(
+    head: Opportunity,
+    rest: list[Opportunity],
+    previous: Collection[str],
+    dismissed: Collection[str],
+) -> bool:
+    """The folded person stays dismissed: the survivor is; or a member's dismissal reached it
+    through a re-key (it has former ids, and one of them is in ``dismissed`` or its own id is
+    not); or the survivor is new (its id unknown in ``previous``) and every known member is
+    dismissed: the user dismissed the person under the only ids they saw."""
+    if head.status is Status.DISMISSED:
+        return True
+    out = [o for o in rest if o.status is Status.DISMISSED]
+    if any(
+        o.former_ids and (o.id not in dismissed or any(f in dismissed for f in o.former_ids))
+        for o in out
+    ):
+        return True
+    known = [o for o in rest if _known(o, previous)]
+    return (
+        not _known(head, previous)
+        and bool(known)
+        and all(o.status is Status.DISMISSED for o in known)
+    )
+
+
+def _fold(
+    group: list[Opportunity],
+    survivor: int,
+    previous: Collection[str] = (),
+    dismissed_ids: Collection[str] = (),
+) -> Opportunity:
     """The group folded into its ``survivor`` (see the module docstring). Contacts, faculty
     status and check and enrichment come from the freshest record first (latest
     ``last_checked``; the head among equals): a record carried over with last run's data
-    never overrides what this run read. A dismissal that reached a member through a re-key
-    (``former_ids``) stays with the person."""
+    never overrides what this run read. The dismissal rules are ``_dismissed``'s."""
     head = group[survivor]
     rest = [o for n, o in enumerate(group) if n != survivor]
     everyone = [head, *rest]
     fresh = sorted(everyone, key=lambda o: o.last_checked, reverse=True)
     status, note = _status(fresh[0], fresh[1:])
-    dismissed = head.status is Status.DISMISSED or any(
-        o.former_ids and o.status is Status.DISMISSED for o in rest
-    )
+    dismissed = _dismissed(head, rest, previous, dismissed_ids)
     active = [o.research_active for o in everyone if o.research_active is not None]
     directory = _first(o for o in everyone if o.in_directory)
     ids = _union(i for o in rest for i in (o.id, *o.former_ids, *o.merged_ids))
@@ -719,13 +748,21 @@ def _components(
                     else "same name, no corroboration"
                 )
             )
+
+    def _names_clash(i: int, j: int) -> str | None:
+        # two names that are different people's ("Yan" and "Yang") or carry different middle
+        # initials never join through a third record ("Name Redacted" on both their papers)
+        if names_agree(bucket[i].name, bucket[j].name) in (None, "middle"):
+            return "different names"
+        return None
+
     split: set[int] = set()
     for members in groups.members().values():
         clash = {
             (i, j): v
             for i in members
             for j in members
-            if i < j and (v := _conflict(bucket[i].item, bucket[j].item))
+            if i < j and (v := _conflict(bucket[i].item, bucket[j].item) or _names_clash(i, j))
         }
         if clash:
             split |= set(members)
@@ -919,11 +956,13 @@ def dedupe_people(
     previous_ids: Collection[str] = (),
     listing_urls: Iterable[str] = (),
     apart: Collection[str] = (),
+    dismissed: Collection[str] = (),
 ) -> tuple[list[Opportunity], PeopleReport]:
     """Fold records of one person into one (see the module docstring). Other items and people
     with an empty name key pass through; records whose ids are in ``apart`` (a merge undone by
-    ``split_conflicts``) are never merged with each other; a merged person sits where their
-    first record was. People's rows get their cleaned display names."""
+    ``split_conflicts``) are never merged with each other; ``dismissed`` are the ids the user
+    dismissed (``_dismissed``); a merged person sits where their first record was. People's
+    rows get their cleaned display names."""
     listings = _canons(listing_urls)
     recs: dict[int, _Rec] = {}
     buckets: dict[str, list[tuple[int, _Rec]]] = {}
@@ -946,7 +985,7 @@ def dedupe_people(
         for members, rules in groups:
             group = [bucket[m] for m in members]
             pick = _survivor([r for _, r in group], previous_ids)
-            folded = _fold([r.item for _, r in group], pick)
+            folded = _fold([r.item for _, r in group], pick, previous_ids, dismissed)
             head = group[pick][1]
             replaced[group[0][0]] = folded if head.lab else _clean(folded, head.name)
             gone |= {n for n, _ in group[1:]}

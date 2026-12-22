@@ -944,6 +944,7 @@ class _Run:
     people_merges: list[Merge] = field(default_factory=list)  # ``dedupe_people`` this run
     people_groups: dict[str, list[Opportunity]] = field(default_factory=dict)  # survivor: originals
     people_apart: set[str] = field(default_factory=set)  # ids of merges ``split_conflicts`` undid
+    dismissed: set[str] = field(default_factory=set)  # ids the user dismissed (local/dismissed)
 
     def step(self, name: str) -> None:
         self.env.log(name)
@@ -1620,7 +1621,11 @@ def _fold_people(
     (out, report), _ = _guard(
         label,
         lambda: dedupe_people(
-            items, previous_ids=known, listing_urls=listings, apart=run.people_apart
+            items,
+            previous_ids=known,
+            listing_urls=listings,
+            apart=run.people_apart,
+            dismissed=run.dismissed,
         ),
         (items, empty),
         run.failed,
@@ -1641,7 +1646,7 @@ def _dedupe_carried(
     attached: last run's records carried past a failed step (a rate-limited OpenAlex run
     leaves its people to carry-over) and lab sites attached after the contacts step
     (``_researched``, ``labcrawl.attach``) were never compared. The report and coverage row
-    are written again when this pass ran."""
+    are written again (unless the pass failed and gave the items back unchanged)."""
     out, report = _fold_people(run, items, previous, "People dedupe after carry-over")
     if out is not items:
         _people_report(run, report.ambiguous)
@@ -1909,7 +1914,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     run.warnings += env.setup_warnings
     previous = load_state(paths.state, today=today, warnings=run.warnings)
     run.campus_sources = {s for i in previous if is_campus_event(i) for s in i.sources}
-    dismissed = load_dismissed(paths.dismissed, today=today, warnings=run.warnings)
+    dismissed = run.dismissed = load_dismissed(paths.dismissed, today=today, warnings=run.warnings)
     _tracking_warnings(paths, run.warnings)
     if not run.ai.available:
         run.warnings.append(

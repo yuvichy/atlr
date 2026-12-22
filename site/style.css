@@ -58,7 +58,8 @@ body { --cursor-fill: var(--focus); --cursor-line: none; --cursor-mark: inset 0 
   body { --cursor-fill: var(--cursor-strong); }
 }
 /* dim and signal text steps one shade toward the ink under the cursor, so it stays at AA on the fill */
-.cursor-scope, .grid tr.sel, .tab:focus-visible, .due-row:focus-visible, .jump-opt[aria-selected="true"], .opt:focus, .st-col .st-row:focus, .page-list .row.sel {
+.cursor-scope, .grid tr.sel, .tab:focus-visible, .due-row:focus-visible, .jump-opt[aria-selected="true"], .opt:focus, .st-col .st-row:focus, .page-list .row.sel,
+.detail :is(a[href], button, summary):focus-visible {
   --ink-3: var(--on-cursor-ink-3); --red: var(--on-cursor-red); --green: var(--on-cursor-green); --yellow: var(--on-cursor-yellow);
 }
 
@@ -366,8 +367,12 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
 /* v7b: the focused cell is filled edge to edge with --focus, square; a link fills the slot it
    occupies, top to bottom, and keeps its own underline. No ring, no rounding. */
 .grid td.stop[tabindex="0"], .grid a.stop[tabindex="0"] { background: var(--cursor-fill); border-radius: 0; box-shadow: var(--cursor-mark); }
-/* the filled cell is the cursor; no ring on top of it */
-.grid td.stop:focus-visible { outline: none; }
+/* the filled cell is the cursor; no ring on top of it, on a link either: its underline sets it apart */
+.grid td.stop:focus-visible, .grid a.stop:focus-visible { outline: none; }
+/* P3 (DESIGN.md 35): with focus in the sidebar, the toolbar or the panel, the cell you will come
+   back to whispers like its row and keeps only its 2px foot rule; the deep fill is wherever the
+   keys go now, once on screen. */
+.grid:not(:focus-within) td.stop[tabindex="0"], .grid:not(:focus-within) a.stop[tabindex="0"] { background: var(--cursor-row); }
 .grid td.links a.stop { display: inline-block; line-height: calc(var(--row-h) - 1px); padding: 0 4px; margin: 0 -4px; }
 /* Chosen rows (⇧↑↓, ⇧-click, ⌘-click): the same tint, and the quieter 3px rule down their
    left edge (the cursor row keeps the bright one), so a choice reads as one bracketed block. */
@@ -466,7 +471,10 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 .d-acts .d-p:last-child { margin-bottom: 0; }
 .d-links .lk-note { margin-left: 0.5ch; }
 .d-more { margin-top: 18px; border-top: 1px solid var(--rule); padding-top: 8px; }
-.d-more > summary { cursor: pointer; color: var(--ink-2); font-size: 12px; list-style: none; padding: 2px 0; }
+.d-more > summary { cursor: pointer; color: var(--ink-2); font-size: 12px; list-style: none; width: fit-content; padding: 2px 6px; margin-left: -6px; }
+/* P3 (DESIGN.md 35): a stop inside the details panel is the cursor like a table cell: the fill and
+   the foot rule, no ring. The summary fits its words, so its fill is the place, not a band. */
+.detail :is(a[href], button, summary):focus-visible { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); }
 .d-more > summary::-webkit-details-marker { display: none; }
 .d-more > summary::before { content: "▸ "; color: var(--ink-3); }
 .d-more[open] > summary::before { content: "▾ "; }
@@ -608,13 +616,12 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 }
 .st-meta { font-size: 12px; font-weight: 400; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
 .st-row:focus-visible { outline-offset: -2px; }
-.st-col .st-row:focus { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); }
-/* the cursor row here is the same tint as the tables': no rule under it */
+/* v20 headings, P3 (DESIGN.md 35) every row: the row under the cursor is a faint tint like the
+   tables', with no rule under it, and the deep fill sits only on its title, the place you are,
+   never the whole row. app.js cursorTitle marks a row's title .st-t. */
+.st-col .st-row:focus { background: var(--cursor-row); outline: var(--cursor-line); outline-offset: -1.5px; }
 .st-col .st-row:focus, .st-col .st-row:focus-visible { box-shadow: none; }
-/* v20: a heading under the cursor is a row like the tables': a faint row tint, and the deep fill
-   only on its title, the place you are ("…") */
-.st-col .st-h.st-row:focus { background: var(--cursor-row); }
-.st-col .st-h:focus > span:first-child { background: var(--cursor-fill); box-shadow: var(--cursor-mark); padding: 2px 6px; margin: -2px -6px; }
+.st-col .st-h:focus > span:first-child, .st-col .st-row:focus .st-t { background: var(--cursor-fill); box-shadow: var(--cursor-mark); padding: 2px 6px; margin: -2px -6px; }
 .st-empty { margin: 8px 10px; color: var(--ink-3); }
 
 /* the section you jump to: the same paper tint as every "you are here", filling the section
@@ -663,7 +670,7 @@ code.path > span { white-space: nowrap; }
 .drop {
   margin: 4px 0; padding: 6px 8px 6px 10px; border: 0;
   border-bottom: 1px solid var(--rule-soft); line-height: 1.55;
-  display: flex; flex-direction: column; gap: 2px; cursor: pointer;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px; cursor: pointer; /* P3: the title fill fits its words */
 }
 .drop-main { color: var(--ink); }
 .drop-sub { color: var(--ink-3); font-size: 12px; }
@@ -957,9 +964,13 @@ mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2
 .kit-keys { margin: 6px 0 0 30px; font-size: 12px; }
 .kit-secs { padding-top: 6px; }
 .kit-sec { margin: 12px 0; padding: 10px 16px 12px; border: 1px solid var(--rule); border-radius: 4px; }
-.kit-sec:focus-visible { border-color: var(--ink-3); background: var(--cursor-fill); }
+/* P3 (DESIGN.md 35): a section under the cursor is a row like Status's: the whisper, no ring, and
+   the fill and foot rule on its heading's words; the prose stays on paper. The heading fits its
+   words (auto margin keeps the copy button right), so the fill is no wider than the title. */
+.kit-sec:focus, .kit-sec:focus-visible { background: var(--cursor-row); outline: none; box-shadow: none; }
 .kit-sh { display: flex; align-items: center; gap: 12px; }
-.kit-sh h3 { margin: 0; font-size: 14px; flex: 1; }
+.kit-sh h3 { margin: 0 auto 0 0; font-size: 14px; flex: 0 1 auto; }
+.kit-sec:focus .kit-sh h3 { background: var(--cursor-fill); box-shadow: var(--cursor-mark); padding: 2px 6px; margin: -2px auto -2px -6px; }
 .kit-copy { font: inherit; font-size: 12px; color: var(--ink-2); background: none; border: 1px solid var(--rule);
   border-radius: 3px; padding: 1px 8px; cursor: pointer; }
 .kit-body { margin-top: 6px; font-size: 14px; line-height: 1.55; max-width: 104ch; }

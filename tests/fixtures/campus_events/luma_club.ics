@@ -1,0 +1,37 @@
+BEGIN:VCALENDAR
+VERSION:2.0
+PRODID:-//Luma//Example Robotics Club//EN
+X-WR-CALNAME:Example Robotics Club
+X-WR-CALDESC:Luma Calendar
+REFRESH-INTERVAL;VALUE=DURATION:PT12H
+X-PUBLISHED-TTL:PT12H
+CALSCALE:GREGORIAN
+METHOD:PUBLISH
+BEGIN:VEVENT
+DTSTART:20261110T223000Z
+DTEND:20261110T233000Z
+UID:evt-EXAMPLE0000011@events.lu.ma
+SUMMARY:Soldering Basics Night
+DESCRIPTION:Get up-to-date information at: https://luma.com/exmpl011\n\nAddress:\nExample Engineering Hall\nRoom 120\nChicago, IL\nUnited States
+LOCATION:Example Engineering Hall, 100 Example Ave, Chicago, IL 60637, USA
+STATUS:TENTATIVE
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20261114T190000Z
+DTEND:20261114T210000Z
+UID:evt-EXAMPLE0000012@events.lu.ma
+SUMMARY:Autumn Build Showcase (Fall 26)
+DESCRIPTION:Get up-to-date information at: https://luma.com/exmpl012\n\nAddress:\nExample Makerspace\nBay 3\nChicago, IL\nUnited States
+LOCATION:Example Makerspace, Makerspace, 200 Example Ave, Chicago, IL 60637, USA
+STATUS:TENTATIVE
+END:VEVENT
+BEGIN:VEVENT
+DTSTART:20261203T000000Z
+DTEND:20261203T010000Z
+UID:evt-EXAMPLE0000013@events.lu.ma
+SUMMARY:Sensors 101: Reading the World
+DESCRIPTION:Get up-to-date information at: https://luma.com/exmpl013\n\nAddress:\nExample Makerspace\nBay 1\nChicago, IL\nUnited States
+LOCATION:Example Makerspace, Makerspace, 200 Example Ave, Chicago, IL 60637, USA
+STATUS:TENTATIVE
+END:VEVENT
+END:VCALENDAR

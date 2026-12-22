@@ -627,6 +627,8 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .st-col .st-row:focus { background: var(--cursor-row); outline: var(--cursor-line); outline-offset: -1.5px; }
 .st-col .st-row:focus, .st-col .st-row:focus-visible { box-shadow: none; }
 .st-col .st-h:focus > span:first-child, .st-col .st-row:focus .st-t { background: var(--cursor-fill); box-shadow: var(--cursor-mark); padding: 2px 6px; margin: -2px -6px; }
+/* a fold line's fill is its name only (app.js foldSection marks it .st-t) */
+.st-col .st-h[data-fold]:focus > span:first-child { background: none; box-shadow: none; padding: 0; margin: 0; }
 .st-empty { margin: 8px 10px; color: var(--ink-3); }
 
 /* the section you jump to: the same paper tint as every "you are here", filling the section

@@ -1,0 +1,129 @@
+{
+ "hackathons": [
+  {
+   "id": 90201,
+   "title": "Relaywright 2026: Agents that finish the job",
+   "displayed_location": {
+    "icon": "globe",
+    "location": "Online"
+   },
+   "open_state": "open",
+   "url": "https://relaywright2026.devpost.com/",
+   "time_left_to_submission": "9 days left",
+   "submission_period_dates": "Oct 19 - Dec 29, 2026",
+   "themes": [
+    {
+     "id": 6,
+     "name": "Machine Learning/AI"
+    },
+    {
+     "id": 21,
+     "name": "Enterprise"
+    },
+    {
+     "id": 11,
+     "name": "Productivity"
+    }
+   ],
+   "prize_amount": "$<span data-currency-value>75,000</span>",
+   "prizes_counts": {
+    "cash": 6,
+    "other": 2
+   },
+   "registrations_count": 4820,
+   "featured": true,
+   "organization_name": "Example Cloud Co",
+   "winners_announced": false,
+   "submission_gallery_url": "https://relaywright2026.devpost.com/project-gallery",
+   "start_a_submission_url": "https://relaywright2026.devpost.com/challenges/start_a_submission",
+   "invite_only": false,
+   "eligibility_requirement_invite_only_description": null,
+   "managed_by_devpost_badge": true
+  },
+  {
+   "id": 90202,
+   "title": "Lattice Commons Challenge",
+   "displayed_location": {
+    "icon": "globe",
+    "location": "Online"
+   },
+   "open_state": "open",
+   "url": "https://lattice-commons.devpost.com/",
+   "time_left_to_submission": "29 days left",
+   "submission_period_dates": "Nov 16, 2026 - Jan 18, 2027",
+   "themes": [
+    {
+     "id": 6,
+     "name": "Machine Learning/AI"
+    },
+    {
+     "id": 25,
+     "name": "Web"
+    },
+    {
+     "id": 13,
+     "name": "Social Good"
+    }
+   ],
+   "prize_amount": "$<span data-currency-value>12,500</span>",
+   "prizes_counts": {
+    "cash": 3,
+    "other": 0
+   },
+   "registrations_count": 2210,
+   "featured": false,
+   "organization_name": "Example Consulting",
+   "winners_announced": false,
+   "submission_gallery_url": "https://lattice-commons.devpost.com/project-gallery",
+   "start_a_submission_url": "https://lattice-commons.devpost.com/challenges/start_a_submission",
+   "invite_only": false,
+   "eligibility_requirement_invite_only_description": null,
+   "managed_by_devpost_badge": false
+  },
+  {
+   "id": 90203,
+   "title": "Bellbird Speech Hackathon",
+   "displayed_location": {
+    "icon": "globe",
+    "location": "Online"
+   },
+   "open_state": "open",
+   "url": "https://bellbird.devpost.com/",
+   "time_left_to_submission": "about 1 month left",
+   "submission_period_dates": "Dec 07, 2026 - Feb 01, 2027",
+   "themes": [
+    {
+     "id": 6,
+     "name": "Machine Learning/AI"
+    },
+    {
+     "id": 10,
+     "name": "Communication"
+    },
+    {
+     "id": 8,
+     "name": "Voice skills"
+    }
+   ],
+   "prize_amount": "$<span data-currency-value>25,000</span>",
+   "prizes_counts": {
+    "cash": 4,
+    "other": 1
+   },
+   "registrations_count": 1675,
+   "featured": true,
+   "organization_name": "Bellbird",
+   "winners_announced": false,
+   "submission_gallery_url": "https://bellbird.devpost.com/project-gallery",
+   "start_a_submission_url": "https://bellbird.devpost.com/challenges/start_a_submission",
+   "invite_only": false,
+   "eligibility_requirement_invite_only_description": null,
+   "managed_by_devpost_badge": true
+  }
+ ],
+ "meta": {
+  "total_count": 131,
+  "per_page": 9,
+  "fuzzy": false
+ }
+}

@@ -1,0 +1,82 @@
+{
+ "data": [
+  {
+   "id": "recEXAMPLE0000401",
+   "name": "Intern, Benchmark Operations",
+   "description": "Invented listing text.",
+   "summary": "Invented listing text.",
+   "organization": "Example Robotics Co",
+   "logo": "https://example.org/images/logo-401.svg",
+   "skillSet": "Operations, Engineering",
+   "location": "Denver Area, USA",
+   "locations": [
+    "Denver Area, USA"
+   ],
+   "countries": [
+    "USA"
+   ],
+   "minimumExperience": "Entry-level",
+   "requiredDegree": "Undergraduate degree or less",
+   "salary": "$1,100 per week",
+   "roleType": "Internship",
+   "workLocation": "On-site",
+   "url": "https://tally.so/r/EXMPL1",
+   "datePublished": "2026-11-24"
+  },
+  {
+   "id": "recEXAMPLE0000402",
+   "name": "Research Intern, Model Robustness",
+   "description": "Invented listing text.",
+   "summary": "Invented listing text.",
+   "organization": "Example Labs",
+   "logo": "https://example.org/images/logo-402.svg",
+   "skillSet": "Research, Software engineering",
+   "location": "Denver Area, USA; Boston area, USA",
+   "locations": [
+    "Denver Area, USA",
+    "Boston area, USA"
+   ],
+   "countries": [
+    "USA"
+   ],
+   "minimumExperience": "Entry-level",
+   "requiredDegree": "Master's degree",
+   "salary": "$5,900 – $9,400 per month",
+   "roleType": "Internship",
+   "workLocation": "On-site",
+   "url": "https://careers.example.com/careers/job/1000000001?ref=board",
+   "datePublished": "2026-12-01"
+  },
+  {
+   "id": "recEXAMPLE0000403",
+   "name": "Research Engineer, Evaluations",
+   "description": "Invented listing text.",
+   "summary": "Invented listing text.",
+   "organization": "Example Public Institute",
+   "logo": "https://example.org/images/logo-403.svg",
+   "skillSet": "Research, Policy, Software engineering",
+   "location": "Cardiff, UK",
+   "locations": [
+    "Cardiff, UK"
+   ],
+   "countries": [
+    "UK"
+   ],
+   "minimumExperience": "Multiple experience levels",
+   "requiredDegree": "Undergraduate degree or less",
+   "salary": "£52,000 – £98,000",
+   "roleType": "Full-time",
+   "workLocation": "On-site",
+   "url": "https://job-boards.eu.greenhouse.io/example/jobs/9000000004",
+   "datePublished": "2026-12-10"
+  }
+ ],
+ "meta": {
+  "count": 3,
+  "license": "CC-BY-4.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": "AISafety.com",
+  "source": "https://aisafety.com",
+  "generatedAt": "2026-12-19T04:03:00.000Z"
+ }
+}

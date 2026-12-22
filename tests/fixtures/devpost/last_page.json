@@ -1,0 +1,89 @@
+{
+ "hackathons": [
+  {
+   "id": 90204,
+   "title": "Pinecrest Hacks 2027",
+   "displayed_location": {
+    "icon": "map-marker-alt",
+    "location": "Example College - Hall of Science"
+   },
+   "open_state": "upcoming",
+   "url": "https://pinecrest-hacks-2027.devpost.com/",
+   "time_left_to_submission": "Upcoming",
+   "submission_period_dates": "Feb 26 - 27, 2027",
+   "themes": [
+    {
+     "id": 19,
+     "name": "Education"
+    },
+    {
+     "id": 16,
+     "name": "Health"
+    },
+    {
+     "id": 6,
+     "name": "Machine Learning/AI"
+    }
+   ],
+   "prize_amount": "$<span data-currency-value>0</span>",
+   "prizes_counts": {
+    "cash": 1,
+    "other": 0
+   },
+   "registrations_count": 1,
+   "featured": false,
+   "organization_name": "Example College",
+   "winners_announced": false,
+   "submission_gallery_url": "https://pinecrest-hacks-2027.devpost.com/project-gallery",
+   "start_a_submission_url": "https://pinecrest-hacks-2027.devpost.com/challenges/start_a_submission",
+   "invite_only": true,
+   "eligibility_requirement_invite_only_description": "Registration Required",
+   "managed_by_devpost_badge": false
+  },
+  {
+   "id": 90205,
+   "title": "Saltmarsh Hacks 2027",
+   "displayed_location": {
+    "icon": "map-marker-alt",
+    "location": "Example University - Engineering Commons"
+   },
+   "open_state": "upcoming",
+   "url": "https://saltmarsh-hacks-2027.devpost.com/",
+   "time_left_to_submission": "Upcoming",
+   "submission_period_dates": "Mar 13, 2027",
+   "themes": [
+    {
+     "id": 23,
+     "name": "Beginner Friendly"
+    },
+    {
+     "id": 19,
+     "name": "Education"
+    },
+    {
+     "id": 6,
+     "name": "Machine Learning/AI"
+    }
+   ],
+   "prize_amount": "$<span data-currency-value>0</span>",
+   "prizes_counts": {
+    "cash": 0,
+    "other": 4
+   },
+   "registrations_count": 1,
+   "featured": false,
+   "organization_name": "Saltmarsh Hacks",
+   "winners_announced": false,
+   "submission_gallery_url": "https://saltmarsh-hacks-2027.devpost.com/project-gallery",
+   "start_a_submission_url": "https://saltmarsh-hacks-2027.devpost.com/challenges/start_a_submission",
+   "invite_only": true,
+   "eligibility_requirement_invite_only_description": "Application Based",
+   "managed_by_devpost_badge": false
+  }
+ ],
+ "meta": {
+  "total_count": 131,
+  "per_page": 9,
+  "fuzzy": false
+ }
+}

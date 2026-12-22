@@ -1,0 +1,127 @@
+{
+ "data": [
+  {
+   "id": "recEXAMPLE0000301",
+   "dateAdded": "2026-11-09",
+   "lastModified": "2026-11-23",
+   "name": "Kestrel Microgrants",
+   "description": "Invented listing text.",
+   "logo": "https://example.org/images/logo-301.svg",
+   "type": "Fund",
+   "recipientType": "",
+   "acceptingApplications": "Applications on a rolling basis",
+   "applicationStatus": "Applications open",
+   "deadline": null,
+   "whoCanApply": [
+    "Individuals",
+    "Nonprofits"
+   ],
+   "grantSize": "$2k – $40k",
+   "grantMinUsd": 2000,
+   "grantMaxUsd": 40000,
+   "url": "https://kestrel.example.org/microgrants",
+   "featured": null,
+   "featuredTagline": null
+  },
+  {
+   "id": "recEXAMPLE0000302",
+   "dateAdded": "2026-10-12",
+   "lastModified": "2026-10-30",
+   "name": "Example Foundation: Directed Grants",
+   "description": "Invented listing text.",
+   "logo": "https://example.org/images/logo-302.svg",
+   "type": "Grant program",
+   "recipientType": "",
+   "acceptingApplications": "Not accepting applications",
+   "applicationStatus": "Invite only, no applications",
+   "deadline": null,
+   "whoCanApply": [
+    "Individuals",
+    "Nonprofits",
+    "Universities"
+   ],
+   "grantSize": "",
+   "grantMinUsd": null,
+   "grantMaxUsd": null,
+   "url": "https://foundation.example.org/grants",
+   "featured": null,
+   "featuredTagline": null
+  },
+  {
+   "id": "recEXAMPLE0000303",
+   "dateAdded": "2026-11-27",
+   "lastModified": "2026-12-05",
+   "name": "Organisations-Only Safety Fund",
+   "description": "Invented listing text.",
+   "logo": "https://example.org/images/logo-303.svg",
+   "type": "Fund",
+   "recipientType": "",
+   "acceptingApplications": "Applications on a rolling basis",
+   "applicationStatus": "Applications open",
+   "deadline": null,
+   "whoCanApply": [
+    "Nonprofits"
+   ],
+   "grantSize": "",
+   "grantMinUsd": null,
+   "grantMaxUsd": null,
+   "url": "https://orgfund.example.org/",
+   "featured": null,
+   "featuredTagline": null
+  },
+  {
+   "id": "recEXAMPLE0000304",
+   "dateAdded": "2026-08-17",
+   "lastModified": "2026-11-11",
+   "name": "Lantern Grants for Long-Run AI",
+   "description": "Invented listing text.",
+   "logo": "https://example.org/images/logo-304.svg",
+   "type": "Grant program",
+   "recipientType": "",
+   "acceptingApplications": "Not accepting applications",
+   "applicationStatus": "Not currently accepting applications",
+   "deadline": null,
+   "whoCanApply": [
+    "Individuals",
+    "Nonprofits",
+    "Universities"
+   ],
+   "grantSize": "Typically $80k – $1.5m",
+   "grantMinUsd": 80000,
+   "grantMaxUsd": 1500000,
+   "url": "https://lantern.example.org/",
+   "featured": null,
+   "featuredTagline": null
+  },
+  {
+   "id": "recEXAMPLE0000305",
+   "dateAdded": "2026-11-19",
+   "lastModified": "2026-12-07",
+   "name": "Wayfarer Transition Grants",
+   "description": "Invented listing text.",
+   "logo": "https://example.org/images/logo-305.svg",
+   "type": "Grant program",
+   "recipientType": "",
+   "acceptingApplications": "Applications close 15 January 2027",
+   "applicationStatus": "Applications open",
+   "deadline": "2027-01-15",
+   "whoCanApply": [
+    "Individuals"
+   ],
+   "grantSize": "Typically $10k – $30k",
+   "grantMinUsd": 10000,
+   "grantMaxUsd": 30000,
+   "url": "https://wayfarer.example.org/grants/transition",
+   "featured": null,
+   "featuredTagline": null
+  }
+ ],
+ "meta": {
+  "count": 5,
+  "license": "CC-BY-4.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": "AISafety.com",
+  "source": "https://aisafety.com",
+  "generatedAt": "2026-12-19T04:02:00.000Z"
+ }
+}

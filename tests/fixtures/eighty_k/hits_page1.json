@@ -1,0 +1,359 @@
+{
+ "hits": [
+  {
+   "objectID": "90101",
+   "post_pk": 90101,
+   "title": "Directory of Recurring Fellowships",
+   "description_short": "Invented listing text.",
+   "company_name": "Example Fellowship Directory",
+   "company_url": "",
+   "url_external": "https://directory.example.org/fellowships?utm_source=80000hours&utm_medium=job-board",
+   "tags_role_type": [
+    "Fellowship"
+   ],
+   "tags_exp_required": [
+    "Multiple experience levels"
+   ],
+   "tags_degree_required": [
+    "Undergraduate degree or less"
+   ],
+   "closes_at": null,
+   "salary": "",
+   "evergreen": true,
+   "career_development_role": false,
+   "tags_area": [
+    "Other policy-focused",
+    "Technical",
+    "Career development"
+   ],
+   "tags_skill": [
+    "Research",
+    "Policy"
+   ],
+   "tags_location_80k": [
+    "Various, Global",
+    "Global"
+   ],
+   "tags_location_type": []
+  },
+  {
+   "objectID": "90102",
+   "post_pk": 90102,
+   "title": "Applied Alignment Bootcamp (Cohort 1, 2027)",
+   "description_short": "Invented listing text.",
+   "company_name": "Example Alignment School",
+   "company_url": "https://alignment-school.example.org/",
+   "url_external": "https://alignment-school.example.org/?utm_source=80000hours&utm_medium=job-board",
+   "tags_role_type": [
+    "Course"
+   ],
+   "tags_exp_required": [
+    "Multiple experience levels"
+   ],
+   "tags_degree_required": [
+    "Undergraduate degree or less"
+   ],
+   "closes_at": 1800921600,
+   "salary": "Unpaid",
+   "evergreen": false,
+   "career_development_role": false,
+   "tags_area": [
+    "AI safety & policy"
+   ],
+   "tags_skill": [
+    "Research",
+    "Software engineering"
+   ],
+   "tags_location_80k": [
+    "Nairobi, Kenya",
+    "Kenya",
+    "Lagos, Nigeria",
+    "Nigeria",
+    "Africa"
+   ],
+   "tags_location_type": []
+  },
+  {
+   "objectID": "90103",
+   "post_pk": 90103,
+   "title": "Short Film Fund",
+   "description_short": "Invented listing text.",
+   "company_name": "Example Media Foundation",
+   "company_url": "https://media-foundation.example.org",
+   "url_external": "https://media-foundation.example.org/film-fund/?utm_source=newsletter.example.org&utm_medium=newsletter&utm_campaign=example-newsletter",
+   "tags_role_type": [
+    "Funding"
+   ],
+   "tags_exp_required": [
+    "Multiple experience levels"
+   ],
+   "tags_degree_required": [
+    "Undergraduate degree or less"
+   ],
+   "closes_at": null,
+   "salary": "",
+   "evergreen": false,
+   "career_development_role": false,
+   "tags_area": [
+    "AI safety & policy"
+   ],
+   "tags_skill": [
+    "Communications",
+    "Other"
+   ],
+   "tags_location_80k": [
+    "Remote, Global",
+    "Global"
+   ],
+   "tags_location_type": [
+    "Remote"
+   ]
+  },
+  {
+   "objectID": "90104",
+   "post_pk": 90104,
+   "title": "Campus Ambassador",
+   "description_short": "Invented listing text.",
+   "company_name": "Example Giving Circle",
+   "company_url": "https://giving-circle.example.org/",
+   "url_external": "https://giving-circle.example.org/careers/ambassador?utm_source=80000hours&utm_medium=job-board",
+   "tags_role_type": [
+    "Volunteering"
+   ],
+   "tags_exp_required": [
+    "Entry-level"
+   ],
+   "tags_degree_required": [
+    "Undergraduate degree or less"
+   ],
+   "closes_at": 1799366400,
+   "salary": "",
+   "evergreen": false,
+   "career_development_role": false,
+   "tags_area": [
+    "Building effective altruism"
+   ],
+   "tags_skill": [
+    "Communications"
+   ],
+   "tags_location_80k": [
+    "Remote, Global",
+    "Global"
+   ],
+   "tags_location_type": [
+    "Remote"
+   ]
+  },
+  {
+   "objectID": "90105",
+   "post_pk": 90105,
+   "title": "Operations Associate",
+   "description_short": "Invented listing text.",
+   "company_name": "Example Strategy Centre",
+   "company_url": "https://strategy-centre.example.org/",
+   "url_external": "https://strategy-centre.example.org/hiring?utm_source=80000hours&utm_medium=job-board#ops-associate",
+   "tags_role_type": [
+    "Full-time"
+   ],
+   "tags_exp_required": [
+    "Entry-level",
+    "Junior (1-4 years experience)"
+   ],
+   "tags_degree_required": [
+    "Undergraduate degree or less"
+   ],
+   "closes_at": 1799366400,
+   "salary": "£34,000 - £44,000",
+   "evergreen": false,
+   "career_development_role": false,
+   "tags_area": [
+    "AI safety & policy"
+   ],
+   "tags_skill": [
+    "Operations"
+   ],
+   "tags_location_80k": [
+    "Leeds, UK",
+    "UK"
+   ],
+   "tags_location_type": []
+  },
+  {
+   "objectID": "90106",
+   "post_pk": 90106,
+   "title": "Head of Standards, Model Policy",
+   "description_short": "Invented listing text.",
+   "company_name": "Example AI Company",
+   "company_url": "https://ai-company.example.com",
+   "url_external": "https://job-boards.greenhouse.io/example/jobs/9000000005?utm_source=80000hours&utm_medium=job-board",
+   "tags_role_type": [
+    "Full-time"
+   ],
+   "tags_exp_required": [
+    "Senior (10+ years experience)"
+   ],
+   "tags_degree_required": [
+    "Undergraduate degree or less"
+   ],
+   "closes_at": null,
+   "salary": "$210,000 - $240,000",
+   "evergreen": false,
+   "career_development_role": false,
+   "tags_area": [
+    "AI safety & policy"
+   ],
+   "tags_skill": [
+    "Policy",
+    "Strategy"
+   ],
+   "tags_location_80k": [
+    "Seattle, WA, USA",
+    "USA"
+   ],
+   "tags_location_type": []
+  },
+  {
+   "objectID": "90107",
+   "post_pk": 90107,
+   "title": "Doctoral Fellow in Arms Control Policy",
+   "description_short": "Invented listing text.",
+   "company_name": "Example Academy",
+   "company_url": "https://academy.example.org/",
+   "url_external": "https://academy.example.org/careers/arms-control-fellow?utm_source=80000hours&utm_medium=job-board",
+   "tags_role_type": [
+    "Fellowship"
+   ],
+   "tags_exp_required": [
+    "Entry-level"
+   ],
+   "tags_degree_required": [
+    "Doctoral degree"
+   ],
+   "closes_at": 1802390400,
+   "salary": "$70,000",
+   "evergreen": false,
+   "career_development_role": false,
+   "tags_area": [
+    "Nuclear security"
+   ],
+   "tags_skill": [
+    "Research",
+    "Policy"
+   ],
+   "tags_location_80k": [
+    "Denver, CO, USA",
+    "USA"
+   ],
+   "tags_location_type": []
+  },
+  {
+   "objectID": "90108",
+   "post_pk": 90108,
+   "title": "Research Assistant, Example Disarmament Programme",
+   "description_short": "Invented listing text.",
+   "company_name": "Example Disarmament Institute",
+   "company_url": "https://disarmament.example.org/",
+   "url_external": "https://disarmament.example.org/jobs/research-assistant-900301/?utm_source=80000hours&utm_medium=job-board",
+   "tags_role_type": [
+    "Full-time"
+   ],
+   "tags_exp_required": [
+    "Junior (1-4 years experience)"
+   ],
+   "tags_degree_required": [
+    "Master's degree"
+   ],
+   "closes_at": 1799020800,
+   "salary": "",
+   "evergreen": false,
+   "career_development_role": false,
+   "tags_area": [
+    "Biosecurity & pandemic preparedness",
+    "Nuclear security"
+   ],
+   "tags_skill": [
+    "Research",
+    "Policy"
+   ],
+   "tags_location_80k": [
+    "Geneva, Switzerland",
+    "Switzerland"
+   ],
+   "tags_location_type": []
+  },
+  {
+   "objectID": "90109",
+   "post_pk": 90109,
+   "title": "Research Intern, Model Robustness",
+   "description_short": "Invented listing text.",
+   "company_name": "Example Labs",
+   "company_url": "https://labs.example.com/",
+   "url_external": "https://careers.example.com/careers/job/1000000001?ref=board",
+   "tags_role_type": [
+    "Internship"
+   ],
+   "tags_exp_required": [
+    "Entry-level"
+   ],
+   "tags_degree_required": [
+    "Master's degree"
+   ],
+   "closes_at": null,
+   "salary": "$5,900 - $9,400 per month",
+   "evergreen": false,
+   "career_development_role": false,
+   "tags_area": [
+    "AI safety & policy"
+   ],
+   "tags_skill": [
+    "Research",
+    "Software engineering"
+   ],
+   "tags_location_80k": [
+    "Denver, CO, USA",
+    "USA"
+   ],
+   "tags_location_type": []
+  },
+  {
+   "objectID": "90110",
+   "post_pk": 90110,
+   "title": "Intern, Policy, Research or Engineering (Summer 2027)",
+   "description_short": "Invented listing text.",
+   "company_name": "Example Center for Technology Policy",
+   "company_url": "https://tech-policy.example.org/",
+   "url_external": "https://tech-policy.example.org/careers/?utm_source=80000hours&utm_medium=job-board#op-900710-summer-internships",
+   "tags_role_type": [
+    "Internship"
+   ],
+   "tags_exp_required": [
+    "Entry-level"
+   ],
+   "tags_degree_required": [
+    "Undergraduate degree or less"
+   ],
+   "closes_at": 1801785600,
+   "salary": "$6,000 stipend",
+   "evergreen": false,
+   "career_development_role": true,
+   "tags_area": [
+    "AI safety & policy",
+    "Other policy-focused"
+   ],
+   "tags_skill": [
+    "Research",
+    "Policy",
+    "Legal"
+   ],
+   "tags_location_80k": [
+    "Washington, DC, USA",
+    "USA"
+   ],
+   "tags_location_type": []
+  }
+ ],
+ "nbHits": 640,
+ "page": 0,
+ "nbPages": 4,
+ "hitsPerPage": 200
+}

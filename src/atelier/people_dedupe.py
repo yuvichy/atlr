@@ -11,22 +11,22 @@ Matching (never on a name alone):
 * names are parsed by ``atelier.person_names``: credentials, parenthetical notes and " - topic"
   tails dropped, accents folded, a small nickname map ("Nati" -> "Nathan"), middle initials
   compatible when one list fits in the other. Records are compared only when surname and given
-  name agree; "J. Smith" never matches "John Smith", nor "Yan Kobayashi" "Yang Kobayashi". A listed short
-  form of the given name ("Fred" and "Frederic"), a leading initial ("Y. Quinn Doe" and "Yara
+  name agree; "J. Smith" never matches "Joran Smith", nor "Yori Kobayashi" "Yorin Kobayashi". A listed short
+  form of the given name ("Kris" and "Kristopher"), a leading initial ("Y. Quinn Doe" and "Yara
   Quinn Doe") and different middle initials agree only weakly: they need a concrete
   identifier other than a shared work title (two co-authors of one surname share papers). Lab
-  rows ("Quill Laboratory (Elliot Quill)", "Bo Sample Lab") are compared under their
+  rows ("Quill Laboratory (Elspet Quill)", "Bo Sample Lab") are compared under their
   PI's name.
 * a *concrete identifier* joins two records of one name: the same email (or the same local part
   on two uchicago.edu addresses, as departments alias one address), the same OpenAlex author,
   the same per-person profile, lab or contact page (a directory's listing page never counts: a
   name-only entry gets it as its source URL; nor does a bare host, except a lab site at the root
-  of its own host, "https://jane-doe.org/", that only records of one name hold, no trainee or
+  of its own host, "https://jurek-doe.org/", that only records of one name hold, no trainee or
   partner among them, and that is not a department's, institute's or platform's:
   ``_personal_labs``), or a shared work title. A concrete identifier joins common names and
   records in different department families too.
 * *context* joins two UChicago records (at least one read off a roster) of an uncommon name
-  (``PersonName.common``: "Wenxi Tsai", "Bo Sample" never join on context): one profile path on
+  (``PersonName.common``: "Wenxi Wang", "Bo Sample" never join on context): one profile path on
   two UChicago hosts, rosters in one department family (``FAMILIES``: CS, Statistics and TTIC;
   Physics, JFI and PME), or an interdisciplinary roster (Neubauer Collegium, DSI) or a
   department-less record (NIH RePORTER, OpenAlex with a UChicago affiliation) listing someone
@@ -249,7 +249,7 @@ def _pages(
     entry without a profile link has the directory's listing page as its source URL, and
     ``listings`` names the configured ones: neither is a page of one person. A bare host
     ("https://cs.uchicago.edu/") is a page of nobody, unless it is a lab site in ``personal``
-    (``_personal_labs``: "https://ada-li.github.io/")."""
+    (``_personal_labs``: "https://azra-li.github.io/")."""
     urls: set[str | None] = {item.contact_url}
     for u in item.source_urls:
         if item.contact_url or not item.in_directory or "openalex.org" in u:
@@ -751,7 +751,7 @@ def _components(
 
     def _names_clash(i: int, j: int) -> str | None:
         # two names that are different people's ("Yan" and "Yang") or carry different middle
-        # initials never join through a third record ("Yang Kobayashi" on both their papers)
+        # initials never join through a third record ("Yorin Kobayashi" on both their papers)
         if names_agree(bucket[i].name, bucket[j].name) in (None, "middle"):
             return "different names"
         return None
@@ -839,7 +839,7 @@ def _one_person(recs: list[_Rec]) -> bool:
 
 
 def _personal_labs(recs: Iterable[_Rec], listings: Collection[str]) -> frozenset[str]:
-    """Lab sites at the root of their own host ("https://jane-doe.org/") that identify one
+    """Lab sites at the root of their own host ("https://jurek-doe.org/") that identify one
     person: every record holding it names one person (``_one_person``: a PI's site inherited
     by lab members is not personal), no trainee or partner holds it (``NOT_OWN_LAB``), not a
     platform's root (``PLATFORM_HOSTS``), not the host of a configured listing and not a host
@@ -891,7 +891,7 @@ def _bucket_key(rec: _Rec) -> str:
 
 
 def _clean(item: Opportunity, name: PersonName) -> Opportunity:
-    """A person's row with the cleaned display name; a dash tail ("Jane Doe - Harbor Imaging")
+    """A person's row with the cleaned display name; a dash tail ("Jurek Doe - Example Imaging")
     is kept as a topic."""
     shown = name.display
     if not shown or shown == item.title or not looks_like_name(shown):

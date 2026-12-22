@@ -854,7 +854,7 @@ def _nickname_of(want: tuple[str, str], name: object) -> bool:
 
 def _matching(want: tuple[str, str], records: Iterable[object]) -> list[dict[str, Any]]:
     """The records named like ``want`` (``_same_person``); when none is, the single record
-    whose first name is a known nickname of it ("Nati" and "Nathan"). Two nickname matches
+    whose first name is a known nickname of it ("Vicky" and "Victoria"). Two nickname matches
     are two different people as far as we can tell: none is taken."""
     found = [r for r in records if isinstance(r, dict)]
     same = [r for r in found if _same_person(want, r.get("display_name"))]

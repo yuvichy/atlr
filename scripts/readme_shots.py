@@ -61,12 +61,14 @@ def demo_state(site_items: list) -> dict:
     i = ids_of(site_items)
     days = lambda n: (CLOCK.replace(day=CLOCK.day - n)).isoformat().replace("+00:00", "Z")
     items: dict = {}
-    for n, name in enumerate(("Madoc Okafor", "Rafael Ortega", "Gotmat Sorensen", "Sofia Marchetti")):
+    for n, name in enumerate(
+        ("Madoc Okafor", "Rainier Ortega", "Edric Sorensen", "Saffi Marchetti")
+    ):
         items[i[name]] = {"star": True, "star_at": days(8 - n)}
-    items[i["Gotmat Sorensen"]].update(
+    items[i["Edric Sorensen"]].update(
         level="replied", dates={"interested": days(14), "emailed": days(10), "replied": days(2)}
     )
-    items[i["Rafael Ortega"]].update(
+    items[i["Rainier Ortega"]].update(
         level="emailed", dates={"interested": days(12), "emailed": days(9)}
     )
     items[i["Madoc Okafor"]]["level"] = "interested"

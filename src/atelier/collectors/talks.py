@@ -9,10 +9,10 @@ deadline, ``speakers`` naming the people). A speaker is found by exact name (the
 people and lab names never match), and only when the context says they speak:
 
 * in the title, any whole-word mention counts, unless a host cue comes first ("hosted by",
-  "host:", "organizers", "moderated by", ...) or the name is a lab's ("Ada Example Lab");
+  "host:", "organizers", "moderated by", ...) or the name is a lab's ("Azra Example Lab");
 * in the summary or description, a speaker cue is also needed: one of the six words before the
   name ("speaker", "talk by", "professor", "featuring", ...) or a position right after it
-  ("Ada Example, PhD, Professor of ..."). The nearest cue wins, so "Faculty host: X. Speaker:
+  ("Azra Example, PhD, Professor of ..."). The nearest cue wins, so "Faculty host: X. Speaker:
   Y" makes Y the speaker and not X; "by"/"with" after a host word ("hosted by") is a host cue;
 * a same-named visitor is refused: when any mention is followed by an affiliation that is not
   UChicago ("(Cornell)", ", Purdue University", ", MBL"), the event is not that person's talk.

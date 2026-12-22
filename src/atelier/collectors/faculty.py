@@ -90,7 +90,7 @@ _SUFFIXES = frozenset(
 def normalized_name(name: str) -> str:
     """The matching key for a person's name. Rule (applied identically everywhere):
 
-    1. drop parenthesised parts ("Robert (Bobby) Example" -> "Robert Example");
+    1. drop parenthesised parts ("Rowena (Wena) Example" -> "Rowena Example");
     2. strip accents (NFKD combining marks) and casefold; letters NFKD cannot decompose
        ("ø", "ł") and non-Latin scripts are kept as they are;
     3. every run of non-word characters (punctuation, hyphens, underscores) becomes one space
@@ -173,7 +173,7 @@ def is_person_name(name: str) -> bool:
 
 def split_name_tail(name: str) -> tuple[str, tuple[str, ...]] | None:
     """The person's name and topic hints from a roster entry, or None when it is not a person.
-    "Jordan Vale, MD MPH - Harbor Imaging & AI" gives ("Jordan Vale, MD MPH", ("Harbor Imaging
+    "Jordan Vale, MD MPH - Example Imaging & AI" gives ("Jordan Vale, MD MPH", ("Example Imaging
     & AI",)); a lab-first entry "NOVA Lab - Robin Ashgrove (Psychology)" is turned around
     (name "Robin Ashgrove", hints "NOVA Lab" and "Psychology"). The text after a spaced dash
     is the topic; a parenthesised part of a lab-first entry is its department."""
@@ -523,7 +523,7 @@ def _same_person(a: _Card, b: _Card) -> bool:
     """Two same-name cards are one person: same directory, profile links on one host, or
     overlapping departments (a shared word in the directories' fields). A shared path alone
     is no evidence: departments reuse one page template on their own hosts (Chemistry and
-    Philosophy both use /faculty/<name>). Otherwise they are two people (e.g. "Ada Example" in
+    Philosophy both use /faculty/<name>). Otherwise they are two people (e.g. "Azra Example" in
     Chemistry and in Medicine)."""
     if a.source.name == b.source.name:
         return True
@@ -711,7 +711,7 @@ def name_resolver(keys: Iterable[str]) -> Callable[[str], str]:
     """A function from a name to its matching key: ``normalized_name``, except that a name
     whose first token is an initial ("E. E. Zorn" -> "e zorn") becomes the one full-name key
     among ``keys`` with the same first letter and surname ("elias zorn"). With no such key,
-    or two or more ("Ada Example" and "Anna Example" for "A. Example"), the initials are kept
+    or two or more ("Azra Example" and "Anna Example" for "A. Example"), the initials are kept
     as they are: a name is never guessed and a bare surname never matches."""
     full: dict[tuple[str, str], set[str]] = {}
     for key in keys:
@@ -776,7 +776,7 @@ def _same_author(
     one: Opportunity, two: Opportunity, coauthors: Mapping[str, Collection[str]]
 ) -> bool:
     """Evidence that two OpenAlex author ids with one name are one person (different people
-    share names: "Ada Example" in physics and in materials). All of them are UChicago
+    share names: "Azra Example" in physics and in materials). All of them are UChicago
     authors by construction, so the institution holds; what is needed is topic evidence: a
     shared work title, a shared coauthor, or a shared topic with at least ``MIN_SHARED_WORDS``
     content words in common between their work titles. Two records listed together on one

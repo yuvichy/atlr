@@ -66,7 +66,7 @@ Values (``STATUSES``), decided from data only, first match wins:
 Emeritus or retired counts anywhere in a title (``profile.title``, ``extras.title`` and the
 profile page's ``contacts.title``, only when read from a page: a name-keyed contacts entry
 may be another person's) and in the summary or one-liner with the person as the subject
-("Ada Example is a retired research professor"; not "she studies retired workers"); a past
+("Azra Example is a retired research professor"; not "she studies retired workers"); a past
 administrative role in either word order ("Emeritus Dean", "Dean Emeritus and Professor of
 Law", "Chair Emeritus") does not.
 
@@ -176,7 +176,7 @@ _NOT_PLAIN = re.compile(
 )
 # A whole role word (not "scientists" or "members": people the person studies or mentors).
 _ROLE = r"(?:professor|faculty|scholar|scientist|researcher|appointment|member|lecturer)\b"
-# The person as the subject: "she is", "he is", "they are", "Ada Example is" (a capitalized
+# The person as the subject: "she is", "he is", "they are", "Azra Example is" (a capitalized
 # word, so "her lab is" is not the person).
 _SUBJECT_IS = r"\b(?:(?:she|he)\s+is|they\s+are|(?-i:[A-Z])[\w'’-]*\s+is)\s+"
 _SUMMARY_RULES = (
@@ -531,7 +531,7 @@ _PRONOUN = frozenset({"she", "he", "they"})
 
 def _about_person(item: Opportunity, text: str, start: int) -> bool:
     """The word right before "has moved to" is the person: a pronoun or a word of their
-    name ("Demarest has moved to", not "alumni of the lab have moved to" or "her postdoc Jane
+    name ("Demarest has moved to", not "alumni of the lab have moved to" or "her postdoc Jurek
     Roe has moved to")."""
     before = re.findall(r"[\w'’-]+", text[:start])
     name = {w.lower() for w in re.findall(r"[\w'’-]+", item.contact_name or item.title)}

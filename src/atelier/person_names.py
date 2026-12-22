@@ -1,8 +1,8 @@
 """People's names as rosters print them, cleaned and parsed for matching (``people_dedupe``).
 
-Rosters print one person many ways: "Ada Example, PhD", "Jane Doe – Harbor Imaging & AI",
-"Bo Sample (Neurobiology)", "Nate Quill" next to "Nathan Quill", "Andrew N. Harlow" next
-to "Andrew Harlow". ``parse_name`` turns each into a ``PersonName``: the display name with
+Rosters print one person many ways: "Azra Example, PhD", "Jurek Doe – Example Imaging & AI",
+"Bo Sample (Dept A)", "Zach Quill" next to "Zachary Quill", "Aldis P. Harlow" next
+to "Aldis Harlow". ``parse_name`` turns each into a ``PersonName``: the display name with
 credentials, parenthetical notes and " – topic" tails removed (the tail and notes are kept as
 hints), and the parts used for matching (given name with nicknames mapped, middle initials,
 surname, all accent-folded).
@@ -11,10 +11,10 @@ A few nicknames map to more than one given name ("Sam": Samuel or Samantha; "Ale
 or Alexandra): they are *ambiguous*, and two names that only agree through one need a concrete
 shared identifier before they are merged (``names_agree``). So does a leading initial before
 the name a person goes by ("Y. Quinn Doe" and "Yara Quinn Doe"). Only listed short forms agree:
-a given name that merely starts another ("Yan" and "Yang", "Vusdol" and "Vakliklon", "Jean" and
-"Jeanne") is a different name.
+a given name that merely starts another ("Yori" and "Yorin", "Wuxin" and "Wuxing", "Jolie" and
+"Jolienne") is a different name.
 
-Lab rows ("Quill Laboratory (Elliot Quill)", "Bo Sample Lab", "Harlow Lab",
+Lab rows ("Quill Laboratory (Elspet Quill)", "Bo Sample Lab", "Harlow Lab",
 "Quill - Example Imaging Laboratory") are read by ``parse_lab``: the PI's name
 when the title gives it, else the surname the lab is named for.
 """
@@ -167,7 +167,7 @@ _NOT_NAME = frozenset(
 )  # fmt: skip
 
 
-# Lower-case name particles ("Juan de la Cruz", "Vincent van Gogh").
+# Lower-case name particles ("Ivor de la Mora", "Valdis van Dorne").
 _PARTICLES = frozenset({"de", "van", "von", "der", "den", "del", "della", "la", "da", "di", "du"})
 
 
@@ -175,7 +175,7 @@ _PARTICLES = frozenset({"de", "van", "von", "der", "den", "del", "della", "la", 
 class PersonName:
     """A person's name parsed for matching. ``display`` is the name to show (credentials,
     parenthetical notes and dash tails removed, original spelling and accents kept); ``tail``
-    the dash tail ("Harbor Imaging & AI"), ``notes`` the parenthetical parts. ``given`` is the
+    the dash tail ("Example Imaging & AI"), ``notes`` the parenthetical parts. ``given`` is the
     accent-folded given name with an unambiguous nickname mapped ("nati" -> "nathan"),
     ``middles`` the middle names' initials, ``surname`` the folded surname (hyphenated
     surnames joined: "sanzalonso"); ``initial`` a leading initial dropped before the given name
@@ -217,8 +217,8 @@ def _tokens(text: str) -> list[str]:
 
 
 def strip_credentials(text: str) -> str:
-    """``text`` without trailing degrees and credentials ("Elliot Quill, PhD" -> "Elliot
-    Quill"; "Jane Roe MD" -> "Jane Roe"); "Jane Do" is left alone."""
+    """``text`` without trailing degrees and credentials ("Elspet Quill, PhD" -> "Elspet
+    Quill"; "Jurek Roe MD" -> "Jurek Roe"); "Jurek Do" is left alone."""
     head, _, rest = text.partition(",")
     if rest and all(t in _CREDENTIALS for t in _tokens(rest)):
         text = head
@@ -257,7 +257,7 @@ def parse_name(raw: str) -> PersonName:
 
 def _fits(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
     """Middle initials that do not contradict: the shorter list in order within the longer
-    ("Ada Quill Example" fits "Ada D. Quill Example")."""
+    ("Azra Quill Example" fits "Azra D. Quill Example")."""
     short, long = sorted((a, b), key=len)
     rest = iter(long)
     return all(m in rest for m in short)
@@ -281,7 +281,7 @@ def names_agree(a: PersonName, b: PersonName) -> str | None:
     "initial"
     (one writes the other's given name as a leading initial: "Y. Quinn Doe" and "Yara
     Quinn Doe"), "middle" (same given name and surname, different middle initials), or None
-    (a different person's name; an initial alone, "J. Smith", never matches "John Smith"; a
+    (a different person's name; an initial alone, "J. Smith", never matches "Joran Smith"; a
     given name that only starts the other, "Yan" and "Yang", is a different name)."""
     if not a.surname or a.surname != b.surname or not a.given or not b.given:
         return None

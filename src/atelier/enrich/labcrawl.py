@@ -126,7 +126,7 @@ class Page:
     past: bool = False  # an alumni / former-members page: nothing on it is current
     dated: tuple[
         tuple[bool, str, str], ...
-    ] = ()  # (current, name, piece) like "Ann, Undergraduate 2025-"
+    ] = ()  # (current, name, piece) like "Ailsa, Undergraduate 2025-"
     heads: frozenset[str] = frozenset()  # the text of its <h1>-<h6> elements
 
 

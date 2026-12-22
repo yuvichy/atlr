@@ -194,7 +194,7 @@ def _name(item: Opportunity) -> str:
 
 def _tokens(item: Opportunity) -> set[str]:
     """Every part of the name atelier holds for the person (contact name and title, the part
-    in parentheses included: "Quill Lab (Ann Quill)")."""
+    in parentheses included: "Quill Lab (Ailsa Quill)")."""
     names = (item.contact_name or "", item.title)
     return {t for n in names for t in normalized_name(re.sub(r"[()]", " ", n)).split()}
 
@@ -207,7 +207,7 @@ def name_matches(given: str, item: Opportunity) -> bool:
 
 def _names(item: Opportunity, given: object = None) -> list[str]:
     """The person's name as atelier holds it, plus the file's spelling when it shares their
-    family name (a record titled "Ng Lab (Ann Ng)" is matched through "Ann Ng")."""
+    family name (a record titled "Ng Lab (Ailsa Ng)" is matched through "Ailsa Ng")."""
     own = _name(item)
     names = [own]
     if isinstance(given, str) and given.strip():

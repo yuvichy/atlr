@@ -572,7 +572,7 @@ _CARD_CLASS = re.compile(r"member|person|people|profile|bio|student|card|team", 
 
 
 def name_of(text: str) -> str | None:
-    """The person's name at the start of a list item ("Jane Q. Doe, BS student" -> "Jane Q.
+    """The person's name at the start of a list item ("Jurek Q. Doe, BS student" -> "Jurek Q.
     Doe"), None when the text does not start like a name."""
     head = _NAME_END.split(_TITLES.sub("", text.strip()[:120]), maxsplit=1)[0].strip()
     tokens = head.split()
@@ -643,7 +643,7 @@ def _link_groups(tree: LexborHTMLParser) -> frozenset[int]:
 
 
 def _is_item_node(node: LexborNode, link_groups: frozenset[int] = frozenset()) -> bool:
-    if node.tag == "a":  # a group of links, one per person: "<div><a>Ann</a><a>Bo</a>...</div>"
+    if node.tag == "a":  # a group of links, one per person: "<div><a>Ailsa</a><a>Bo</a>...</div>"
         return node.parent is not None and node.parent.mem_id in link_groups
     if node.tag in _ITEM_TAGS:
         return not _has_inner(node, "li,tr,p,dd,dt")
@@ -685,7 +685,7 @@ _INLINE = re.compile(
 
 
 def _inline_list(html: str, scan: MemberScan) -> None:
-    """Undergraduates named outside list items: "UNDERGRADUATES Ada Example Bo Sample" in one
+    """Undergraduates named outside list items: "UNDERGRADUATES Azra Example Bo Sample" in one
     block (a bold label then plain text), or the label in a block of its own followed by one
     block per name. Stops at an alumni heading, so nobody from there is counted."""
     blocks = segments(html)
@@ -791,7 +791,7 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
                 if alumni and len(shown_alumni) < 4:
                     shown_alumni.append(text)
                 if not alumni and scan.heading is None and not scan.evidence:
-                    scan.evidence = text  # "Ann Lee, undergraduate researcher"
+                    scan.evidence = text  # "Ailsa Lee, undergraduate researcher"
         if (
             member_context
             and not alumni
@@ -833,7 +833,7 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
             rank = 0  # "Research Assistant" under a name is that person's role, not a section
         name = None if label else (name_of(text) if text else None)
         if text and not label and node.tag in _ITEM_TAGS:
-            bold = node.css_first("strong,b")  # "<p><b>Ann Lee <span>Intern</span></b></p>"
+            bold = node.css_first("strong,b")  # "<p><b>Ailsa Lee <span>Intern</span></b></p>"
             if bold is not None and text.startswith(" ".join(bold.text(deep=True).split())):
                 own = " ".join(bold.text(deep=False).split())
                 name = name_of(own) or name if own else name
@@ -859,7 +859,7 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
         )  # "Masters & Undergrads"; "Alumni > Masters/Undergraduate Students"
         member_context = ug_context or any(_MEMBER_HEAD.match(h) for h in heads)
         if name is None:
-            # "Ann Lee" in one block and "Undergraduate Student" / "(Undergraduate)" in the next
+            # "Ailsa Lee" in one block and "Undergraduate Student" / "(Undergraduate)" in the next
             if label and prev is not None:
                 record(prev, f"{prev} {text}", ug_context, alumni, True)
             elif _FORMER_LINE.match(text):

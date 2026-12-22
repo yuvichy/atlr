@@ -1,0 +1,54 @@
+{
+  "response": {
+    "metadata": {"totalCount": 4, "rpp": 25, "offset": 0},
+    "award": [
+      {
+        "abstractText": "Synthetic abstract about example widgets.",
+        "activeAwd": "true",
+        "agency": "NSF",
+        "awardee": "THE UNIVERSITY OF CHICAGO",
+        "awardeeName": "University of Chicago",
+        "coPDPI": ["Zabryrk Q Sample quinn@example.edu"],
+        "estimatedTotalAmt": "737081",
+        "expDate": "12/31/2029",
+        "fundsObligatedAmt": "500000",
+        "id": "9000014",
+        "pdPIName": "Azra B Example",
+        "pi": ["Azra B Example azra@example.edu"],
+        "piEmail": "azra@example.edu",
+        "piFirstName": "Azra",
+        "piLastName": "Example",
+        "piMiddeInitial": "B",
+        "startDate": "08/01/2026",
+        "title": "Collaborative Research: Example   Widgets\nat Scale"
+      },
+      {
+        "activeAwd": "false",
+        "awardeeName": "University of Chicago",
+        "estimatedTotalAmt": "100000",
+        "expDate": "06/30/2026",
+        "id": "9000010",
+        "pdPIName": "Azra Example",
+        "title": "An expired award"
+      },
+      {
+        "activeAwd": "true",
+        "awardeeName": "University of Illinois at Chicago",
+        "estimatedTotalAmt": "250000",
+        "expDate": "06/30/2028",
+        "id": "9000015",
+        "pdPIName": "Azra Example",
+        "title": "Another university"
+      },
+      {
+        "activeAwd": "true",
+        "awardeeName": "University of Chicago",
+        "estimatedTotalAmt": "90000",
+        "expDate": "06/30/2028",
+        "id": "9000016",
+        "pdPIName": "Adam Example",
+        "title": "Different person"
+      }
+    ]
+  }
+}

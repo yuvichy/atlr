@@ -469,7 +469,7 @@ _ROLE_WORDS = (
     r"(?i:undergrad(?:uate)?s?(?:\s+(?:student|researcher|research\s+assistant|intern|trainee))?"
     r"|(?:B\.?[SA]\.?)\s+(?:student|candidate)|REU(?:\s+student)?|college\s+student)"
 )
-# "(UBC undergraduate)", "Undergraduate Student": the role right after the name, or alone
+# "(Example State undergraduate)", "Undergraduate Student": the role right after the name, or alone
 _ROLE_AFTER = re.compile(rf"^(?:[A-Z][\w.&-]*\s+){{0,3}}?{_ROLE_WORDS}\b")
 _SINGULAR = re.compile(
     r"(?i:undergrad(?:uate)?(?:\s+(?:student|researcher|research\s+assistant|intern|trainee))?)"

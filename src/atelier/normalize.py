@@ -341,8 +341,8 @@ def _award_ids(item: Opportunity) -> frozenset[str]:
 
 def _different_institutions(a: set[frozenset[str]], b: set[frozenset[str]]) -> bool:
     """Whether two groups are known to be at different institutions: each names one and no name
-    of one is contained in a name of the other ("University of California-Los Angeles" and
-    "Harbor State University-South" are two sites with one program title)."""
+    of one is contained in a name of the other ("Example State University-North" and
+    "Example Polytechnic University-South" are two sites with one program title)."""
     return bool(a and b) and not any(x <= y or y <= x for x in a for y in b)
 
 

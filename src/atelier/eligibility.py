@@ -20,7 +20,7 @@ preference ("not encouraged", "will not be prioritized") or a "priority deadline
 "Beyond their first year" and "the second or a later year" read as the years after ("2nd–4th
 years"); a single class word names a year only after "must be" ("must be a sophomore or junior":
 "2nd–3rd years"), never as a rank ("junior faculty", "a senior researcher"); a list of two or
-more class words names every year in it ("a Freshman OR Sophomore OR Junior OR Seniors":
+more class words names every year in it ("any Freshman OR Sophomore OR Junior OR Senior":
 "1st–4th years") unless it is a rank ("junior and senior researchers").
 """
 

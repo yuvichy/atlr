@@ -68,8 +68,8 @@ _NO_WORK = re.compile(
 
 
 def says_no_work(why: str) -> bool:
-    """True when a why justifies itself by the text describing no work ("listed only in a
-    directory with no described work"): absence of evidence, not a judgement of the work."""
+    """True when a why justifies itself by the text describing no work ("a roster entry
+    whose page names no project"): absence of evidence, not a judgement of the work."""
     return bool(_NO_WORK.search(why))
 
 
@@ -115,7 +115,7 @@ _AI_OBJECT = re.compile(
 
 
 def names_ai(text: str) -> bool:
-    """True when ``text`` names AI as a thing ("Referee AI", "chatbots", "algorithmic")."""
+    """True when ``text`` names AI as a thing ("AI Umpires", "chatbots", "algorithmic")."""
     return bool(_AI_OBJECT.search(text))
 
 

@@ -20,13 +20,12 @@ for freshness at no extra request. Co-authorship comes from the works ``collect_
 fetched; no extra requests.
 
 Freshness (people-audit contract, ``Enrichment``): ``collect_labs`` keeps each work's
-publication date, so an OpenAlex person carries ``last_work_date``, ``works_24mo`` and their
-newest ``recent_works_dated``; ``apply_author_stats`` adds ``last_work_year`` and the 24-month
-count from ``counts_by_year`` (whole calendar years inside the window only, so it can
-undercount) and flags ``large_collab`` when the profile averages more than
-``LARGE_COLLAB_WORKS_PER_YEAR`` works a year over the last ``LARGE_COLLAB_YEARS`` complete
-years (detector author lists: a particle-physics profile with h-index 200, measured 2026-12-21 at
-about 100 works a year; prolific single-lab authors stay under 70).
+publication date, so an OpenAlex person carries ``last_work_date`` and their newest
+``recent_works_dated``. Those works are only the topic-matching ones, so they never set
+``works_24mo`` or ``last_work_year`` (a quiet verdict needs the whole output):
+``apply_author_stats`` sets both from ``counts_by_year`` (whole calendar years inside the window
+only, so it can undercount; a dated work inside the window raises the count) and flags
+``large_collab`` from the share of works with very long author lists (``LARGE_COLLAB_*``).
 """
 
 import logging
@@ -65,9 +64,17 @@ MAX_PAGES_WITH_KEY = 20
 PER_PAGE = 50
 MAX_RECENT_WORKS = 5
 FRESH_DAYS = 730  # "recent" means the last 24 months
-LARGE_COLLAB_WORKS_PER_YEAR = 75
+# A large collaboration is told by its author lists, not by output: OpenAlex counts preprint
+# versions, datasets and conference papers apart, so a prolific ML author or clinician can pass
+# 75 works a year with four authors a paper. Only profiles averaging more than
+# LARGE_COLLAB_CHECK_PER_YEAR works a year are checked (one request each), and the profile is
+# flagged when at least LARGE_COLLAB_SHARE of its works in the last LARGE_COLLAB_YEARS complete
+# years have more than LARGE_COLLAB_AUTHORS authors (OpenAlex ``authors_count`` filter,
+# help.openalex.org/data/works/attributes, checked 2026-12-21).
+LARGE_COLLAB_AUTHORS = 100
+LARGE_COLLAB_CHECK_PER_YEAR = 30
+LARGE_COLLAB_SHARE = 0.5
 LARGE_COLLAB_YEARS = 5
-NICKNAME_PREFIX = 3
 _SELECT = "id,display_name,publication_date,authorships"
 SOURCE_PREFIX = "OpenAlex: "
 
@@ -427,19 +434,17 @@ def window_start(today: date) -> date:
     return today - timedelta(days=FRESH_DAYS)
 
 
-def _dated_extras(works: Iterable[tuple[str, str]], today: date) -> Enrichment | None:
-    """Freshness from (ISO date, title) pairs; None when no work has a valid date."""
+def _dated_extras(works: Iterable[tuple[str, str]]) -> Enrichment | None:
+    """The newest dated works from (ISO date, title) pairs; None when no work has a valid
+    date. No count: these are topic-matching works only (see the module docstring)."""
     dated = sorted(
         ((day, title) for when, title in works if (day := _day(when)) is not None),
         reverse=True,
     )
     if not dated:
         return None
-    start = window_start(today)
     return Enrichment(
         last_work_date=dated[0][0],
-        last_work_year=dated[0][0].year,
-        works_24mo=sum(1 for day, _ in dated if day >= start),
         recent_works_dated=tuple(DatedWork(t, d) for d, t in dated[:MAX_RECENT_WORKS]),
     )
 
@@ -458,7 +463,7 @@ def _to_opportunity(author: _Author, today: date) -> Opportunity:
         sources=tuple(source_name(t) for t in author.fields),
         origin="openalex",
     )
-    return replace(item, extras=_dated_extras(author.works.values(), today))
+    return replace(item, extras=_dated_extras(author.works.values()))
 
 
 def _record_coauthors(hits: list[_Hit], coauthors: dict[str, set[str]]) -> None:
@@ -480,12 +485,14 @@ _AUTHOR_ID = re.compile(r"A\d+")
 
 
 class AuthorStat(NamedTuple):
-    """One OpenAlex author's h-index, citation count and ``(year, works)`` counts (ascending
-    years; malformed rows dropped)."""
+    """One OpenAlex author's h-index, citation count, ``(year, works)`` counts (ascending
+    years; malformed rows dropped) and ``big_works``: their works with more than
+    ``LARGE_COLLAB_AUTHORS`` authors in the ``collab_span`` years (None: not checked)."""
 
     h_index: int | None
     citations: int | None
     years: tuple[tuple[int, int], ...] = ()
+    big_works: int | None = None
 
 
 AuthorStats = dict[str, AuthorStat]  # author URL -> stats
@@ -579,11 +586,89 @@ def _author_records(
     return records
 
 
-def author_stats(client: httpx.Client, urls: Iterable[str], *, warnings: list[str]) -> AuthorStats:
+def collab_span(today: date) -> range:
+    """The ``LARGE_COLLAB_YEARS`` complete calendar years before ``today``."""
+    return range(today.year - LARGE_COLLAB_YEARS, today.year)
+
+
+def _span_works(years: Iterable[tuple[int, int]], today: date) -> int:
+    span = collab_span(today)
+    return sum(n for y, n in years if y in span)
+
+
+def _big_works(client: httpx.Client, aid: str, today: date) -> int:
+    """How many of author ``aid``'s works in ``collab_span`` have more than
+    ``LARGE_COLLAB_AUTHORS`` authors (one /works request, ``meta.count`` only)."""
+    span = collab_span(today)
+    params = {
+        "filter": f"author.id:{aid},authors_count:>{LARGE_COLLAB_AUTHORS},"
+        f"from_publication_date:{span[0]}-01-01,to_publication_date:{span[-1]}-12-31",
+        "select": "id",
+        "per-page": "1",
+    }
+    failure: SourceFailure | None = None
+    count: int | None = None
+    try:
+        resp = client.get(f"{BASE_URL}/works", params=params)
+        resp.raise_for_status()
+        count = _count(_as_dict(_as_dict(resp.json(), "body").get("meta"), "meta").get("count"))
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        failure = (_RateLimited if status == 429 else SourceFailure)(
+            f"openalex: HTTP {status} for an author-list check"
+        )
+    except httpx.HTTPError as exc:
+        failure = _fail(f"author-list check failed: {redact(str(exc))}")
+    except ValueError:
+        failure = _fail("invalid JSON for an author-list check")
+    if failure is not None:
+        raise failure
+    if count is None:
+        raise _fail("no count for an author-list check")
+    return count
+
+
+def _check_big_works(
+    client: httpx.Client, out: AuthorStats, today: date, warnings: list[str]
+) -> None:
+    """Fill ``big_works`` for the profiles averaging more than
+    ``LARGE_COLLAB_CHECK_PER_YEAR`` works a year in ``collab_span``; a failed check leaves
+    it None (never flagged) and stops after HTTP 429. One warning for all failures."""
+    floor = LARGE_COLLAB_CHECK_PER_YEAR * LARGE_COLLAB_YEARS
+    due = sorted(u for u, s in out.items() if _span_works(s.years, today) > floor)
+    errors: list[str] = []
+    skipped = 0
+    for n, url in enumerate(due):
+        try:
+            big = _big_works(client, url.rsplit("/", 1)[-1], today)
+        except _RateLimited as exc:
+            errors.append(str(exc))
+            skipped = len(due) - n - 1
+            break
+        except SourceFailure as exc:
+            errors.append(str(exc))
+            continue
+        out[url] = out[url]._replace(big_works=big)
+    if errors:
+        stopped = f"; {skipped} profiles skipped after the rate limit" if skipped else ""
+        warnings.append(
+            f"OpenAlex large-collaboration check: {len(errors)} of {len(due)} profiles failed "
+            f"(first: {errors[0]}){stopped}; those are not flagged"
+        )
+
+
+def author_stats(
+    client: httpx.Client,
+    urls: Iterable[str],
+    *,
+    warnings: list[str],
+    today: date | None = None,
+) -> AuthorStats:
     """h-index, citation count and yearly work counts per OpenAlex author URL (batched as in
-    ``_author_records``; anything that is not an author URL is ignored). A value that is
-    missing or malformed is None (a malformed year row is dropped). Failures give one warning;
-    those people show no citation data."""
+    ``_author_records``; anything that is not an author URL is ignored), plus ``big_works``
+    for prolific profiles (``_check_big_works``; ``today`` defaults to the current date). A
+    value that is missing or malformed is None (a malformed year row is dropped). Failures
+    give one warning; those people show no citation data."""
     out: AuthorStats = {}
     notes: list[str] = []
     for raw in _author_records(client, urls, _STATS_SELECT, notes, "author stats"):
@@ -593,6 +678,7 @@ def author_stats(client: httpx.Client, urls: Iterable[str], *, warnings: list[st
             h, _count(raw.get("cited_by_count")), _years(raw.get("counts_by_year"))
         )
     warnings += [f"{n}; those people show no citation data" for n in notes]
+    _check_big_works(client, out, today or date.today(), warnings)
     return out
 
 
@@ -629,27 +715,30 @@ def author_institutions(
     return out
 
 
-def _large_collab(years: dict[int, int], today: date) -> bool:
-    """More than ``LARGE_COLLAB_WORKS_PER_YEAR`` works a year on average over the last
-    ``LARGE_COLLAB_YEARS`` complete calendar years."""
-    span = range(today.year - LARGE_COLLAB_YEARS, today.year)
-    return sum(years.get(y, 0) for y in span) > LARGE_COLLAB_WORKS_PER_YEAR * LARGE_COLLAB_YEARS
+def _large_collab(years: dict[int, int], big: int | None, today: date) -> bool:
+    """At least ``LARGE_COLLAB_SHARE`` of the works in ``collab_span`` have very long author
+    lists (``big``; None: not checked, so not flagged)."""
+    total = _span_works(years.items(), today)
+    return big is not None and total > 0 and big >= LARGE_COLLAB_SHARE * total
 
 
-def _fresh_from_years(extras: Enrichment, years: dict[int, int], today: date) -> Enrichment:
+def _fresh_from_years(
+    extras: Enrichment, years: dict[int, int], big: int | None, today: date
+) -> Enrichment:
     """``extras`` with ``last_work_year``, ``works_24mo`` and ``large_collab`` from summed yearly
-    counts; a dated count already present wins when it is larger (a whole-year count can miss
-    the start of the window)."""
+    counts; the dated works inside the window win when there are more of them (a whole-year
+    count misses the start of the window), and a dated work's year counts as worked."""
     first = window_start(today)
-    inside = [n for y, n in years.items() if date(y, 1, 1) >= first and y <= today.year]
-    counted = sum(inside)
+    counted = sum(n for y, n in years.items() if date(y, 1, 1) >= first and y <= today.year)
+    dated = sum(1 for w in extras.recent_works_dated if first <= w.date <= today)
     worked = [y for y, n in years.items() if n > 0]
-    last = max([*worked, *([extras.last_work_year] if extras.last_work_year else [])], default=None)
+    if extras.last_work_date is not None:
+        worked.append(extras.last_work_date.year)
     return replace(
         extras,
-        works_24mo=max(counted, extras.works_24mo or 0),
-        last_work_year=last,
-        large_collab=_large_collab(years, today),
+        works_24mo=max(counted, dated),
+        last_work_year=max(worked, default=None),
+        large_collab=_large_collab(years, big, today),
     )
 
 
@@ -670,6 +759,7 @@ def apply_author_stats(
         for s in found:
             for y, n in s.years:
                 years[y] = years.get(y, 0) + n
+        bigs = [s.big_works for s in found if s.big_works is not None]
         if item.type is not OppType.LAB or not (hs or cites or years):
             out.append(item)
             continue
@@ -679,7 +769,9 @@ def apply_author_stats(
             citations=sum(cites) if cites else None,
         )
         if years:
-            extras = _fresh_from_years(extras, years, today or item.last_checked)
+            extras = _fresh_from_years(
+                extras, years, sum(bigs) if bigs else None, today or item.last_checked
+            )
         out.append(replace(item, extras=extras))
     return out
 
@@ -694,17 +786,82 @@ def _name_tokens(name: str) -> tuple[str, str] | None:
     return (tokens[0], tokens[-1]) if len(tokens) >= 2 else None
 
 
+# First-name nicknames (formal and short forms that name the same person). A three-letter
+# prefix rule joined different people ("Christine"/"Christopher", "Xiaoyu"/"Xiaoming"), so
+# only these pairs count, and only when exactly one record matches (``_matching``).
+_NICKNAME_GROUPS: tuple[frozenset[str], ...] = tuple(
+    frozenset(g.split())
+    for g in (
+        "alexander alex",
+        "andrew andy drew",
+        "anthony tony",
+        "benjamin ben",
+        "charles charlie chuck",
+        "christopher chris",
+        "daniel dan danny",
+        "david dave",
+        "edward ed eddie ted",
+        "elizabeth liz beth betsy",
+        "frederic frederick fred",
+        "gregory greg",
+        "james jim jimmy jamie",
+        "jeffrey jeff",
+        "jennifer jen jenny",
+        "jonathan jon",
+        "joseph joe",
+        "katherine kate katie kathy",
+        "kenneth ken",
+        "lawrence larry",
+        "margaret maggie peggy",
+        "matthew matt",
+        "michael mike",
+        "nathan nathaniel nati nate",
+        "nicholas nick",
+        "patricia patty trish",
+        "patrick pat",
+        "peter pete",
+        "rebecca becky",
+        "richard rich rick dick",
+        "robert rob bob bobby",
+        "samuel sam",
+        "stephen steven steve",
+        "susan sue",
+        "thomas tom",
+        "timothy tim",
+        "victoria vicky",
+        "william will bill billy",
+    )
+)
+
+
+def _nicknames(a: str, b: str) -> bool:
+    return a != b and any(a in g and b in g for g in _NICKNAME_GROUPS)
+
+
 def _same_person(want: tuple[str, str], name: object) -> bool:
-    """Same last name and the same first name, a first initial that agrees, or first names
-    sharing their first ``NICKNAME_PREFIX`` letters ("Nati" and "Nathan"; the search is by
-    the full name and filtered to UChicago, so this rarely joins two people)."""
+    """Same last name and the same first name, or a first initial that agrees."""
     got = _name_tokens(name) if isinstance(name, str) else None
     if got is None or got[1] != want[1]:
         return False
     a, b = sorted((got[0], want[0]), key=len)
-    if len(a) >= NICKNAME_PREFIX and a[:NICKNAME_PREFIX] == b[:NICKNAME_PREFIX]:
-        return True
     return a == b or (len(a) == 1 and b.startswith(a))
+
+
+def _nickname_of(want: tuple[str, str], name: object) -> bool:
+    got = _name_tokens(name) if isinstance(name, str) else None
+    return got is not None and got[1] == want[1] and _nicknames(got[0], want[0])
+
+
+def _matching(want: tuple[str, str], records: Iterable[object]) -> list[dict[str, Any]]:
+    """The records named like ``want`` (``_same_person``); when none is, the single record
+    whose first name is a known nickname of it ("Nati" and "Nathan"). Two nickname matches
+    are two different people as far as we can tell: none is taken."""
+    found = [r for r in records if isinstance(r, dict)]
+    same = [r for r in found if _same_person(want, r.get("display_name"))]
+    if same:
+        return same
+    nick = [r for r in found if _nickname_of(want, r.get("display_name"))]
+    return nick if len(nick) == 1 else []
 
 
 def _recent_total(records: Sequence[dict[str, Any]], since_year: int) -> int | None:
@@ -806,9 +963,7 @@ def recent_work_counts(
         except SourceFailure as exc:
             errors.append(str(exc))
             continue
-        mine = [
-            r for r in found if isinstance(r, dict) and _same_person(want, r.get("display_name"))
-        ]
+        mine = _matching(want, found)
         if mine:
             out[key] = _recent_total(mine, since_year)
     if errors:
@@ -856,9 +1011,7 @@ def author_overview(
         found = _author_search(
             client, " ".join(name.split(",")[0].split()), "id,display_name,topics"
         )
-        records = [
-            r for r in found if isinstance(r, dict) and _same_person(want, r.get("display_name"))
-        ]
+        records = _matching(want, found)
     mine = [r for r in records if isinstance(r, dict) and isinstance(r.get("id"), str)]
     if not mine:
         return (), ()

@@ -15,7 +15,7 @@ a given name that merely starts another ("Yan" and "Yang", "Vusdol" and "Vaklikl
 "Jeanne") is a different name.
 
 Lab rows ("Quill Laboratory (Elliot Quill)", "Bo Sample Lab", "Harlow Lab",
-"Bo Kobayashi - Deep Harbor Imaging Laboratory") are read by ``parse_lab``: the PI's name
+"Quill - Example Imaging Laboratory") are read by ``parse_lab``: the PI's name
 when the title gives it, else the surname the lab is named for.
 """
 
@@ -217,8 +217,8 @@ def _tokens(text: str) -> list[str]:
 
 
 def strip_credentials(text: str) -> str:
-    """``text`` without trailing degrees and credentials ("Selka Prokall, PhD" -> "Selka
-    Prokall"; "Jane Roe MD" -> "Jane Roe"); "Jane Do" is left alone."""
+    """``text`` without trailing degrees and credentials ("Elliot Quill, PhD" -> "Elliot
+    Quill"; "Jane Roe MD" -> "Jane Roe"); "Jane Do" is left alone."""
     head, _, rest = text.partition(",")
     if rest and all(t in _CREDENTIALS for t in _tokens(rest)):
         text = head

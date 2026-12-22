@@ -523,7 +523,7 @@ def _same_person(a: _Card, b: _Card) -> bool:
     """Two same-name cards are one person: same directory, profile links on one host, or
     overlapping departments (a shared word in the directories' fields). A shared path alone
     is no evidence: departments reuse one page template on their own hosts (Chemistry and
-    Philosophy both use /faculty/<name>). Otherwise they are two people (e.g. "Wenxi Tsai" in
+    Philosophy both use /faculty/<name>). Otherwise they are two people (e.g. "Ada Example" in
     Chemistry and in Medicine)."""
     if a.source.name == b.source.name:
         return True
@@ -776,7 +776,7 @@ def _same_author(
     one: Opportunity, two: Opportunity, coauthors: Mapping[str, Collection[str]]
 ) -> bool:
     """Evidence that two OpenAlex author ids with one name are one person (different people
-    share names: "Bo Kobayashi" in particle physics and in materials). All of them are UChicago
+    share names: "Ada Example" in physics and in materials). All of them are UChicago
     authors by construction, so the institution holds; what is needed is topic evidence: a
     shared work title, a shared coauthor, or a shared topic with at least ``MIN_SHARED_WORDS``
     content words in common between their work titles. Two records listed together on one

@@ -413,7 +413,15 @@ td.who .sep, td.program .sep { color: var(--faint); }
 .grid td.program .pt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .grid td.program .ps { flex: none; }
 .grid td.program .pw { flex: 1 1 0; min-width: 0; container-type: inline-size; }
-.grid td.program .pwi { display: block; overflow: hidden; text-overflow: ellipsis; }
+/* the tail is one clipped line of pieces that wrap: a tag that does not fit whole goes to the
+   hidden second line, so no tag is ever cut ("× only: 2…" reads as another rule). The zero-width
+   ::before (a zero-width space, so it has the line's height and baseline) holds the first line,
+   so even the first tag drops when it does not fit; the why is
+   prose, kept on that line at most 100% wide, and is the one part cut with an ellipsis. */
+.grid td.program .pwi { display: flex; flex-wrap: wrap; align-items: baseline; height: 1lh; overflow: hidden; min-width: 0; }
+.grid td.program .pwi::before { content: "\200b"; width: 0; }
+.grid td.program .pp { flex: none; white-space: nowrap; }
+.grid td.program .pp.why { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 /* a tail left less than 8ch shows nothing, not a stub ("· …", "×…"): whole-ish or not at all */
 @container (width < 8ch) { .grid td.program .pwi { visibility: hidden; } }
 /* a flex item drops its leading space: the " · " between the parts keeps both of its spaces, and

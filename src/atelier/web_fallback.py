@@ -307,6 +307,22 @@ def _answer(block: Mapping[str, Any]) -> dict[str, Any]:
     }
 
 
+def _bounded_text(path: Path) -> str:
+    """The text of the regular file at ``path``, never reading more than ``MAX_IMPORT_BYTES``
+    + 1 bytes (a device, a FIFO or a file that grows after a check cannot get past the cap);
+    ValueError when it is not a regular file, over the size limit or not UTF-8."""
+    if not path.is_file():
+        raise ValueError(f"{path.name} is not a file")
+    with path.open("rb") as handle:
+        raw = handle.read(MAX_IMPORT_BYTES + 1)
+    if len(raw) > MAX_IMPORT_BYTES:
+        raise ValueError(f"{path.name} is too large (over {MAX_IMPORT_BYTES // 1024 // 1024} MB)")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError:
+        raise ValueError(f"{path.name} is not UTF-8") from None
+
+
 def import_research(
     path: Path,
     items: Iterable[Opportunity],
@@ -327,10 +343,8 @@ def import_research(
     first listed page when it has no reading. Such a reading never replaces a page reading and
     never moves the item's date; it may only time the date the item shows, or note a different
     one (``confirm.with_research``)."""
-    if path.stat().st_size > MAX_IMPORT_BYTES:
-        raise ValueError(f"{path.name} is too large (over {MAX_IMPORT_BYTES // 1024 // 1024} MB)")
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        data = tomllib.loads(_bounded_text(path))
     except tomllib.TOMLDecodeError as exc:
         raise ValueError(f"{path.name} is not valid TOML: {exc}") from None
     blocks = data.get("reading", [])
@@ -348,6 +362,8 @@ def import_research(
         old = readings.get(item.id)
         if verified:
             page = old.url if old is not None and old.url else next(iter(item.source_urls), "")
+            if page not in {*item.source_urls, item.apply_url}:
+                page = ""  # a reading of a page the item no longer lists: it would never apply
             key = research_key(item.id)
         elif old is not None and old.unreadable is not None:
             page, key = old.url, item.id

@@ -499,6 +499,8 @@ def cmd_confirm(args: argparse.Namespace, hooks: Hooks) -> int:
     try:
         if not paths.state.exists():
             return _err("no results yet; run `atelier run` first")
+        if args.unreadable and (args.verified or args.import_research):
+            return _err("--unreadable cannot be combined with --import-research or --verified")
         if args.unreadable:
             prompt, count = unreadable_report(paths, _today_now()[0])
             print(prompt or "no unreadable programs: every page was read", end="\n" * (not prompt))

@@ -53,8 +53,13 @@ from atelier.collectors.discovery import (
     _untrusted_block,
 )
 from atelier.collectors.fetch import HttpFailure, RobotsDisallowed, page_text
-from atelier.collectors.programs import _content_text, _names, trusted
-from atelier.deadline_time import DeadlineTime, instant_from_iso, read_deadline_time
+from atelier.collectors.programs import _content_text, _names, text_names, trusted
+from atelier.deadline_time import (
+    SEVERAL_TIMES,
+    DeadlineTime,
+    instant_from_iso,
+    read_deadline_time,
+)
 from atelier.eligibility import _YEAR_TAG, _year_label, eligibility_tags
 from atelier.models import (
     PERK_KINDS,
@@ -262,17 +267,22 @@ _CUE = re.compile(
     r"\b[^.;!?]{0,50}?\b(?:deadline|due|close[sd]?|by|until|before|no\s+later\s+than|received)"
     r"|deadlines?|apply\s+by|due(?:\s+date)?)\b"
     # "the application period is from <date> to <date>": the cue ends where the end date starts
+    # (only when an end date follows the separator at once)
     rf"|\bapplications?\s+(?:period|window)\b[^.;!?]{{0,30}}?{_LOOSE_DATE}"
     r"\s*(?:\bto\b|\buntil\b|\btill\b|\bthrough\b|[-\u2013\u2014])"
-    # "applications are accepted (on a rolling basis) through <date>"
-    r"|\bapplications?\b[^.;!?]{0,30}?\baccepted\b[^.;!?]{0,30}?\b(?:through|thru|till)\b",
+    rf"(?=\s*{_LOOSE_DATE})"
+    # "applications are accepted (on a rolling basis) through <date>": the date right after it
+    # ("accepted through the portal" is a channel, and the next date is something else)
+    r"|\bapplications?\b[^.;!?]{0,30}?\baccepted\b[^.;!?]{0,30}?\b(?:through|thru|till)\b"
+    rf"(?=\s+{_LOOSE_DATE})",
     re.IGNORECASE,
 )
 _NOT_DEADLINE = re.compile(
     r"\b(?:notif\w*|decisions?|interviews?|recommend\w*|letters?|references?|reports?|begins?"
     r"|starts?|started|held|takes?\s+place|orientation|webinars?|info(?:rmation)?\s+sessions?"
     r"|workshops?|housing|deposit|fees?|tuition|payments?|offers?|runs?|poster|presentations?|travel"
-    r"|reimbursement|receipts?|proposals?|investigators?|early|priority|extended|previous|past|last\s+year)\b",
+    r"|reimbursement|receipts?|proposals?|investigators?|early|priority|extended|previous|past|last\s+year"
+    r"|opens|opening|starting|beginning|announc\w*|finalists?|results?|selected)\b",
     re.IGNORECASE,
 )
 _ANY_CUE = re.compile(r"\b(?:deadline|due|apply|applications?|closes?|submit)\b", re.IGNORECASE)
@@ -893,6 +903,22 @@ def apply_readings(
     return out
 
 
+def _still_held(
+    key: str, reading: PageReading, items: Mapping[str, Opportunity], today: date
+) -> bool:
+    """Whether a confirm run keeps the reading saved under ``key``: one of an item that still
+    exists; a verified deep-research one only while fresh and of a page the item lists."""
+    item = items.get(key.removesuffix(RESEARCH_SUFFIX))
+    if item is None:
+        return False
+    if not key.endswith(RESEARCH_SUFFIX):
+        return True
+    return fresh(reading, today, RESEARCH_MAX_AGE) and reading.url in {
+        *item.source_urls,
+        item.apply_url,
+    }
+
+
 def research_key(item_id: str) -> str:
     """The readings key of the verified deep-research reading of the item ``item_id``
     (``atelier confirm --import-research FILE --verified``), kept beside its page reading."""
@@ -907,7 +933,8 @@ def with_research(item: Opportunity, research: PageReading | None) -> Opportunit
     """``item`` (already assessed) with what its verified deep-research reading adds, which is
     never more than the deadline's instant and a note. The item's date, its kind, its reading
     and its facts are never changed. When the research read the date the item shows, its
-    instant fills in a missing ``deadline_at`` (a page's own instant wins); when it read
+    instant fills in a missing ``deadline_at`` (a page's own instant wins, a page that states
+    several times is never timed, and the item's own note is kept before it); when it read
     another date (or the item has none), the note says what the official page says."""
     found = item.assessment
     if research is None or research.deadline is None or found is None:
@@ -919,9 +946,12 @@ def with_research(item: Opportunity, research: PageReading | None) -> Opportunit
     if (
         found.deadline_at is not None
         or instant_from_iso(research.deadline_at, item.deadline) is None
+        or (found.deadline_note or "").startswith(SEVERAL_TIMES)
     ):
-        return item
+        return item  # a page that states several times: which one is this program's is open
     note = f"{research.deadline_note}; from a deep-research reading of the official page"
+    if found.deadline_note:
+        note = f"{found.deadline_note}; {note}"
     return replace(
         item,
         assessment=replace(
@@ -934,26 +964,46 @@ def with_research(item: Opportunity, research: PageReading | None) -> Opportunit
 
 
 def _shared_pages(items: Iterable[Opportunity]) -> frozenset[str]:
-    """The pages more than one item lists (as a source or its apply link): hub pages."""
+    """The pages (``canonical_url``) more than one item lists (as a source or its apply link):
+    hub pages. A trailing slash, http, the host's case or a fragment never hides a shared page."""
     seen: set[str] = set()
     shared: set[str] = set()
     for item in items:
-        for url in {*item.source_urls, item.apply_url}:
-            if url:
-                (shared if url in seen else seen).add(url)
+        for url in {_page_key(u) for u in (*item.source_urls, item.apply_url) if u}:
+            (shared if url in seen else seen).add(url)
     return frozenset(shared)
+
+
+def _page_key(url: str) -> str:
+    """``canonical_url``, or the URL as is when it is malformed."""
+    with contextlib.suppress(ValueError):
+        return canonical_url(url)
+    return url
+
+
+def _site_home(url: str) -> bool:
+    """Whether ``url`` is a site's home page (no path), or is malformed: never one program's
+    own page."""
+    with contextlib.suppress(ValueError):
+        return urlsplit(url).path in ("", "/")
+    return True
 
 
 def _named_reading(item: Opportunity, reading: PageReading, shared: frozenset[str]) -> bool:
     """Whether ``reading`` is known to come from a page that names ``item``: any non-catalogue
     item's (a page that does not name one is never read for it), one that holds more than a
     confirmed date (a hub page's reading holds nothing else), or one of a curated page no other
-    item lists (the program's own page, even when its heading does not name it). A reading
-    marked ``HUB_NOTE`` is never timed whatever this says (``timed_from_quote``)."""
+    item lists, that is not a site's home page and whose deadline quote names the program (the
+    program's own page). A reading marked ``HUB_NOTE`` is never timed whatever this says
+    (``timed_from_quote``)."""
     return (
         item.origin != "catalogue"
         or bool(reading.facts or reading.first_year_quote or reading.standing or reading.perks)
-        or reading.url not in shared
+        or (
+            _page_key(reading.url) not in shared
+            and not _site_home(reading.url)
+            and text_names(item, reading.deadline_quote or "")
+        )
     )
 
 
@@ -1111,9 +1161,10 @@ def confirm_pages(
         raise ValueError("budget and max_age cannot be negative")
     listing = {canonical_url(u) for u in listing_urls}
     pages = curated or {}
-    ids = {i.id for i in items}
-    # no reading of a gone item (an item's verified deep-research reading goes with it)
-    readings = {k: v for k, v in readings.items() if k.removesuffix(RESEARCH_SUFFIX) in ids}
+    by_id = {i.id: i for i in items}
+    # no reading of a gone item; an item's verified deep-research reading also goes when it is
+    # stale or of a page the item no longer lists (it would never apply)
+    readings = {k: v for k, v in readings.items() if _still_held(k, v, by_id, today)}
     out = dict(readings)
     failed = 0
     web_used = 0
@@ -1420,6 +1471,27 @@ def load_readings(path: Path, *, today: date, warnings: list[str]) -> dict[str, 
             dropped += 1
     if dropped:
         warnings.append(f"Page readings: {dropped} invalid entries dropped from {path.name}")
+    return out
+
+
+def merge_readings(
+    disk: Mapping[str, PageReading],
+    base: Mapping[str, PageReading],
+    ours: Mapping[str, PageReading],
+) -> dict[str, PageReading]:
+    """What to save when a run that loaded ``base`` holds ``ours`` and the file now holds
+    ``disk`` (another command, such as a deep-research import, saved meanwhile): what the run
+    changed wins, what others changed or added that the run left alone is kept, and a reading
+    the run dropped stays dropped unless others saved it anew."""
+    out = dict(disk)
+    for key, reading in ours.items():
+        theirs = disk.get(key)
+        if theirs is not None and theirs != base.get(key) and reading == base.get(key):
+            continue
+        out[key] = reading
+    for key, reading in base.items():
+        if key not in ours and disk.get(key) == reading:
+            del out[key]
     return out
 
 

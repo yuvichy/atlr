@@ -175,7 +175,13 @@ from atelier.confirm import (
     DEFAULT_MINUTES as CONFIRM_MINUTES,
 )
 from atelier.confirm import DEFAULT_WEB_BUDGET as CONFIRM_WEB_BUDGET
-from atelier.confirm import apply_readings, confirm_pages, load_readings, save_readings
+from atelier.confirm import (
+    apply_readings,
+    confirm_pages,
+    load_readings,
+    merge_readings,
+    save_readings,
+)
 from atelier.dedupe import fold_cycles, fold_into_catalogue
 from atelier.enrich import lab_research, labcrawl
 from atelier.enrich.connections import apply_connections, link_talks
@@ -716,6 +722,22 @@ def run_lock(path: Path, *, holder: str = "run") -> Iterator[None]:
             raise LockBusy(f"{_holder_text(path)} (lock: {path})") from None
         os.ftruncate(fd, 0)
         os.write(fd, f"{os.getpid()} {holder}\n".encode())
+        yield
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def readings_lock(paths: Paths) -> Iterator[None]:
+    """An exclusive, blocking ``flock`` held only while ``data/readings.json`` is read, merged
+    and written, so a ``confirm`` run and a deep-research import never overwrite each other's
+    readings. Its holders keep it for a moment only, so waiting is safe (unlike ``run_lock``,
+    which a whole run holds)."""
+    path = paths.lock.with_suffix(".readings.lock")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)
         yield
     finally:
         os.close(fd)
@@ -2528,9 +2550,11 @@ def run_confirm(
     a verbatim quote),
     cache the readings and regenerate the site. Readings younger than ``max_age`` days are
     kept; at most ``budget`` pages are read and the run stops after ``minutes``. Readings are
-    saved at once (every few pages, and at the end), and the state is read again under the run
-    lock just before the site is written. A program none of whose pages can be read goes to
-    the web-enabled fallback (``env.web_runner``, at most ``web_budget`` per run)."""
+    saved at once (every few pages, and at the end, outside the run lock), and the state is
+    read again under the run lock just before the site is written. Each save takes the
+    readings lock and merges with the file as it is then (``merge_readings``), so a
+    deep-research import that ran meanwhile is never overwritten. A program none of whose pages can be read goes to the web-enabled
+    fallback (``env.web_runner``, at most ``web_budget`` per run)."""
     if budget < 0 or max_age < 0 or web_budget < 0 or not math.isfinite(minutes) or minutes <= 0:
         raise ValueError(
             "--budget, --max-age and --web-budget cannot be negative; --minutes must be positive"
@@ -2540,6 +2564,13 @@ def run_confirm(
     items = load_state(paths.state, today=today, warnings=warnings)
     sources = load_sources(paths.sources)
     readings = load_readings(paths.readings, today=today, warnings=warnings)
+    base = dict(readings)
+
+    def save(ours: dict[str, PageReading]) -> None:
+        with readings_lock(paths):
+            disk = load_readings(paths.readings, today=today, warnings=[])
+            save_readings(paths.readings, merge_readings(disk, base, ours))
+
     ai = GuardedRunner(env.runner)
     web = GuardedRunner(env.web_runner)
     fetcher = Fetcher(env.client, env.delay, sleep=env.sleep)
@@ -2562,14 +2593,14 @@ def run_confirm(
         only=only,
         warnings=warnings,
         log=env.log,
-        checkpoint=lambda part: save_readings(paths.readings, part),
+        checkpoint=save,
         fallback=make_fallback(web, today) if web.enabled else None,
         web_budget=web_budget,
     )
     for w in warnings:
         env.log(f"warning: {w}")
     env.log("write site")
-    save_readings(paths.readings, readings)  # first: a busy lock must not lose the reading
+    save(readings)  # first: a busy run lock must not lose the reading
     with run_lock(paths.lock, holder="confirm"):
         items = load_state(paths.state, today=today, warnings=[])
         index, _ = regenerate_site(paths, items, [], today=today, now=env.now)
@@ -2593,18 +2624,22 @@ def run_import_research(
     readings (provenance "deep research"), then regenerate the site; (index, readings added).
     ``verified`` (``--verified``): answers a second pass checked, kept beside any item's page
     reading (``web_fallback.import_research``). The load, merge and save run under the run lock
-    (a ``confirm`` run cannot interleave). Raises ValueError for a file that is not TOML or is
+    and the readings lock (a ``confirm`` run saves its readings under the readings lock and
+    merges, so neither overwrites the other). Raises ValueError for a file that is not TOML or is
     too large."""
     warnings: list[str] = []
     today = env.today
     with run_lock(paths.lock, holder="confirm"):
         items = load_state(paths.state, today=today, warnings=warnings)
-        before = load_readings(paths.readings, today=today, warnings=warnings)
-        after = import_research(source, items, before, today, warnings=warnings, verified=verified)
+        with readings_lock(paths):  # a confirm run saves its readings under this lock only
+            before = load_readings(paths.readings, today=today, warnings=warnings)
+            after = import_research(
+                source, items, before, today, warnings=warnings, verified=verified
+            )
+            save_readings(paths.readings, after)
         added = sum(1 for k, v in after.items() if before.get(k) is not v)
         for w in warnings:
             env.log(f"warning: {w}")
-        save_readings(paths.readings, after)
         index, _ = regenerate_site(paths, items, [], today=today, now=env.now)
     return index, added
 

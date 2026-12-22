@@ -158,16 +158,19 @@ def _names(item: Opportunity, html: str) -> bool:
     significant title words appear in one of them (a word may also be the acronym of a run of
     its words, as "REU" for "Research Experiences for Undergraduates")."""
     tree = LexborHTMLParser(html)
-    headings = [n.text() for n in tree.css("h1, title")]
+    return any(text_names(item, n.text()) for n in tree.css("h1, title"))
+
+
+def text_names(item: Opportunity, text: str) -> bool:
+    """Whether ``text`` (a heading, a quote) names the item: at least 60% of the item's
+    significant title words appear in it (a word may also be the acronym of a run of its
+    words)."""
     wanted = set(title_words(item.title))
     if not wanted:
         return False
-    for heading in headings:
-        words = title_words(heading, keep_filler=True)
-        have = set(words) | _acronyms([w for w in words if w not in ("for", "of", "and", "the")])
-        if len(wanted & have) >= ceil(0.6 * len(wanted)):
-            return True
-    return False
+    words = title_words(text, keep_filler=True)
+    have = set(words) | _acronyms([w for w in words if w not in ("for", "of", "and", "the")])
+    return len(wanted & have) >= ceil(0.6 * len(wanted))
 
 
 def _own_page(

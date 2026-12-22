@@ -39,6 +39,11 @@ from datetime import UTC, date, datetime, timedelta, timezone, tzinfo
 from zoneinfo import ZoneInfo
 
 DATE_ONLY = "no time of day stated; date only"
+# the notes of a page that states several times of day: which one is the deadline's is open
+SEVERAL_TIMES = (
+    "several times of day stated; date only",
+    "several deadline times on the page; date only",
+)
 NEAR = 40  # characters between a clock time and the zone it is in
 AOE_OFFSET = timedelta(hours=-12)
 AOE = timezone(AOE_OFFSET, "AoE")
@@ -273,7 +278,7 @@ def _from(day: date, sentence: str, page: Sequence[str]) -> DeadlineTime | None:
         return None
     clocks, zones = found
     if len(clocks) > 1:
-        return DeadlineTime(None, sentence, "several times of day stated; date only")
+        return DeadlineTime(None, sentence, SEVERAL_TIMES[0])
     if len(zones) > 1:
         return DeadlineTime(None, sentence, "several time zones stated; date only")
     clock = clocks[0]
@@ -384,7 +389,7 @@ def read_deadline_time(
     if len(readings) == 1:
         return next(iter(readings.values()))
     if len(readings) > 1:
-        return DeadlineTime(None, None, "several deadline times on the page; date only")
+        return DeadlineTime(None, None, SEVERAL_TIMES[1])
     rule = None if any(_zones(s) for s in told) else _aoe_rule(page)
     return _end_of_day_aoe(day, rule) if rule else DeadlineTime(None, None, DATE_ONLY)
 

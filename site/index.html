@@ -115,46 +115,119 @@
 </div>
 <div id="help" class="overlay" role="dialog" aria-modal="true" aria-labelledby="help-title" hidden>
   <div class="dialog-box help-box" tabindex="-1" id="help-box">
-    <h2 id="help-title">Keys</h2>
-    <dl>
-      <div><dt>↑ ↓</dt><dd>move between rows · ↑ on the first row reaches the toolbar (/ reaches search, Esc the sidebar)</dd></div>
-      <div><dt>← →</dt><dd>move between cells, skipping empty ones; at the first cell ← goes to the sidebar, at the last → opens the details (in To do, the kit); ← or Esc comes back</dd></div>
-      <div><dt>x</dt><dd>star or unstar the current row; a starred row shows a plain x. The cursor stays put even if the row moves to the top.</dd></div>
-      <div><dt>⇧↑ ⇧↓</dt><dd>choose several rows: ⇧↑↓ or ⇧-click takes a range, ⌘-click adds or drops one row; a plain arrow or Esc clears the choice</dd></div>
-      <div><dt>Space · i</dt><dd>open the details panel on the right for the row under the cursor (the table is full width until then); while it is open ↑ ↓ move the cursor and the panel follows; Esc closes it</dd></div>
-      <div><dt>→ ← lab</dt><dd>People: a lab with two or more professors is one row. → opens it downward to its professors, ← closes it; Enter opens the lab's details</dd></div>
-      <div><dt>a · f</dt><dd>People: a opens the AI involvement filter (Any AI · Any · Builds · Studies · Uses), f the field filter; ↑ ↓ choose, Enter picks</dd></div>
-      <div><dt>Enter</dt><dd>do what the cell says: the x column stars · a link opens · status advances · notes edits · “your x” shows those people · anything else opens the details</dd></div>
-      <div><dt>⌘⏎</dt><dd><b>open the link under the cursor in a background tab</b> (Ctrl+Enter elsewhere). The browser does this itself, so it always works; ⌘-click and middle-click do the same.</dd></div>
-      <div><dt>l</dt><dd>best effort: open the row's link (the cell's, else lab, else faculty page) from any cell. Usually a background tab, but the browser decides.</dd></div>
-      <div><dt>o</dt><dd>sort by the column the cursor is in; again reverses. Clicking a header does the same.</dd></div>
-      <div><dt>u</dt><dd>People, Starred, Email list: show or hide the one-line undergrads key (the short codes in the undergrads column: welcomes, has, had, not taking, not mentioned, blank = page not read); remembered</dd></div>
-      <div><dt>p · g</dt><dd>starred first (on) · g labs first, in People</dd></div>
-      <div><dt>↑↓ · j k</dt><dd>in the details: ↑↓ its links and buttons · j k next row</dd></div>
-      <div><dt>e · [ ]</dt><dd>People, Starred: e makes or edits a smart filter · [ ] step · Esc clears</dd></div>
-      <div><dt>1–5 , { }</dt><dd>pages: 1 People · 2 To do · 3 Opportunities · 4 Status · 5 You · , Settings (⌘ in the app) · { } a page's tabs: Starred, Email list; Applications · Done is To do's last section</dd></div>
-      <div><dt>To do (2)</dt><dd>next 7 days on top, then by when · x done · ⏎ opens a kit · f form · c copies a kit · h hide done · in a kit ↑↓ · c section · C all · d deadline · ← back</dd></div>
-      <div><dt>You (5)</dt><dd>j k sections · ↑↓ rows · Enter edits the row, or shows that fit tier in People · n adds an interest or a story (in that section) · ⌘Enter saves in the editor. The toolbar's “fit” menu narrows People, Starred and Opportunities to core, maybe or off-topic; off-topic rows only sink, and nothing is hidden unless you pick a tier.</dd></div>
-      <div><dt>⌘↑ ⌘↓</dt><dd>previous / next page in the sidebar, from anywhere but a text box</dd></div>
-      <div><dt>⌘K</dt><dd>jump to a page, a person or a program by typing part of its name (letters in order are enough: “vnktr” finds Venkataraman) · ↑↓ choose · Enter goes there</dd></div>
-      <div><dt>j k</dt><dd>on Status: j ↓ next section, k ↑ previous; the rail on the left marks where you are · c copies the path on the row</dd></div>
-      <div><dt>s</dt><dd>advance the status (people: interested → emailed → replied; programs: planning → applied → interview → decision); in Opportunities and Applications, applications move not started → working → submitted → result and professors drafted → sent → replied; the panel sets any stage directly</dd></div>
-      <div><dt>t y c f</dt><dd>in Opportunities: t lists talks on your focus · y first-years only · c marks a chosen row done (again brings it back) · f opens the application's real form in a background tab</dd></div>
-      <div><dt>n · r · d</dt><dd>write a note · rate the row 1–5 · not doing, on any row and in Due soon (it folds into Not doing at the foot of its page; on To do it is skipped)</dd></div>
-      <div><dt>↩</dt><dd>a follow-up is due: you emailed and have no reply yet. The strip's “↩ N follow-ups due” lists them; the panel moves the date or turns it off</dd></div>
-      <div><dt>Status</dt><dd>People: blank → interested → emailed → replied. Programs: blank → planning → applied → interview → decision. Each change is dated.</dd></div>
-      <div><dt>/</dt><dd>search the view · ⌘↵ by meaning</dd></div>
-      
-      <div><dt>Esc</dt><dd>go up one level: close a menu, clear the chosen rows or a filter, close the details, then the sidebar</dd></div>
-      <div><dt>⌘Z ⇧⌘Z</dt><dd>undo / redo anything: stars, status, notes, sort, smart filter, search, imports</dd></div>
-      <div><dt>⌘C</dt><dd>with no text selected: chosen rows copy as a list (name — department — email — faculty page, one line each) · on a link or email, that address · anywhere else, the name. Edit › Copy in the Mac app does the same.</dd></div>
-      <div><dt>Home End</dt><dd>first / last row · PgUp PgDn jump 10 rows</dd></div>
-      <div><dt>Toolbar</dt><dd>← → between controls (← from search reaches the sidebar) · ↑ ↓ between the toolbar rows · Enter activates · ⋯ holds export, import, + add entry and appearance (follow macOS, light or dark) · Esc back to the table</dd></div>
-      <div><dt>Sidebar</dt><dd>j k or ↑ ↓ change the page · ↓ past the last: Due soon · → the toolbar · Enter or Esc the table</dd></div>
-      <div><dt>?</dt><dd>show or hide this sheet</dd></div>
-    </dl>
-    <p class="dim">Colour means one thing each, always with words: red is something due this week that you can still act on; green with ✓ is good news (welcomes undergrads, replied, 1st-years eligible). Groups (“Closing this week”, “Next few weeks”) say when once, so rows do not repeat it; a dotted underline marks a date that is not confirmed. Stars, statuses, notes and smart filters are saved only in this browser (or the local server's file when served by <code>atelier</code>). Export / import backs them up.</p>
-    <p class="dim">Esc or ? closes.</p>
+    <h2 id="help-title">Pages and keys</h2>
+    <section class="help-grp" data-page="everywhere">
+      <h3 class="help-h" tabindex="-1"><span>Everywhere</span></h3>
+      <dl>
+        <div><dt>Pages</dt><dd class="k">1–5 ,</dd><dd>1 People · 2 To do · 3 Opportunities · 4 Status · 5 You · , Settings</dd></div>
+        <div><dt>A page’s tabs</dt><dd class="k">{ }</dd><dd>Starred, Email list · Applications · Funded</dd></div>
+        <div><dt>Next or previous page</dt><dd class="k">⌘↑ ⌘↓</dd><dd>from anywhere but a text box</dd></div>
+        <div><dt>Jump</dt><dd class="k">⌘K</dd><dd>to a page, person or program: “vnktr” finds Venkataraman</dd></div>
+        <div data-page="new"><dt>New since last refresh</dt><dd class="k">⌘K new</dd><dd>what the last refresh added</dd></div>
+        <div><dt>Move</dt><dd class="k">↑↓ ←→</dd><dd>rows and cells; ← from the first cell reaches the sidebar</dd></div>
+        <div><dt>Long moves</dt><dd class="k">Home End PgUp PgDn</dd><dd>first or last row · 10 rows at a time</dd></div>
+        <div><dt>Toolbar</dt><dd class="k">↑ from row 1</dd><dd>← → between controls; ⋯ holds export, import, add, appearance</dd></div>
+        <div><dt>Sidebar</dt><dd class="k">Esc from the table</dd><dd>j k or ↑↓ change the page; ↓ past the last: Due soon</dd></div>
+        <div><dt>Go up a level</dt><dd class="k">Esc</dd><dd>menu, choice, filter, details, then the sidebar</dd></div>
+        <div><dt>This sheet</dt><dd class="k">?</dd><dd>opens on the page you are on; Esc or ? closes</dd></div>
+      </dl>
+      <dl>
+        <div><dt>Choose rows</dt><dd class="k">⇧↑↓</dd><dd>⇧-click a range, ⌘-click one row; Esc clears</dd></div>
+        <div><dt>Use the cell</dt><dd class="k">⏎</dd><dd>stars, opens its link, edits, or opens the details</dd></div>
+        <div><dt>Details</dt><dd class="k">Space · i</dd><dd>the panel on the right; Esc closes it</dd></div>
+        <div><dt>In the details</dt><dd class="k">↑↓ · j k</dd><dd>↑↓ its links and buttons · j k next row</dd></div>
+        <div><dt>Open a link</dt><dd class="k">⌘⏎</dd><dd>in a background tab; ⌘-click does the same</dd></div>
+        <div><dt>The row’s link</dt><dd class="k">l</dd><dd>best effort, from any cell</dd></div>
+        <div><dt>Search</dt><dd class="k">/</dd><dd>this page · ⌘⏎ in the box searches by meaning</dd></div>
+        <div><dt>Sort</dt><dd class="k">o</dd><dd>by the cursor’s column; again reverses</dd></div>
+        <div><dt>Copy</dt><dd class="k">⌘C</dd><dd>chosen rows as a list; else the link or the name</dd></div>
+        <div><dt>Undo, redo</dt><dd class="k">⌘Z ⇧⌘Z</dd><dd>stars, status, notes, sort, filters, search, imports</dd></div>
+      </dl>
+      <dl>
+        <div><dt>Star</dt><dd class="k">x</dd><dd>star or unstar the current row; a starred row shows x</dd></div>
+        <div><dt>Note</dt><dd class="k">n</dd><dd>your own words, on any row</dd></div>
+        <div><dt>Rate</dt><dd class="k">r</dd><dd>the row 1–5; your fit overrides the AI’s</dd></div>
+        <div><dt>Not doing</dt><dd class="k">d</dd><dd>the row folds to the page’s foot, under Not doing</dd></div>
+        <div><dt>Due soon</dt><dd class="k">sidebar</dd><dd>what closes next; d marks one not doing</dd></div>
+      </dl>
+      <dl>
+        <div><dt>Red</dt><dd class="k">red words</dd><dd>due this week, and you can still act on it</dd></div>
+        <div><dt>Green</dt><dd class="k">✓</dd><dd>good news: welcomes undergrads, replied, first-years eligible</dd></div>
+        <div><dt>Unconfirmed date</dt><dd class="k">~</dd><dd>before a date: not confirmed yet</dd></div>
+        <div><dt>Saved</dt><dd class="k">⋯ export · import</dd><dd>stars, statuses, notes: this browser, or atelier’s file</dd></div>
+      </dl>
+    </section>
+    <section class="help-grp" data-page="people">
+      <h3 class="help-h" tabindex="-1"><span>People</span></h3>
+      <dl>
+        <div data-page="starred"><dt>Starred</dt><dd class="k">{ }</dd><dd>everyone you starred with x</dd></div>
+        <div data-page="email"><dt>Email list</dt><dd class="k">{ }</dd><dd>starred people by where the email stands</dd></div>
+        <div><dt>Copy an address</dt><dd class="k">c</dd><dd>on the Email list: the person’s email</dd></div>
+        <div><dt>Email status</dt><dd class="k">s</dd><dd><span data-words="out">drafted → sent → replied → meeting</span>; the panel sets any</dd></div>
+        <div><dt>Follow-up due</dt><dd class="k">↩</dd><dd>you emailed, no reply yet; the panel moves the date</dd></div>
+        <div><dt>Labs</dt><dd class="k">→ ←</dd><dd>a lab of two or more professors opens downward</dd></div>
+        <div><dt>Starred first</dt><dd class="k">p</dd><dd>starred people on top; on by default</dd></div>
+        <div><dt>Labs first</dt><dd class="k">g</dd><dd>labs before single professors</dd></div>
+        <div><dt>AI involvement, field</dt><dd class="k">a · f</dd><dd>narrow by how they use AI, or by field</dd></div>
+        <div><dt>Fit tier filter</dt><dd class="k">fit menu</dd><dd>core, maybe or off-topic, from You’s fit tiers</dd></div>
+        <div><dt>Smart filters</dt><dd class="k">e · [ ]</dd><dd>make or edit one, on People, Starred; [ ] step through</dd></div>
+        <div><dt>Undergrads key</dt><dd class="k">u</dd><dd>the short codes in the undergrads column; remembered</dd></div>
+        <div><dt>AI research email</dt><dd class="k">†</dd><dd>found by AI research, not an official address</dd></div>
+      </dl>
+    </section>
+    <section class="help-grp" data-page="todo">
+      <h3 class="help-h" tabindex="-1"><span>To do</span></h3>
+      <dl>
+        <div><dt>Next 7 days</dt><dd class="k">top of To do</dd><dd>what is due this week, once</dd></div>
+        <div><dt>Mark done</dt><dd class="k">x · h</dd><dd>x marks the row done · h hide done</dd></div>
+        <div><dt>Application kit</dt><dd class="k">⏎</dd><dd>its sections, ready to copy into the form</dd></div>
+        <div><dt>In a kit</dt><dd class="k">c · C · d · ←</dd><dd>copy a section, copy all, the deadline, back</dd></div>
+        <div><dt>Copy a kit</dt><dd class="k">c</dd><dd>the whole kit, from its row</dd></div>
+        <div><dt>Application form</dt><dd class="k">f</dd><dd>the real form in a background tab; Opportunities too</dd></div>
+        <div data-page="applications"><dt>Applications</dt><dd class="k">{ }</dd><dd>each program you apply to, by stage</dd></div>
+        <div><dt>Application stage</dt><dd class="k">s</dd><dd><span data-words="app">not started → working → submitted → result</span>; panel sets any</dd></div>
+        <div data-page="done"><dt>Done</dt><dd class="k">#done</dd><dd>finished applications, to-dos and replies, at the foot</dd></div>
+      </dl>
+    </section>
+    <section class="help-grp" data-page="deadlines">
+      <h3 class="help-h" tabindex="-1"><span>Opportunities</span></h3>
+      <dl>
+        <div data-page="funded"><dt>Funded</dt><dd class="k">{ } or #funded</dd><dd>programs that pay travel, a stipend, housing or credits</dd></div>
+        <div><dt>Open to you</dt><dd class="k">open column</dd><dd>5 open … 1 no: how open it is to a first-year</dd></div>
+        <div><dt>First-years only</dt><dd class="k">y</dd><dd>programs a first-year can apply to</dd></div>
+        <div><dt>Talks</dt><dd class="k">t</dd><dd>talks on your focus, in the list</dd></div>
+        <div><dt>Starred row done</dt><dd class="k">c</dd><dd>marks a starred row done; again brings it back</dd></div>
+      </dl>
+    </section>
+    <section class="help-grp" data-page="status">
+      <h3 class="help-h" tabindex="-1"><span>Status</span></h3>
+      <dl>
+        <div><dt>Sections</dt><dd class="k">j k</dd><dd>needs you, what I did, what is still weak</dd></div>
+        <div><dt>Add from Handshake</dt><dd class="k">a section</dd><dd>saved pages and screenshots, read on the next refresh</dd></div>
+        <div><dt>Copy the path</dt><dd class="k">c</dd><dd>the file path on the row</dd></div>
+      </dl>
+    </section>
+    <section class="help-grp" data-page="you">
+      <h3 class="help-h" tabindex="-1"><span>You</span></h3>
+      <dl>
+        <div><dt>Sections</dt><dd class="k">j k</dd><dd>fit tiers, materials, suggestions, interests, story bank</dd></div>
+        <div><dt>Fit tiers</dt><dd class="k">⏎ on a tier</dd><dd>shows that tier in People</dd></div>
+        <div><dt>Your materials</dt><dd class="k">a section</dd><dd>resume and writing samples; they stay on this Mac</dd></div>
+        <div><dt>Suggestions</dt><dd class="k">a · d</dd><dd>interests to add or drop; a approves all, d dismisses</dd></div>
+        <div><dt>Interests</dt><dd class="k">n · ⏎</dd><dd>add or edit one; ⌘Enter saves</dd></div>
+        <div><dt>Story bank</dt><dd class="k">last section</dd><dd>your stories to reuse; n adds, c copies one</dd></div>
+      </dl>
+    </section>
+    <section class="help-grp" data-page="settings">
+      <h3 class="help-h" tabindex="-1"><span>Settings</span></h3>
+      <dl>
+        <div><dt>Appearance</dt><dd class="k">⏎</dd><dd>light or dark, the cursor, row density</dd></div>
+        <div><dt>Statuses</dt><dd class="k">⏎</dd><dd>rename a status word, or add your own</dd></div>
+        <div><dt>Interest areas</dt><dd class="k">n · e · d</dd><dd>add, edit or remove; they re-rate on the next refresh</dd></div>
+        <div><dt>Calendar feed</dt><dd class="k">Settings › Data</dd><dd>subscribe once: your dated stars and follow-ups</dd></div>
+        <div data-page="coverage"><dt>Coverage</dt><dd class="k">Settings › Data</dd><dd>which sources were read, and what is thin; ⌘K too</dd></div>
+      </dl>
+    </section>
   </div>
 </div>
 <script src="data.js"></script>

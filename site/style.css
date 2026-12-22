@@ -474,20 +474,29 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
   position: fixed; z-index: 20; width: 44ch; height: 7.5em; padding: 4px 6px; resize: both;
   background: var(--bg); border: 1px solid var(--ink-3); border-radius: 3px; box-shadow: 0 6px 20px var(--shadow);
 }
-.overlay { position: fixed; inset: 0; z-index: 30; display: flex; align-items: center; justify-content: center; background: var(--scrim); }
+.overlay { position: fixed; inset: 0; z-index: 30; display: flex; align-items: safe center; justify-content: center; background: var(--scrim); }
 .dialog-box {
   background: var(--bg); border: 1px solid var(--rule); border-radius: 4px; padding: 18px 24px;
   max-width: 100ch; max-height: 88vh; overflow: auto; box-shadow: 0 10px 34px var(--shadow-2);
 }
 .dialog-box h2 { font-size: 13px; margin: 0 0 12px; }
-/* v12: the keys sheet is three columns, so it fits a 900px-tall window without scrolling */
-.help-box { max-width: min(1500px, 97vw); padding: 14px 20px; font-size: 12px; column-count: 3; column-fill: balance; column-gap: 3ch; }
-.help-box h2 { column-span: all; margin: 0 0 8px; }
-.help-box dl { margin: 0 0 6px; }
-.help-box dl > div { display: grid; grid-template-columns: 9ch 1fr; gap: 0 1.2ch; margin: 0 0 2px; break-inside: avoid; }
+/* P2 (DESIGN.md 34): "Pages and keys", one scrolling list grouped by page in sidebar order. Each
+   line is three aligned columns, what it is · its key or way in · a few words; the box never
+   outgrows the window ("safe center" keeps its top on screen), and the title stays put above it. */
+.help-box { width: min(calc(116ch + 40px), 94vw); max-width: none; max-height: calc(100% - 32px); overflow: auto; padding: 0 20px 14px; font-size: 12px; }
+.help-box h2 { position: sticky; top: 0; z-index: 1; margin: 0; padding: 14px 0 6px; background: var(--bg); }
+.help-grp { margin: 0; }
+.help-h { margin: 0; padding: 10px 0 2px; font-size: 12px; font-weight: 400; color: var(--ink-3); border-bottom: 1px solid var(--rule); }
+.help-h:focus { outline: none; }
+/* the page you opened it on: the deep fill and the rule only on the heading's words, as on Status */
+.help-h:focus > span { background: var(--cursor-fill); box-shadow: var(--cursor-mark); outline: var(--cursor-line); outline-offset: -1.5px; padding: 2px 6px; margin: -2px -6px; }
+.help-box dl { margin: 4px 0 0; }
+/* Everywhere is four runs of lines (getting around, rows, your marks, what marks mean), parted by space alone */
+.help-box dl + dl { margin-top: 10px; }
+.help-box dl > div { display: grid; grid-template-columns: 23ch 18ch 1fr; gap: 0 1.5ch; padding: 1px 0; }
 .help-box dt { white-space: nowrap; }
 .help-box dd { margin: 0; color: var(--ink-2); }
-.help-box p { margin: 4px 0 0; max-width: none; break-inside: avoid; }
+.help-box dd.k { color: var(--ink); white-space: nowrap; }
 .entry-box { width: 66ch; }
 .lens-rule { margin: 0 0 12px; }
 .field { display: grid; grid-template-columns: 14ch 1fr; align-items: baseline; margin: 0 0 10px; border: 0; padding: 0; }
@@ -773,8 +782,6 @@ td.matches .hit-src { flex: 0 0 auto; color: var(--ink-2); white-space: nowrap; 
   .toolbar { gap: 0 8px; }
   .page-title { min-width: 0; }
 }
-/* v12: under 820px tall the sheet scrolls as a whole (the overlay does) instead of growing a hidden column */
-@media (max-height: 819px) { #help { overflow: auto; align-items: flex-start; } .help-box { max-height: none; } }
 
 /* ---- v13: your materials, suggestions and ratings (DESIGN.md 81 to 90) ------------------
    The same rows and tints as the rest of the You page; the only new marks are a hairline rule

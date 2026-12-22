@@ -360,6 +360,9 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis; vertical-align: middle;
   scroll-margin-top: 36px;
 }
+/* P9: the first row of a group scrolls clear of the sticky header and its group label too, so the
+   label is never half under the header (36px header + one group row) */
+.grid tr.grp + tr[data-nav] > td { scroll-margin-top: calc(36px + var(--row-h) + 1px); }
 /* v9 (2026-12-20): nothing changes under the mouse. The
    cursor row is only a whisper (--cursor-row); the focused cell below is where you are. */
 .grid tr.sel > td { background: var(--cursor-row); }

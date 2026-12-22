@@ -114,6 +114,11 @@ _AI_OBJECT = re.compile(
 )
 
 
+def names_ai(text: str) -> bool:
+    """True when ``text`` names AI as a thing ("Referee AI", "chatbots", "algorithmic")."""
+    return bool(_AI_OBJECT.search(text))
+
+
 def about_ai(text: str) -> bool:
     """True when ``text`` (an ``ai_evidence`` phrase) can make AI the object of study, as
     "studies_ai" requires: it names AI as a thing in the world ("how Medicare should pay for

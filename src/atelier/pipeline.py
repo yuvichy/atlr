@@ -479,9 +479,14 @@ def _one_liner_ai(env: "Env", ai: "GuardedRunner") -> "GuardedRunner":
 def _carry_trip(lines: "GuardedRunner", ai: "GuardedRunner") -> None:
     """Trip ``ai`` when the separate one-liner guard ``lines`` tripped (claude hung, signed
     out or at its limit during the one-liners), so the AI steps after them send no more
-    failing calls and the warning names the reason."""
-    if lines is not ai and lines.enabled and not lines.available:
+    failing calls and the warning names the reason. A failure streak that started but did
+    not trip carries over too, so the guards trip after as many failing calls in a row as
+    one shared guard would."""
+    if lines is ai or not lines.enabled:
+        return
+    if not lines.available:
         ai.reason = lines.reason
+    ai._streak += lines._streak
 
 
 class GuardedRunner:

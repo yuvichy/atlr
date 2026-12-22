@@ -21,7 +21,8 @@ SIGNALS = ("frontier", "cross_field", "public_presence", "builds_things")
 # the roles stored on disk (older code drops any entry with another one, so this never grows).
 # A role the text does not back (one paper title, or "studies AI" for work where AI is not the
 # object of study) is stored as the rater gave it with ``role_unbacked: true`` and exported as
-# "uncertain", which the site treats as unknown.
+# "uncertain": the site shows no role label but keeps the person under the default "Any AI"
+# filter, so an unbacked role never hides anyone.
 AI_ROLES = ("builds_ai", "studies_ai", "uses_ai", "none")
 UNCERTAIN = "uncertain"
 FIELDS = (

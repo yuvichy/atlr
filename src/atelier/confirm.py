@@ -53,7 +53,7 @@ from atelier.collectors.discovery import (
     _untrusted_block,
 )
 from atelier.collectors.fetch import HttpFailure, RobotsDisallowed, page_text
-from atelier.collectors.programs import _content_text, _names, quote_names, trusted
+from atelier.collectors.programs import _content_text, _names, trusted
 from atelier.deadline_time import (
     SEVERAL_TIMES,
     DeadlineTime,
@@ -902,12 +902,11 @@ def apply_readings(
     """``items`` with the cached reading of each applied (``apply_reading``), when the reading is
     no older than ``max_age`` days and was read from a page the item still lists."""
     out: list[Opportunity] = []
-    shared = _shared_pages(items)
     for item in items:
         reading = readings.get(item.id)
         pages = {*item.source_urls, item.apply_url}
         if reading is not None and fresh(reading, today, max_age) and reading.url in pages:
-            reading = timed_from_quote(reading, named=_named_reading(item, reading, shared))
+            reading = timed_from_quote(reading, named=_named_reading(item, reading))
             item = apply_reading(item, reading, today)
         else:
             reading = None
@@ -1018,54 +1017,13 @@ def _untimable(note: str) -> bool:
     )
 
 
-def _shared_pages(items: Iterable[Opportunity]) -> frozenset[str]:
-    """The pages (``canonical_url``) more than one item lists (as a source or its apply link):
-    hub pages. A trailing slash, http, the host's case or a fragment never hides a shared page."""
-    seen: set[str] = set()
-    shared: set[str] = set()
-    for item in items:
-        for url in {_page_key(u) for u in (*item.source_urls, item.apply_url) if u}:
-            (shared if url in seen else seen).add(url)
-    return frozenset(shared)
-
-
-_INDEX_PAGE = re.compile(r"/(?:index|default)\.(?:html?|php|aspx?)$", re.IGNORECASE)
-
-
-def _page_key(url: str) -> str:
-    """The page ``url`` is, for telling hub pages: ``canonical_url`` with no leading "www.",
-    no query (tracking or not: two items on one path are taken to share it) and no index file
-    name; the URL as is when it is malformed."""
-    with contextlib.suppress(ValueError):
-        parts = urlsplit(canonical_url(url))
-        host = parts.netloc.removeprefix("www.")
-        return f"https://{host}{_INDEX_PAGE.sub('', parts.path).rstrip('/')}"
-    return url
-
-
-def _site_home(url: str) -> bool:
-    """Whether ``url`` is a site's home page (no path, or only an index file), or is
-    malformed: never one program's own page."""
-    with contextlib.suppress(ValueError):
-        return _INDEX_PAGE.sub("", urlsplit(url).path) in ("", "/")
-    return True
-
-
-def _named_reading(item: Opportunity, reading: PageReading, shared: frozenset[str]) -> bool:
+def _named_reading(item: Opportunity, reading: PageReading) -> bool:
     """Whether ``reading`` is known to come from a page that names ``item``: any non-catalogue
-    item's (a page that does not name one is never read for it), one that holds more than a
-    confirmed date (a hub page's reading holds nothing else), or one of a curated page no other
-    item lists, that is not a site's home page and whose deadline quote names the program (the
-    program's own page). A reading marked ``HUB_NOTE`` is never timed whatever this says
-    (``timed_from_quote``)."""
-    return (
-        item.origin != "catalogue"
-        or bool(reading.facts or reading.first_year_quote or reading.standing or reading.perks)
-        or (
-            _page_key(reading.url) not in shared
-            and not _site_home(reading.url)
-            and quote_names(item, reading.deadline_quote or "")
-        )
+    item's (a page that does not name one is never read for it), or one that holds more than a
+    confirmed date (a hub page's reading holds nothing else). A legacy date-only catalogue
+    reading is never timed: its quote may be another program's sentence on a shared page."""
+    return item.origin != "catalogue" or bool(
+        reading.facts or reading.first_year_quote or reading.standing or reading.perks
     )
 
 

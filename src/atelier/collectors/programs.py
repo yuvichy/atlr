@@ -30,8 +30,6 @@ the same text (``atelier.eligibility``). A page date is never in the past, so it
 item past.
 """
 
-import re
-import unicodedata
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import replace
@@ -56,7 +54,6 @@ from atelier.models import (
     opportunity_id,
 )
 from atelier.normalize import (
-    _TITLE_FILLER,
     FORMER_IDS_CAP,
     PROGRAM_PAGES,
     claims_of,
@@ -161,67 +158,16 @@ def _names(item: Opportunity, html: str) -> bool:
     significant title words appear in one of them (a word may also be the acronym of a run of
     its words, as "REU" for "Research Experiences for Undergraduates")."""
     tree = LexborHTMLParser(html)
-    return any(text_names(item, n.text()) for n in tree.css("h1, title"))
-
-
-def text_names(item: Opportunity, text: str) -> bool:
-    """Whether ``text`` (a heading, a quote) names the item: at least 60% of the item's
-    significant title words appear in it (a word may also be the acronym of a run of its
-    words)."""
+    headings = [n.text() for n in tree.css("h1, title")]
     wanted = set(title_words(item.title))
     if not wanted:
         return False
-    words = title_words(text, keep_filler=True)
-    have = set(words) | _acronyms([w for w in words if w not in ("for", "of", "and", "the")])
-    return len(wanted & have) >= ceil(0.6 * len(wanted))
-
-
-def quote_names(item: Opportunity, text: str) -> bool:
-    """Whether ``text`` (a deadline quote) names the item, strictly: it holds the item's whole
-    title as one phrase (filler such as "the" or "for" aside), or the acronym of all of it
-    ("REU" for "Research Experiences for Undergraduates"), and no other name word is joined to
-    its front, so neither "Physics Fellowship", "Physics REU" nor "Chemistry Summer Research
-    Fellowship" ever names "Physics Summer Research Fellowship" or "Summer Research
-    Fellowship". An acronym is only ever the title's own, never one of the quote's words."""
-    title = title_words(item.title)
-    if not title:
-        return False
-    initials = "".join(
-        w[0] for w in title_words(item.title, keep_filler=True) if w not in _NOT_INITIAL
-    )
-    folded = unicodedata.normalize("NFKD", text)
-    plain = "".join(c for c in folded if not unicodedata.combining(c))
-    raw = list(re.finditer(r"[A-Za-z0-9]+", plain))
-    kept = [i for i, m in enumerate(raw) if m[0].casefold() not in _TITLE_FILLER]
-    words = [raw[i][0].casefold() for i in kept]
-    targets = [title, [initials]] if len(title) > 1 else [title]
-    for target in targets:
-        n = len(target)
-        for k in range(len(words) - n + 1):
-            if words[k : k + n] == target and not _qualified(plain, raw, kept[k]):
-                return True
+    for heading in headings:
+        words = title_words(heading, keep_filler=True)
+        have = set(words) | _acronyms([w for w in words if w not in ("for", "of", "and", "the")])
+        if len(wanted & have) >= ceil(0.6 * len(wanted)):
+            return True
     return False
-
-
-# words that may stand just before a program's name without making it another program's
-_DETERMINERS = frozenset(["this", "our", "your", "their", "its", "each", "all"])
-_NOT_INITIAL = ("for", "of", "and", "the")
-
-
-def _qualified(plain: str, raw: list[re.Match[str]], i: int) -> bool:
-    """Whether the word ``raw[i]`` of ``plain`` has another name word joined to its front (only
-    spaces between, and neither filler, a determiner nor a number), as "Chemistry" in
-    "Chemistry Summer Research Fellowship"."""
-    if i == 0:
-        return False
-    before = raw[i - 1]
-    word = before[0].casefold()
-    return (
-        not plain[before.end() : raw[i].start()].strip()
-        and word not in _TITLE_FILLER
-        and word not in _DETERMINERS
-        and not word.isdigit()
-    )
 
 
 def _own_page(

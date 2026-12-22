@@ -257,7 +257,7 @@ def parse_name(raw: str) -> PersonName:
 
 def _fits(a: tuple[str, ...], b: tuple[str, ...]) -> bool:
     """Middle initials that do not contradict: the shorter list in order within the longer
-    ("Name Redacted" fits "Name Redacted")."""
+    ("Ada Quill Example" fits "Ada D. Quill Example")."""
     short, long = sorted((a, b), key=len)
     rest = iter(long)
     return all(m in rest for m in short)

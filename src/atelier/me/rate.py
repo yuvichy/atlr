@@ -33,7 +33,7 @@ from atelier.collectors.discovery import (
 from atelier.fit import FitConfig
 from atelier.me.ratings import Busy, Rating, RatingStore
 from atelier.me.text import redact, squash
-from atelier.model_config import canonical_model
+from atelier.model_config import canonical_model, check_rate_pair
 from atelier.models import Opportunity, OppType
 
 RATE_VERSION = 1  # bump when the prompt or scale changes: everyone is rated again
@@ -287,6 +287,8 @@ def run_rating(
     """Rate the people whose rating is missing or out of date (at most ``limit``), ``workers``
     chunks at a time, saving after every chunk. ``mode``: a model alias or id, or ``auto``
     (``candidate`` calibrated against ``reference``)."""
+    if mode == "auto":
+        check_rate_pair(reference, candidate)
     pkey = profile_key(profile, fit)
     saved = store.load()
     pair = (reference, candidate)

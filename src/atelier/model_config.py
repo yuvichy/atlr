@@ -13,7 +13,7 @@ A ``--model`` flag on the command line still wins for that run.
 
 import re
 import tomllib
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from pathlib import Path
 
 MODELS_FILE = Path("local") / "models.toml"
@@ -63,8 +63,8 @@ STEPS = tuple(f.name for f in fields(Models))
 def load_models(path: Path) -> Models:
     """Read and validate ``path`` (``local/models.toml``); missing means the defaults.
     Raises ValueError naming the file and the bad setting (``auto`` is a mode of
-    ``atelier me rate``, never a step's model; ``rate`` and ``rate_candidate`` must differ,
-    or the calibration would compare a model with itself)."""
+    ``atelier me rate``, never a step's model). ``rate_candidate`` never inherits ``default``;
+    unnamed, it is the top model or the second, whichever ``rate`` is not."""
     if not path.exists():
         return Models()
     try:
@@ -82,12 +82,22 @@ def load_models(path: Path) -> Models:
         if not is_model_name(value) or value == "auto":
             raise ValueError(f"models.toml: {key} must be a model alias or id, e.g. {TOP_MODEL}")
     default = data.get("default")
-    chosen = {s: data.get(s, default) for s in STEPS}
+    # ``rate_candidate`` never takes ``default``: it is the *second* model of the
+    # ``me rate --model auto`` pair, so unnamed it is whichever of the top two is not ``rate``.
+    chosen = {s: data.get(s, default) for s in STEPS if s != "rate_candidate"}
     models = Models(**{s: v for s, v in chosen.items() if v is not None})
-    if canonical_model(models.rate) == canonical_model(models.rate_candidate):
+    candidate = data.get("rate_candidate") or (
+        TOP_MODEL if canonical_model(models.rate) == SECOND_MODEL else SECOND_MODEL
+    )
+    return replace(models, rate_candidate=candidate)
+
+
+def check_rate_pair(rate: str, candidate: str) -> None:
+    """Raise ValueError when ``me rate --model auto`` would compare a model with itself.
+    Checked only there, so a one-model file never costs run or serve their settings."""
+    if canonical_model(rate) == canonical_model(candidate):
         raise ValueError(
-            f"models.toml: rate_candidate must differ from rate (both {models.rate}); "
-            "name a second model, e.g. rate_candidate = "
-            f'"{SECOND_MODEL if canonical_model(models.rate) != SECOND_MODEL else TOP_MODEL}"'
+            f"models.toml: rate_candidate must differ from rate (both {rate}) for "
+            "--model auto; name a second model, e.g. rate_candidate = "
+            f'"{SECOND_MODEL if canonical_model(rate) != SECOND_MODEL else TOP_MODEL}"'
         )
-    return models

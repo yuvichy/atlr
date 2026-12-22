@@ -468,8 +468,12 @@ class Env:
 
 
 def _one_liner_ai(env: "Env", ai: "GuardedRunner") -> "GuardedRunner":
-    """The guarded one-liner runner: ``env.one_liner_runner`` when set, else ``ai``."""
-    return ai if env.one_liner_runner is None else GuardedRunner(env.one_liner_runner)
+    """The guarded one-liner runner: ``env.one_liner_runner`` when set, else ``ai``. A main
+    guard that already tripped (claude signed out, hung or at its limit) is returned as is,
+    so the one-liners inherit its reason instead of a fresh budget of failing calls."""
+    if env.one_liner_runner is None or (ai.enabled and not ai.available):
+        return ai
+    return GuardedRunner(env.one_liner_runner)
 
 
 class GuardedRunner:

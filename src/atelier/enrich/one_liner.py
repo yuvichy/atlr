@@ -538,10 +538,14 @@ def write_one_liners(
         batch = [(i, p) for i, p, _ in chosen[start : start + batch_size]]
         found = _batch(runner, batch, start // batch_size + 1, warnings)
         for pid, line in found.items():
+            # A kept old line keeps the model that wrote it, so it is redone next run.
+            wrote = model
             if line is None:
                 line = olds.get(pid)
+                if line is not None:
+                    wrote = cache[pid].one_liner_model
             cache[pid] = replace(
-                cache[pid], one_liner=line, one_liner_key=keys[pid], one_liner_model=model
+                cache[pid], one_liner=line, one_liner_key=keys[pid], one_liner_model=wrote
             )
     out = [
         replace(i, profile=cache[i.id])

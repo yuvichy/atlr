@@ -1,0 +1,7 @@
+# Invented test approvals: the invented registry's sources that may skip robots.txt.
+robots_override = [
+    "Example research database",
+    "Example summer research",
+    "Example careers portal",
+    "Example Neurobiology",
+]

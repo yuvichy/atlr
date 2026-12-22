@@ -62,7 +62,7 @@ from atelier.collectors.fetch import USER_AGENT, Fetcher
 from atelier.collectors.fetch import make_client as page_client
 from atelier.collectors.openalex import load_api_key
 from atelier.collectors.openalex import make_client as openalex_client
-from atelier.collectors.public import load_sources
+from atelier.collectors.public import APPROVALS_FILE, load_sources
 from atelier.collectors.reporter import make_client as reporter_client
 from atelier.collectors.saved import IngestSummary, ingest
 from atelier.confirm import CALL_TIMEOUT
@@ -311,13 +311,28 @@ def _offline(request: httpx.Request) -> httpx.Response:
     return httpx.Response(404, text="offline dry run")
 
 
+def _copy_registry(sources: Path, target: Path) -> None:
+    """Copy the registry to ``target`` with the files it reads beside it: ``approvals.toml``
+    (robots_override is refused without it) and each manual roster, at the same relative path."""
+    shutil.copyfile(sources, target)
+    approvals = sources.parent / APPROVALS_FILE
+    if approvals.is_file():
+        shutil.copyfile(approvals, target.parent / APPROVALS_FILE)
+    base = sources.resolve().parent
+    for source in load_sources(sources):
+        if source.roster is not None and source.roster.is_file():
+            copy = target.parent / source.roster.relative_to(base)
+            copy.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(source.roster, copy)
+
+
 def _dry_run(paths: Paths) -> int:
     """Wire the full pipeline with fakes in a temporary folder and print the step order."""
     today, now = _today_now()
     with tempfile.TemporaryDirectory(prefix="atelier-dry-run-") as tmp:
         fake = Paths.under(Path(tmp), data=Path(tmp))
         fake.profile.parent.mkdir(parents=True)
-        shutil.copyfile(paths.sources, fake.sources)
+        _copy_registry(paths.sources, fake.sources)
         shutil.copyfile(ROOT / "profile.example.toml", fake.profile)
         transport = httpx.MockTransport(_offline)
         headers = {"User-Agent": USER_AGENT}

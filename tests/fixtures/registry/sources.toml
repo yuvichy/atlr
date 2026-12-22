@@ -1,0 +1,161 @@
+# Invented test registry: example.edu pages, one entry per kind of source the loader and the
+# collectors handle (headings, key-dates table, AI-only page, manual and browser sources, the
+# listing adapters, robots_override, HTML / JSON / hand-captured directories and the JSON API
+# adapters). Not the user's registry: that lives with their private data. The API adapters keep
+# the public endpoint their parser is written for; every name, note and field here is invented.
+
+[[source]]
+name = "Example Institute research opportunities"
+url = "https://institute.example.edu/research-opportunities"
+kind = "funding"
+fields = ["biology", "chemistry"]
+selector_hint = "h3.show-hidden"
+
+[[source]]
+name = "Example College key dates"
+url = "https://college.example.edu/research/key-dates/"
+kind = "funding"
+general = true
+selector_hint = "table.other-table"
+layout = "table"
+note = "invented: a college-wide key-dates table"
+
+[[source]]
+name = "Example Physics internships"
+url = "https://physics.example.edu/internships/"
+kind = "funding"
+fields = ["physics"]
+
+[[source]]
+name = "Example research database"
+url = "https://research.example.edu/opportunity-search"
+kind = "position"
+automation = "manual"
+fetch = "browser"
+adapter = "ccrf_search"
+robots_override = true
+note = "invented: a bot-checked search read in the browser step"
+
+[[source]]
+name = "Example summer research"
+url = "https://research.example.edu/summer-research"
+kind = "funding"
+general = true
+automation = "manual"
+fetch = "browser"
+robots_override = true
+
+[[source]]
+name = "Example research grants"
+url = "https://research.example.edu/grants"
+kind = "funding"
+general = true
+automation = "manual"
+fetch = "browser"
+
+[[source]]
+name = "Example careers portal"
+url = "https://careers.example.edu/stu/postings"
+kind = "position"
+gated = true
+automation = "manual"
+fetch = "browser"
+login = "handshake"
+adapter = "handshake_jobs"
+robots_override = true
+pages = ["https://careers.example.edu/stu/saved_searches"]
+
+[[source]]
+name = "Example National Lab internship"
+url = "https://lab.example.gov/internship"
+kind = "funding"
+automation = "manual"
+fields = ["physics"]
+fetch = "browser"
+note = "invented: answers automated requests with 403"
+
+[[source]]
+name = "Example Computer Science"
+url = "https://cs.example.edu/people/"
+kind = "lab"
+fields = ["computer science"]
+selector_hint = "div.card--person :: .card__title :: a.card__url"
+pages = ["https://cs.example.edu/people/page/2/"]
+
+[[source]]
+name = "Example Data Institute"
+url = "https://data.example.edu/people/"
+kind = "lab"
+automation = "manual"
+fields = ["data science"]
+adapter = "manual_roster"
+roster = "rosters/example-people.toml"
+note = "invented: people come from rosters/example-people.toml, a manual capture"
+
+[[source]]
+name = "Example Quantum Network"
+url = "https://quantum.example.org/api/v1/people/grouped/1"
+kind = "lab"
+fields = ["quantum"]
+adapter = "cqe_json"
+
+[[source]]
+name = "Example Neurobiology"
+url = "https://neurobiology.example.edu/faculty"
+kind = "lab"
+automation = "manual"
+fields = ["biology"]
+fetch = "browser"
+robots_override = true
+
+[[source]]
+name = "Example Business School"
+url = "https://business.example.edu/faculty"
+kind = "lab"
+automation = "manual"
+fields = ["economics"]
+fetch = "browser"
+
+[[source]]
+name = "Devpost hackathons"
+url = "https://devpost.com/api/hackathons?status[]=upcoming&status[]=open"
+kind = "event"
+adapter = "devpost_api"
+fields = ["hackathon", "software"]
+
+[[source]]
+name = "80,000 Hours job board"
+url = "https://jobs.80000hours.org/"
+kind = "position"
+adapter = "eighty_k_api"
+fields = ["research"]
+
+[[source]]
+name = "EA Opportunities Board"
+url = "https://www.effectivealtruism.org/api/opportunities"
+kind = "position"
+adapter = "ea_board_api"
+fields = ["research"]
+
+[[source]]
+name = "MLH hackathons"
+url = "https://www.mlh.com/seasons/2027/events"
+kind = "event"
+adapter = "mlh_events"
+fields = ["hackathon", "software"]
+
+[[source]]
+name = "NSF REU sites"
+url = "https://api.nsf.gov/services/v1/awards.json?keyword=%22REU+Site%22&rpp=25&printFields=id,title,awardeeName,awardeeCity,awardeeStateCode,pdPIName,startDate,expDate,abstractText"
+kind = "position"
+adapter = "nsf_reu_api"
+fields = ["research", "REU"]
+
+[source.disciplines]
+"machine learning" = ["machine learning", "neural network", "federated learning", "robotics", "AI"]
+"computer science" = ["computer science", "computational", "software"]
+mathematics = ["mathematic"]
+statistics = ["statistic"]
+neuroscience = ["neuroscien", "brain"]
+"cognitive science" = ["cognit", "psycholog"]
+physics = ["physics", "astronomy"]

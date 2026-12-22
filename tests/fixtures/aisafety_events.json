@@ -1,0 +1,64 @@
+{
+ "data": [
+  {
+   "id": "recEXAMPLE0000201",
+   "dateAdded": "2026-12-02",
+   "lastModified": "2026-12-09",
+   "name": "Model Audit Research Sprint",
+   "description": "Invented listing text.",
+   "url": "https://sprints.example.org/event/model-audit-sprint",
+   "type": [
+    "Hackathon"
+   ],
+   "location": "",
+   "mode": "Online",
+   "startDate": "2027-01-23",
+   "endDate": "2027-01-24",
+   "startTime": null,
+   "endTime": null,
+   "host": "Example Sprints",
+   "cost": [
+    "Free"
+   ],
+   "applicationStatus": "Open",
+   "applicationsClose": "2027-01-20",
+   "notYetOpen": false,
+   "deadlineType": "Apply",
+   "logo": "https://example.org/images/logo-201.svg"
+  },
+  {
+   "id": "recEXAMPLE0000202",
+   "dateAdded": "2026-10-14",
+   "lastModified": "2026-11-20",
+   "name": "Example Forum on AI Policy 2027",
+   "description": "Invented listing text.",
+   "url": "https://forum.example.org/policy-2027",
+   "type": [
+    "Conference"
+   ],
+   "location": "Valletta, Malta",
+   "mode": "In person",
+   "startDate": "2027-03-11",
+   "endDate": "2027-03-11",
+   "startTime": null,
+   "endTime": null,
+   "host": "Example Forum",
+   "cost": [
+    "Free"
+   ],
+   "applicationStatus": "Open",
+   "applicationsClose": "2027-02-05",
+   "notYetOpen": false,
+   "deadlineType": "Apply",
+   "logo": "https://example.org/images/logo-202.svg"
+  }
+ ],
+ "meta": {
+  "count": 2,
+  "license": "CC-BY-4.0",
+  "licenseUrl": "https://creativecommons.org/licenses/by/4.0/",
+  "attribution": "AISafety.com",
+  "source": "https://aisafety.com",
+  "generatedAt": "2026-12-19T04:01:00.000Z"
+ }
+}

@@ -1,0 +1,612 @@
+[
+ {
+  "id": "recEXAMPLE0000101",
+  "title": "Volunteers & Interns",
+  "organizations": [
+   {
+    "id": "recEXAMPLE0000102",
+    "name": "Example Health Trust",
+    "link": "https://health-trust.example.org/"
+   }
+  ],
+  "causeAreas": [
+   "Global health & development"
+  ],
+  "causeAreasBucketed": [
+   "Global health & development"
+  ],
+  "opportunityTypes": [
+   "Volunteer",
+   "Internship"
+  ],
+  "applicationLink": "https://docs.google.com/document/d/EXAMPLE-doc-0001/view",
+  "description": "Invented listing text.",
+  "location": "Remote",
+  "organization": [
+   "Example Health Trust"
+  ],
+  "routesToImpact": [
+   "Skill-building & building career capital",
+   "Direct high impact on an important cause"
+  ],
+  "skillSet": [
+   "Software engineering",
+   "Operations",
+   "Data"
+  ],
+  "source": [
+   "recEXAMPLE0000199"
+  ],
+  "experience": [
+   "Entry-level",
+   "Junior (1-4 years experience)",
+   "Mid (5-9 years experience)"
+  ],
+  "createdAt": "2026-12-14T10:00:00.000Z",
+  "deadlineSoon": false,
+  "remote": [
+   "Worldwide"
+  ]
+ },
+ {
+  "id": "recEXAMPLE0000103",
+  "title": "Starter Fellowship in Priorities Research",
+  "organizations": [
+   {
+    "id": "recEXAMPLE0000104",
+    "name": "Example Priorities Institute",
+    "link": "https://priorities.example.org/"
+   }
+  ],
+  "causeAreas": [
+   "Global priorities research"
+  ],
+  "causeAreasBucketed": [
+   "Global priorities research"
+  ],
+  "opportunityTypes": [
+   "Fellowship"
+  ],
+  "applicationLink": "https://priorities.example.org/starter-fellowship",
+  "applicationDeadline": "2026-12-30",
+  "description": "Invented listing text.",
+  "location": "Edinburgh, UK",
+  "organization": [
+   "Example Priorities Institute"
+  ],
+  "routesToImpact": [
+   "Learning about important cause areas"
+  ],
+  "skillSet": [
+   "Research",
+   "Community building"
+  ],
+  "source": [
+   "recEXAMPLE0000199"
+  ],
+  "experience": [
+   "Entry-level"
+  ],
+  "createdAt": "2026-12-12T09:15:00.000Z",
+  "deadlineSoon": false,
+  "officeCountries": [
+   "UK"
+  ]
+ },
+ {
+  "id": "recEXAMPLE0000105",
+  "title": "Call for Partner Agencies, Example Mobility Pilot",
+  "organizations": [
+   {
+    "id": "recEXAMPLE0000106",
+    "name": "Example Jobs Fund",
+    "link": "https://jobsfund.example.org/"
+   }
+  ],
+  "causeAreas": [
+   "Global health & development"
+  ],
+  "causeAreasBucketed": [
+   "Global health & development"
+  ],
+  "opportunityTypes": [
+   "Funding"
+  ],
+  "applicationLink": "https://jobsfund.example.org/calls/mobility-pilot",
+  "description": "Invented listing text.",
+  "location": "Accra, Ghana",
+  "organization": [
+   "Example Jobs Fund"
+  ],
+  "routesToImpact": [
+   "Direct high impact on an important cause"
+  ],
+  "skillSet": [
+   "Operations",
+   "Finance"
+  ],
+  "source": [
+   "recEXAMPLE0000199"
+  ],
+  "experience": [
+   "Junior (1-4 years experience)",
+   "Mid (5-9 years experience)",
+   "Senior (10+ years experience)"
+  ],
+  "createdAt": "2026-12-10T15:00:00.000Z",
+  "deadlineSoon": false,
+  "officeCountries": [
+   "Ghana"
+  ]
+ },
+ {
+  "id": "recEXAMPLE0000107",
+  "title": "Example Community Summit: Porto 2027",
+  "organizations": [
+   {
+    "id": "recEXAMPLE0000108",
+    "name": "Example Community Porto",
+    "link": "https://community-porto.example.org/"
+   }
+  ],
+  "causeAreas": [
+   "Building effective altruism"
+  ],
+  "causeAreasBucketed": [
+   "Building effective altruism"
+  ],
+  "opportunityTypes": [
+   "Event"
+  ],
+  "applicationLink": "https://community-porto.example.org/summit-2027",
+  "applicationDeadline": "2027-02-19",
+  "description": "Invented listing text.",
+  "location": "Porto, Portugal",
+  "organization": [
+   "Example Community Porto"
+  ],
+  "routesToImpact": [
+   "Learning about important cause areas"
+  ],
+  "skillSet": [
+   "Community building",
+   "Operations"
+  ],
+  "source": [
+   "recEXAMPLE0000199"
+  ],
+  "experience": [
+   "Entry-level",
+   "Junior (1-4 years experience)",
+   "Mid (5-9 years experience)",
+   "Senior (10+ years experience)"
+  ],
+  "createdAt": "2026-12-11T18:00:00.000Z",
+  "deadlineSoon": false,
+  "officeCountries": [
+   "Portugal"
+  ]
+ },
+ {
+  "id": "recEXAMPLE0000109",
+  "title": "Governance Foundations Course",
+  "organizations": [
+   {
+    "id": "recEXAMPLE0000110",
+    "name": "Example Learning Collective",
+    "link": "https://learning.example.org/"
+   }
+  ],
+  "causeAreas": [
+   "AI safety & policy"
+  ],
+  "causeAreasBucketed": [
+   "AI safety & policy"
+  ],
+  "opportunityTypes": [
+   "Course"
+  ],
+  "applicationLink": "https://learning.example.org/courses/governance",
+  "applicationDeadline": "2027-01-18",
+  "description": "Invented listing text.",
+  "location": "Remote",
+  "organization": [
+   "Example Learning Collective"
+  ],
+  "routesToImpact": [
+   "Testing your fit for a certain career path",
+   "Learning about important cause areas"
+  ],
+  "skillSet": [
+   "AI governance understanding",
+   "Research"
+  ],
+  "source": [
+   "recEXAMPLE0000199"
+  ],
+  "experience": [
+   "Junior (1-4 years experience)",
+   "Mid (5-9 years experience)"
+  ],
+  "createdAt": "2026-12-08T12:00:00.000Z",
+  "deadlineSoon": false,
+  "remote": [
+   "Worldwide"
+  ]
+ },
+ {
+  "id": "recEXAMPLE0000111",
+  "title": "Essay prize: Long-run institutions",
+  "organizations": [
+   {
+    "id": "recEXAMPLE0000112",
+    "name": "Example Essay Trust",
+    "link": "https://essays.example.org"
+   }
+  ],
+  "causeAreas": [
+   "Global priorities research"
+  ],
+  "causeAreasBucketed": [
+   "Global priorities research"
+  ],
+  "opportunityTypes": [
+   "Contest"
+  ],
+  "applicationLink": "https://forum.example.org/posts/EXAMPLE0001/essay-prize",
+  "applicationDeadline": "2027-02-07",
+  "description": "Invented listing text.",
+  "location": "",
+  "organization": [
+   "Example Essay Trust"
+  ],
+  "routesToImpact": [
+   "Learning about important cause areas"
+  ],
+  "skillSet": [
+   "Research",
+   "Policy writing"
+  ],
+  "source": [
+   "recEXAMPLE0000199"
+  ],
+  "experience": [
+   "Entry-level",
+   "Junior (1-4 years experience)",
+   "Mid (5-9 years experience)",
+   "Senior (10+ years experience)"
+  ],
+  "createdAt": "2026-11-24T11:00:00.000Z",
+  "deadlineSoon": false,
+  "remote": [
+   "Worldwide"
+  ]
+ },
+ {
+  "id": "recEXAMPLE0000113",
+  "title": "Pilot Grant, Example Water Testing Network",
+  "organizations": [
+   {
+    "id": "recEXAMPLE0000114",
+    "name": "Example Grants Desk",
+    "link": "https://grants.example.org/"
+   }
+  ],
+  "causeAreas": [
+   "Biosecurity & pandemic preparedness"
+  ],
+  "causeAreasBucketed": [
+   "Biosecurity & pandemic preparedness"
+  ],
+  "opportunityTypes": [
+   "Independent project"
+  ],
+  "applicationLink": "https://grants.example.org/pilots/water-testing",
+  "description": "Invented listing text.",
+  "location": "Remote",
+  "organization": [
+   "Example Grants Desk"
+  ],
+  "routesToImpact": [
+   "Direct high impact on an important cause"
+  ],
+  "skillSet": [
+   "Operations",
+   "Entrepreneur"
+  ],
+  "source": [
+   "recEXAMPLE0000199"
+  ],
+  "experience": [
+   "Mid (5-9 years experience)",
+   "Senior (10+ years experience)"
+  ],
+  "createdAt": "2026-12-04T16:00:00.000Z",
+  "deadlineSoon": false
+ },
+ {
+  "id": "recEXAMPLE0000115",
+  "title": "Researcher (any level)",
+  "organizations": [
+   {
+    "id": "recEXAMPLE0000116",
+    "name": "Example Democracy Lab",
+    "link": "https://democracy-lab.example.org/"
+   }
+  ],
+  "causeAreas": [
+   "Institutional decision-making"
+  ],
+  "causeAreasBucketed": [
+   "Institutional decision-making"
+  ],
+  "opportunityTypes": [
+   "Full-time"
+  ],
+  "applicationLink": "https://jobs.example.org/researcher-900501",
+  "description": "Invented listing text.",
+  "location": "Vienna, Austria",
+  "organization": [
+   "Example Democracy Lab"
+  ],
+  "routesToImpact": [
+   "Direct high impact on an important cause"
+  ],
+  "skillSet": [
+   "Forecasting",
+   "Research",
+   "Data"
+  ],
+  "source": [
+   "recEXAMPLE0000199"
+  ],
+  "experience": [
+   "Entry-level",
+   "Junior (1-4 years experience)",
+   "Mid (5-9 years experience)",
+   "Senior (10+ years experience)"
+  ],
+  "createdAt": "2026-12-13T14:00:00.000Z",
+  "deadlineSoon": false,
+  "officeCountries": [
+   "Austria"
+  ]
+ },
+ {
+  "id": "recEXAMPLE0000117",
+  "title": "Standards Lead, Model Safety",
+  "organizations": [
+   {
+    "id": "recEXAMPLE0000118",
+    "name": "Example AI Company",
+    "link": "https://ai-company.example.com"
+   }
+  ],
+  "causeAreas": [
+   "AI safety & policy"
+  ],
+  "causeAreasBucketed": [
+   "AI safety & policy"
+  ],
+  "opportunityTypes": [
+   "Full-time"
+  ],
+  "applicationLink": "https://job-boards.greenhouse.io/example/jobs/9000000005",
+  "description": "Invented listing text.",
+  "location": "Seattle, WA",
+  "organization": [
+   "Example AI Company"
+  ],
+  "routesToImpact": [
+   "Direct high impact on an important cause"
+  ],
+  "skillSet": [
+   "AI governance understanding",
+   "Policy writing"
+  ],
+  "source": [
+   "recEXAMPLE0000199"
+  ],
+  "experience": [
+   "Senior (10+ years experience)"
+  ],
+  "createdAt": "2026-12-12T15:00:00.000Z",
+  "deadlineSoon": false,
+  "officeCountries": [
+   "USA"
+  ],
+  "salary": 210000,
+  "salaryOriginal": "$210,000 – $240,000 USD/year"
+ },
+ {
+  "id": "recEXAMPLE0000119",
+  "title": "Doctoral Policy Fellow in Arms Control",
+  "organizations": [
+   {
+    "id": "recEXAMPLE0000120",
+    "name": "Example Academy",
+    "link": "https://academy.example.org/"
+   }
+  ],
+  "causeAreas": [
+   "Nuclear security"
+  ],
+  "causeAreasBucketed": [
+   "Nuclear security"
+  ],
+  "opportunityTypes": [
+   "Fellowship"
+  ],
+  "applicationLink": "https://academy.example.org/careers/policy-fellow",
+  "applicationDeadline": "2027-02-07",
+  "description": "Invented listing text.",
+  "location": "Denver, CO",
+  "organization": [
+   "Example Academy"
+  ],
+  "routesToImpact": [
+   "Skill-building & building career capital",
+   "Testing your fit for a certain career path"
+  ],
+  "skillSet": [
+   "Policy writing",
+   "Research"
+  ],
+  "source": [
+   "recEXAMPLE0000199"
+  ],
+  "experience": [
+   "Entry-level"
+  ],
+  "createdAt": "2026-12-09T12:00:00.000Z",
+  "deadlineSoon": false,
+  "officeCountries": [
+   "USA"
+  ],
+  "education": [
+   "Doctoral degree"
+  ]
+ },
+ {
+  "id": "recEXAMPLE0000121",
+  "title": "Summer Research Fellowship, Technology Law",
+  "organizations": [
+   {
+    "id": "recEXAMPLE0000122",
+    "name": "Example Law Institute",
+    "link": "https://law-institute.example.org/"
+   }
+  ],
+  "causeAreas": [
+   "AI safety & policy"
+  ],
+  "causeAreasBucketed": [
+   "AI safety & policy"
+  ],
+  "opportunityTypes": [
+   "Fellowship"
+  ],
+  "applicationLink": "https://law-institute.example.org/srf/",
+  "applicationDeadline": "2027-02-03",
+  "description": "Invented listing text.",
+  "location": "Dublin, Ireland",
+  "organization": [
+   "Example Law Institute"
+  ],
+  "routesToImpact": [
+   "Skill-building & building career capital",
+   "Direct high impact on an important cause"
+  ],
+  "skillSet": [
+   "Policy writing",
+   "Research",
+   "Legal"
+  ],
+  "source": [
+   "recEXAMPLE0000199"
+  ],
+  "experience": [
+   "Entry-level",
+   "Junior (1-4 years experience)"
+  ],
+  "createdAt": "2026-10-28T16:00:00.000Z",
+  "deadlineSoon": false,
+  "officeCountries": [
+   "Ireland"
+  ],
+  "education": [
+   "Undergraduate degree"
+  ]
+ },
+ {
+  "id": "recEXAMPLE0000123",
+  "title": "Field Survey Assistant",
+  "organizations": [
+   {
+    "id": "recEXAMPLE0000124",
+    "name": "Example Recycling Initiative",
+    "link": "https://recycling.example.org/"
+   }
+  ],
+  "causeAreas": [
+   "Global health & development"
+  ],
+  "causeAreasBucketed": [
+   "Global health & development"
+  ],
+  "opportunityTypes": [
+   "Part-time"
+  ],
+  "applicationLink": "https://docs.google.com/document/d/EXAMPLE-doc-0002/edit",
+  "description": "Invented listing text.",
+  "location": "Lusaka ",
+  "organization": [
+   "Example Recycling Initiative"
+  ],
+  "routesToImpact": [
+   "Direct high impact on an important cause",
+   "Skill-building & building career capital"
+  ],
+  "skillSet": [
+   "Research",
+   "Communication"
+  ],
+  "source": [
+   "recEXAMPLE0000199"
+  ],
+  "experience": [
+   "Entry-level"
+  ],
+  "createdAt": "2026-07-14T09:00:00.000Z",
+  "deadlineSoon": false,
+  "officeCountries": [
+   "Zambia"
+  ]
+ },
+ {
+  "id": "recEXAMPLE0000125",
+  "title": "Mentored Alignment Fellow",
+  "organizations": [
+   {
+    "id": "recEXAMPLE0000126",
+    "name": "Example Mentorship Network",
+    "link": "https://mentorship.example.org/ "
+   }
+  ],
+  "causeAreas": [
+   "AI safety & policy"
+  ],
+  "causeAreasBucketed": [
+   "AI safety & policy"
+  ],
+  "opportunityTypes": [
+   "Fellowship"
+  ],
+  "applicationLink": "https://forms.mentorship.example.org/apply?utm_source=ea-opportunities&utm_medium=listing&utm_campaign=example-campaign",
+  "applicationDeadline": "2027-01-22",
+  "description": "Invented listing text.",
+  "location": "Remote ",
+  "organization": [
+   "Example Mentorship Network"
+  ],
+  "routesToImpact": [
+   "Skill-building & building career capital",
+   "Testing your fit for a certain career path"
+  ],
+  "skillSet": [
+   "Research",
+   "Communication"
+  ],
+  "source": [
+   "recEXAMPLE0000199"
+  ],
+  "experience": [
+   "Entry-level"
+  ],
+  "createdAt": "2026-12-12T18:00:00.000Z",
+  "deadlineSoon": false,
+  "remote": [
+   "Worldwide"
+  ]
+ }
+]

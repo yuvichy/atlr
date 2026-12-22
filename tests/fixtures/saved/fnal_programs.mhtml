@@ -1,0 +1,28 @@
+From: <Saved by Blink>
+Snapshot-Content-Location: https://internships.fnal.gov/undergraduate-programs/
+Subject: Undergraduate Programs | Internships
+Date: Fri, 18 Dec 2026 09:15:00 -0600
+MIME-Version: 1.0
+Content-Type: multipart/related;
+	type="text/html";
+	boundary="----MultipartBoundary--example0----"
+
+
+------MultipartBoundary--example0----
+Content-Type: text/css
+Content-Transfer-Encoding: quoted-printable
+Content-Location: https://internships.fnal.gov/style.css
+
+body { color: red; }
+------MultipartBoundary--example0----
+Content-Type: text/html
+Content-ID: <frame-1@mhtml.blink>
+Content-Transfer-Encoding: quoted-printable
+Content-Location: https://internships.fnal.gov/undergraduate-programs/
+
+<!DOCTYPE html><html><head><meta http-equiv=3D"Content-Type" content=3D"tex=
+t/html; charset=3DUTF-8"><title>Undergraduate Programs | Internships</title=
+></head><body><h1>Undergraduate Programs</h1><p>Example internship =E2=80=93 summer 2027=
+</p><a href=3D"https://internships.fnal.gov/example-internship/">Example internship</a><a href=3D"https://www.fnal=
+.gov/">Fermilab</a></body></html>
+------MultipartBoundary--example0------

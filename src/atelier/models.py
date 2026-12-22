@@ -464,7 +464,7 @@ class Opportunity:
     file could not be read, so nobody was hidden; unverified). None for everyone else.
     ``faculty_status`` (people only; ``atelier.appointments``): "core", "elsewhere", "adjunct",
     "emeritus", "visiting", "non_tenure_line" or "unverified"; non-core people carry a short
-    ``faculty_note`` ("primary appointment elsewhere: Westbrook University"), as do core
+    ``faculty_note`` ("primary appointment elsewhere: Example State University"), as do core
     joint appointees ("Argonne joint appointment"). The site pins non-core people in a
     separate group at the bottom. ``status_note`` is the reason for the status in a few words
     ("profile page gone; lab now at Rice"; people-audit contract).

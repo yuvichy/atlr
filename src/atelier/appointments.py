@@ -12,7 +12,7 @@ Values (``STATUSES``), decided from data only, first match wins:
 * "unverified": found only through OpenAlex and passed only its affiliation test, or kept for
   the user's tracking (``faculty_check`` "affiliation", "tracked" or "kept");
 * "elsewhere": the profile summary names another institution as the primary academic home
-  ("his main academic home is Westbrook University"), or every directory the person
+  ("his main academic home is Example State University"), or every directory the person
   is on is an outside one (``FacultyStatus.outside_directories``, e.g. TTIC-only). The place
   counts only when it matches ``FacultyStatus.other_institutions``: a UChicago unit ("the
   Department of Ecology and Evolution", "Chicago Booth", "Pritzker School of Molecular
@@ -34,7 +34,7 @@ Values (``STATUSES``), decided from data only, first match wins:
   title "Assistant Professor" next to a page title "Lecturer");
 * "moved" (also): the profile summary or one-liner names a current place at another
   institution right after the verb ("has moved to Westbrook University", "has joined Example
-  University", "is now a professor at ...", "is now based in ... at the Helmholtz
+  University", "is now a professor at ...", "is now based in ... at the Example
   Institute", "joined Westbrook University ... in July 2026" with a recent year; never "has joined
   forces with Harvard researchers"). For someone on a UChicago faculty roster only "has
   moved to" counts; any other claim leaves them core with the note "check: profile says

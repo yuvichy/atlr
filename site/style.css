@@ -973,7 +973,7 @@ mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2
 .kit-view { max-width: 980px; margin: 0 auto; padding-top: 8px; }
 /* the kit view's own bits (the list itself is the shared grid) */
 .td-date { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; display: flex; flex-direction: column; }
-.td-time { font-size: 11.5px; }
+.td-time { font-size: 12px; } /* Rule 8: no text under 12px (P12 QA; was 11.5px) */
 .td-left { font-size: 13px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 .td-check { width: 18px; height: 18px; padding: 0; border: 1.5px solid var(--ink-2); border-radius: 3px;
   background: none; color: var(--ink); font: 13px/1 var(--sans); cursor: pointer; display: grid;
@@ -1050,6 +1050,8 @@ tr.sel td.check:not(.on)::after { content: "\2713"; color: var(--faint); }
    "hover for more" underline); the band explains it once, the details panel in words */
 .unc::before { content: "~"; display: inline-block; width: 1ch; margin-left: -1ch; color: var(--ink-3); }
 .todo-row td.date, .todo-row td.left { color: var(--ink-2); }
+/* P12 QA: a missed row is quiet across, its date as well as its title */
+.todo-row.is-grey td.date, .todo-row.is-grey td.left { color: var(--ink-3); }
 /* v18 QA: on To do the date column follows the wide title cell, so the hung "~" touched the
    focused title's fill; 16px of left padding (header included) keeps 8px clear. */
 #panel-todo .grid td.date, #panel-todo .grid th.h-date { padding-left: 16px; }

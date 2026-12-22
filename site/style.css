@@ -244,6 +244,9 @@ html.in-mac-app .side-head { padding-top: 34px; }
 /* v17: the tab row of People and To do, the page's title there (the toolbar's title steps aside).
    The tab you are on is ink with a 2px ink underline; the others ink-3 (5.7:1). Nothing on hover. */
 .subtabs { display: flex; align-items: stretch; gap: 0 22px; height: 34px; border-bottom: 1px solid var(--rule-soft); }
+/* P6 QA: the tabs sit in a list of their own (a tablist holds only tabs); it lays them out as the
+   row did and never shrinks, so the right-hand group beside it gives way first */
+.subtab-list { display: flex; align-items: stretch; gap: 0 22px; flex: 0 0 auto; }
 .subtab { display: inline-flex; align-items: center; gap: 1ch; padding: 0 2px; border: 0; background: none; color: var(--ink-3); cursor: pointer; white-space: nowrap; box-shadow: inset 0 -2px 0 transparent; }
 .subtab.active { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
 .subtab-n { font-size: 12px; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
@@ -252,10 +255,12 @@ html.in-mac-app .side-head { padding-top: 34px; }
 .top { padding: 0 16px; border-bottom: 1px solid var(--rule); flex: 0 0 auto; }
 /* P6 (DESIGN.md 38): the header never scrolls. A long "not saved" note gives way with "…" (never
    below "! not saved"; the whole note is its aria-description) before ⋯ could leave the screen;
-   the rest of the right-hand group keeps its width. */
+   the rest of the right-hand group keeps its width. QA: nowrap on the group itself, since on a
+   page with tabs it sits in .subtabs, which (unlike .toolbar) does not set it; without it the note
+   wrapped to three lines, above the screen and over the toolbar, instead of ending in "…". */
 .disk-note { color: var(--red); flex: 0 1 auto; min-width: 11ch; overflow: hidden; text-overflow: ellipsis; }
 .toolbar { display: flex; align-items: center; gap: 0 24px; height: 40px; white-space: nowrap; min-width: 0; }
-.bar-right { margin-left: auto; display: inline-flex; align-items: center; gap: 2ch; flex: 0 1 auto; min-width: 0; }
+.bar-right { margin-left: auto; display: inline-flex; align-items: center; gap: 2ch; flex: 0 1 auto; min-width: 0; white-space: nowrap; }
 .bar-right > :not(.disk-note) { flex: 0 0 auto; }
 /* v19 QA: To do and Applications have no toolbar row: its one control ("⋯") ends the tab row and
    the row folds to nothing (the sr-only title stays in it for screen readers) */

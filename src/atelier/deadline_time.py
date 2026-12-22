@@ -37,7 +37,8 @@ evidence" note) the same way, one sentence at a time: a sentence counts only whe
 deadline's own date (in the deadline's year, when it states one), every time it states is nearer
 that date than any other, it does not cite a listing or job board (a hub's time may be
 another program's, or the hub's guess), and it is not about an opening or an info session
-unless it names the deadline too. Each text is read up to ``TEXT_CAP`` characters.
+unless it names the deadline too (a sentence that names a session or an event and no close at
+all is the session's). Each text is read up to ``TEXT_CAP`` characters.
 """
 
 import re
@@ -121,7 +122,7 @@ _DATES = re.compile(
 )
 _PLACE = re.compile(r"\b[A-Z][a-z]+,\s*$")  # "Hartford, " before CT or MT
 _OPENING = re.compile(
-    r"\b(?:opens?|opening|begins?|starts?|starting|webinar|info(?:rmation)?\s+session|event)\b",
+    r"\b(?:opens?|opening|begins?|starts?|starting|webinars?|info(?:rmation)?\s+sessions?|office\s+hours|events?)\b",
     re.IGNORECASE,
 )
 # a date, with no groups (for lookaheads)
@@ -131,24 +132,55 @@ _A_DATE = (
 )
 # words that state the close: a time in a sentence with an opening or session word counts only
 # when one of these comes before it with no opening word between ("Applications open December 1
-# and close January 6 at 5 PM"). "Until" and "through" count only before a date ("through
-# Zoom", "runs until 4 PM" close nothing); "submitted", "received" and "accepted" only of an
-# application ("Applications must be received by", not "those who submitted drafts")
+# and close January 6 at 5 PM"). "Submitted", "received" and "accepted" count only of an
+# application ("Applications must be received by", not "those who submitted drafts"); "end"
+# not of "end of day"
 _CLOSING = re.compile(
-    r"\b(?:due|deadlines?|clos(?:e[sd]?|ing)|no\s+later\s+than|submit|apply\s+(?:\w+\s+)?by"
-    rf"|(?:until|till|through|thru)(?=\s+{_A_DATE})"
+    r"\b(?:due|deadlines?|no\s+later\s+than|submit|apply\s+(?:\w+\s+)?by"
+    r"|clos(?:e[sd]?|ing)(?!\s+(?:ceremon|reception|remarks|celebration|session|event))"
+    r"|end(?:s|ing)?(?!\s+of\b)|shut(?:s|ting)?|last\s+day|cut-?offs?"
     r"|(?:must|should|will|needs?\s+to)\s+be\s+(?:submitted|received|in)"
     r"|(?:applications?|submissions?|materials|nominations?|proposals?|forms?)\s+"
     r"(?:(?:are|is|will\s+be|must\s+be|should\s+be)\s+)?(?:submitted|received|accepted))\b",
     re.IGNORECASE,
 )
-# a date range ("Applications open November 1 to January 6 at 5 PM"): after "open" it closes on
-# its second date
-_RANGE = re.compile(
-    rf"{_A_DATE},?\s*(?:to|through|thru|until|till|[-\u2013\u2014])\s*(?={_A_DATE})",
+# "until" and "through" close only before a date or a time ("through Zoom" closes nothing), and
+# only when their own clause is not a session's ("Info sessions run through January 6 at 3 PM",
+# "Event registration is open until January 6 at noon")
+_UNTIL = re.compile(
+    rf"\b(?:until|till|through|thru)(?=\s+(?:{_A_DATE}|\d{{1,2}}(?::\d\d)?\s*[ap]\.?\s?m\b"
+    r"|\d{1,2}:\d\d|noon|midnight))",
     re.IGNORECASE,
 )
-_OPEN_WORD = re.compile(r"open", re.IGNORECASE)
+# a session, an event or a registration for one: its own until, range or time is no deadline's
+_SESSION = re.compile(
+    r"\b(?:webinars?|sessions?|events?|workshops?|office\s+hours|series|seminars?|lectures?"
+    r"|classes|meetings?|orientations?|registration|open\s+house|ceremon(?:y|ies))\b",
+    re.IGNORECASE,
+)
+_APPLICATION = re.compile(
+    r"\b(?:applications?|apply|submissions?|nominations?|proposals?|portal|materials)\b",
+    re.IGNORECASE,
+)
+_CLAUSE_END = re.compile(r"[,;:()\u2013\u2014]|\.\s")
+# a program, cohort or session that starts on a date: its start is not the application's
+# opening ("Deadline for the cohort starting in June: January 6, 5 PM"); an info session's is
+_PROGRAM_START = re.compile(
+    r"(?<!info\s)(?<!information\s)\b(?:programs?|programmes?|cohorts?|sessions?|internships?"
+    r"|courses?|classes|terms?|semesters?|students?|projects?|fellowships?|positions?"
+    r"|placements?|residenc(?:y|ies))\s+(?:(?:that|which|who)\s+)?"
+    r"(?:starts?|starting|begins?|beginning)\s+(?:(?:in|on|from)\s+)?"
+    rf"(?=(?:{_A_DATE}|(?:{_MON})\b|(?:spring|summer|fall|autumn|winter)\b|\d{{4}}\b))",
+    re.IGNORECASE,
+)
+# a date range ("Applications open November 1 to January 6 at 5 PM", "open between December 1
+# and January 6"): after "open" (not "open to") it closes on its second date
+_RANGE = re.compile(
+    rf"(?:between\s+{_A_DATE},?\s+and|{_A_DATE},?\s*(?:to|through|thru|until|till|[-\u2013\u2014]))"
+    rf"\s*(?={_A_DATE})",
+    re.IGNORECASE,
+)
+_OPEN_WORD = re.compile(r"open(?!\s+to\b)", re.IGNORECASE)
 _OPEN_UNTIL = re.compile(r"\bopen(?=\s+(?:until|till|through|thru)\b)", re.IGNORECASE)
 _BARE_AOE = re.compile(r"\bAoE\b|\b(?i:anywhere\s+on\s+earth)\b")
 _AOE_RULE = re.compile(
@@ -388,27 +420,63 @@ def _aoe_rule(page: Sequence[str]) -> str | None:
     return None
 
 
+def _blank(text: str, pattern: re.Pattern[str]) -> str:
+    """``text`` with ``pattern``'s matches blanked out (positions kept)."""
+    return pattern.sub(lambda m: " " * len(m.group(0)), text)
+
+
+def _sessions_clause(text: str, at: int) -> bool:
+    """Whether the clause that ends at ``at`` names a session (``_SESSION``) and no application:
+    its until, range or time is the session's ("Info sessions run through January 6")."""
+    cuts = [m.end() for m in _CLAUSE_END.finditer(text, 0, at)]
+    clause = text[cuts[-1] if cuts else 0 : at]
+    return bool(_SESSION.search(clause)) and not _APPLICATION.search(clause)
+
+
+def _after_another_date(text: str, at: int, opening: tuple[int, int]) -> bool:
+    """Whether the clock time at ``at`` follows a date of its own ("... January 6 at 5 PM"), with
+    another date between it and the opening word at ``opening`` ("Applications open
+    December 1, final call January 6 at 5 PM") and no session word before it: the time is the
+    later date's, not the opening's."""
+    dates = [m.span() for m in _DATES.finditer(text, opening[1], at)]
+    if len(dates) < 2:
+        return False
+    last = dates[-1][1]
+    return (
+        at - last <= NEAR
+        and not re.search(r"[;.]", text[last:at])
+        and not _SESSION.search(text, 0, at)
+    )
+
+
 def _opening_time(sentence: str) -> bool:
     """Whether ``sentence`` names an opening or a session (``_OPENING``) and a clock time in it
-    may be that one's: no closing word (``_CLOSING``) comes before the time with no opening word
-    between ("Info session January 6 at 3 PM ET, applications due January 6"); with no time,
-    whether no closing word is in it at all. Linear in the sentence (bar a log factor)."""
-    text = _OPEN_UNTIL.sub("    ", sentence)
+    may be that one's: no closing word (``_CLOSING``, a non-session until or through, a range
+    after "open") comes before the time with no opening word between ("Info session January 6
+    at 3 PM ET, applications due January 6"), and the time does not follow a later date of its
+    own; with no time, whether no closing word is in it at all. A program's or cohort's start
+    ("for the cohort starting in June") is no opening. Linear in the sentence (bar a log
+    factor)."""
+    text = _blank(_blank(sentence, _OPEN_UNTIL), _PROGRAM_START)
     opens = [(o.start(), o.end()) for o in _OPENING.finditer(text)]
     if not opens:
         return False
     times = [t.start() for t in _TIME.finditer(_blank_zones(text))]
     ends = [c.end() for c in _CLOSING.finditer(text)]
+    ends += [u.end() for u in _UNTIL.finditer(text) if not _sessions_clause(text, u.start())]
     starts = [a for a, _b in opens]
     for r in _RANGE.finditer(text):
         k = bisect_right(starts, r.start()) - 1  # the last opening word before the range
-        if k >= 0 and _OPEN_WORD.match(text, starts[k]):
+        if k >= 0 and _OPEN_WORD.match(text, starts[k]) and not _sessions_clause(text, starts[k]):
             ends.append(r.end())
     ends.sort()
     if not times:  # "Applications open January 6 (AoE)": a bare AoE is the opening's
         return not ends
     for at in times:
         k = bisect_right(ends, at) - 1  # the last closing word before the time
+        last_open = bisect_right(starts, at) - 1  # the last opening word before the time
+        if last_open >= 0 and _after_another_date(text, at, opens[last_open]):
+            continue
         if k < 0:
             return True
         j = bisect_left(opens, (ends[k], 0))  # the first opening word after it
@@ -504,17 +572,27 @@ def _is_day(day: date, sentence: str, m: re.Match[str]) -> bool:
     return int(year["y"]) == day.year if year["y"] else int(year["yy"]) == day.year % 100
 
 
+# a time's own date after it: "5 PM ET on January 6", "11:59 PM, Tuesday, January 6"
+_ON_DATE = re.compile(r"\s*,?\s*(?:on\s+)?(?:[A-Z][a-z]+day,?\s+)?")
+
+
 def _of_day(day: date, sentence: str) -> bool:
     """Whether ``sentence`` names ``day`` and every clock time in it is nearer a mention of
-    ``day`` than a mention of any other date."""
+    ``day`` than a mention of any other date (a date right after the time, "5 PM ET on
+    January 6", is nearest)."""
     past = _PAST_CYCLE.search(sentence)
     if past and (past["y"] is None or int(past["y"]) < day.year):
         return False
     dates = [(m, _is_day(day, sentence, m)) for m in _DATES.finditer(sentence)]
     if not any(ok for _m, ok in dates):
         return False
-    for t in _TIME.finditer(_blank_zones(sentence)):
-        gaps = [(max(t.start() - m.end(), m.start() - t.end(), 0), ok) for m, ok in dates]
+    blanked = _blank_zones(sentence)
+    for t in _TIME.finditer(blanked):
+        gaps = [
+            (0 if _ON_DATE.fullmatch(blanked, t.end(), m.start()) else gap, ok)
+            for m, ok in dates
+            for gap in [max(t.start() - m.end(), m.start() - t.end(), 0)]
+        ]
         if not min(gaps, key=lambda g: g[0])[1]:
             return False
     return True
@@ -534,6 +612,8 @@ def text_deadline_time(day: date, texts: Iterable[str | None]) -> DeadlineTime |
                 continue
             if _opening_time(sentence):
                 continue  # "Applications open January 6 at 9am ET", an info session's time
+            if _SESSION.search(sentence) and not _CLOSING.search(sentence):
+                continue  # "with a closing ceremony January 6 at 3 PM ET"
             if time_in_sentence(sentence) is None and not _aoe_by_date(day, sentence):
                 continue
             found = read_deadline_time(day, sentence)

@@ -158,11 +158,15 @@ def ats_hosts(item: Opportunity) -> set[str]:
     return {h for h in hosts if any(h == s or h.endswith(f".{s}") for s in ATS_HOSTS)}
 
 
-# Query keys an applicant-tracking link adds to say where the click came from.
+# Query keys an applicant-tracking link adds to say where the click came from (Workday's
+# ``shared_id`` marks a share link).
 _ATS_REFERRAL = re.compile(
-    r"^(?:utm_\w+|src|source|gh_src|gh_jid_src|lever-source|lever-origin|ref|ref_src|trk)$",
+    r"^(?:utm_\w+|src|source|gh_src|gh_jid_src|lever-source|lever-origin|ref|ref_src|trk"
+    r"|shared_id)$",
     re.IGNORECASE,
 )
+# Hosts that serve one applicant-tracking board under two names.
+_ATS_HOST_ALIASES = {"boards.greenhouse.io": "job-boards.greenhouse.io"}
 # Path ends that lead to a posting's own application form.
 _ATS_FORM = re.compile(r"(?:/apply|/application|/applications)+$", re.IGNORECASE)
 
@@ -170,15 +174,22 @@ _ATS_FORM = re.compile(r"(?:/apply|/application|/applications)+$", re.IGNORECASE
 def ats_postings(item: Opportunity) -> set[str]:
     """The item's applicant-tracking postings (``ATS_HOSTS``), each as host, path and the
     meaningful query: "acme.rippling-ats.com/job/123" for ".../job/123/apply?src=li", so URL
-    variants of one posting match and postings with other ids do not."""
+    variants of one posting match and postings with other ids do not. A Greenhouse ``gh_jid``
+    that repeats the id the path ends with says nothing more and is dropped."""
     out: set[str] = set()
     for url in item.source_urls:
         parts = urlsplit(url.strip())
         host = (parts.hostname or "").lower().removeprefix("www.")
         if not any(host == s or host.endswith(f".{s}") for s in ATS_HOSTS):
             continue
+        host = _ATS_HOST_ALIASES.get(host, host)
         path = _ATS_FORM.sub("", parts.path.rstrip("/"))
-        query = sorted((k, v) for k, v in parse_qsl(parts.query) if not _ATS_REFERRAL.match(k))
+        last = path.rsplit("/", 1)[-1]
+        query = sorted(
+            (k, v)
+            for k, v in parse_qsl(parts.query)
+            if not _ATS_REFERRAL.match(k) and not (k.lower() == "gh_jid" and v == last)
+        )
         out.add(host + path + (f"?{urlencode(query)}" if query else ""))
     return out
 

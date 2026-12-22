@@ -11,6 +11,9 @@ spreads to the program), plus ``fold_hackathons``: one hackathon listed by MLH a
 under the very same title, dated at most ``HACKATHON_DAYS`` apart (start vs submission end),
 by organisers that may be one (the listers' own names are not organisers). Labs are never
 touched (``people_dedupe`` owns them).
+Copies whose stated date has passed (or that are already past) fold only among themselves:
+an old cycle's passed date must never replace an open, rolling or undated program's state and
+mark it past.
 Last, ids of live items are dropped from every other item's former and merged ids
 (``drop_live_aliases``).
 """
@@ -20,7 +23,7 @@ from dataclasses import replace
 from datetime import date
 
 from atelier.dedupe import fold_cycles, fold_into_catalogue
-from atelier.models import Opportunity, OppType, Status
+from atelier.models import DeadlineKind, Opportunity, OppType, Status
 from atelier.normalize import (
     _different_institutions,
     _institution,
@@ -97,6 +100,25 @@ def drop_live_aliases(items: list[Opportunity]) -> list[Opportunity]:
     ]
 
 
+def _passed(item: Opportunity, today: date) -> bool:
+    """Whether the item is past, or its stated (not placeholder) date has gone by."""
+    return item.status is Status.PAST or (
+        item.deadline_kind is not DeadlineKind.PLACEHOLDER
+        and item.deadline is not None
+        and item.deadline < today
+    )
+
+
+def _fold(items: list[Opportunity], *, today: date, listing: tuple[str, ...]) -> list[Opportunity]:
+    if not items:
+        return []
+    folded = merge_duplicates(items, listing_urls=listing, today=today)
+    folded, _ = fold_into_catalogue(folded, today=today, listing_urls=listing)
+    folded, _ = fold_cycles(folded, today=today)
+    folded, _ = fold_programs(folded, today=today)
+    return fold_hackathons(folded, today=today)
+
+
 def fold_repeats(
     items: list[Opportunity], *, today: date, listing_urls: Iterable[str] = ()
 ) -> list[Opportunity]:
@@ -105,11 +127,9 @@ def fold_repeats(
     as is when nothing folds."""
     listing = tuple(listing_urls)
     pool = [i for i in items if i.type is not OppType.LAB and i.status is not Status.DISMISSED]
-    folded = merge_duplicates(pool, listing_urls=listing, today=today)
-    folded, _ = fold_into_catalogue(folded, today=today, listing_urls=listing)
-    folded, _ = fold_cycles(folded, today=today)
-    folded, _ = fold_programs(folded, today=today)
-    folded = fold_hackathons(folded, today=today)
+    live = [i for i in pool if not _passed(i, today)]
+    passed = [i for i in pool if _passed(i, today)]
+    folded = _fold(live, today=today, listing=listing) + _fold(passed, today=today, listing=listing)
     if len(folded) == len(pool):
         return drop_live_aliases(items)
     # An item's own id outranks every id it lists: a live item that an old, later split merge

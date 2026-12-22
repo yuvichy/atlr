@@ -1,0 +1,172 @@
+{
+ "meta": {
+  "count": 1873,
+  "next_cursor": "CURSOR_PAGE_2"
+ },
+ "results": [
+  {
+   "id": "https://openalex.org/W0000000101",
+   "display_name": "Example study 101",
+   "publication_date": "2025-05-12",
+   "authorships": [
+    {
+     "author": {
+      "id": "https://openalex.org/A0000000102",
+      "display_name": "Pell Outsider"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000101",
+       "display_name": "Example University A"
+      }
+     ]
+    },
+    {
+     "author": {
+      "id": "https://openalex.org/A0000000103",
+      "display_name": "Ione R. Placeholder"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000102",
+       "display_name": "Example National Laboratory"
+      },
+      {
+       "id": "https://openalex.org/I40347166",
+       "display_name": "University of Chicago"
+      }
+     ]
+    },
+    {
+     "author": {
+      "id": "https://openalex.org/A0000000104",
+      "display_name": "Tam Outsider"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000101",
+       "display_name": "Example University A"
+      },
+      {
+       "id": "https://openalex.org/I9000000103",
+       "display_name": "Example University B"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "https://openalex.org/W0000000105",
+   "display_name": "Example study 105",
+   "publication_date": "2025-05-09",
+   "authorships": [
+    {
+     "author": {
+      "id": "https://openalex.org/A0000000106",
+      "display_name": "Bram Specimen"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I4390039251",
+       "display_name": "University of Chicago Medicine Comprehensive Cancer Center"
+      }
+     ]
+    },
+    {
+     "author": {
+      "id": "https://openalex.org/A0000000107",
+      "display_name": "Livo Fixture"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I4210087865",
+       "display_name": "University of Chicago Medicine"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "https://openalex.org/W0000000108",
+   "display_name": "Example study 108",
+   "publication_date": "2025-04-30",
+   "authorships": [
+    {
+     "author": {
+      "id": "https://openalex.org/A0000000109",
+      "display_name": "Cass Outsider"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000104",
+       "display_name": "Example Institute C"
+      }
+     ]
+    },
+    {
+     "author": {
+      "id": "https://openalex.org/A0000000110",
+      "display_name": "Wrenna Testcase"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I40347166",
+       "display_name": "University of Chicago"
+      }
+     ]
+    },
+    {
+     "author": {
+      "id": "https://openalex.org/A0000000111",
+      "display_name": "Odile Sample-Fixture"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I40347166",
+       "display_name": "University of Chicago"
+      },
+      {
+       "id": "https://openalex.org/I9000000105",
+       "display_name": "Example Institute D"
+      }
+     ]
+    }
+   ]
+  },
+  {
+   "id": "https://openalex.org/W0000000112",
+   "display_name": "Example study 112",
+   "publication_date": "2025-04-22",
+   "authorships": [
+    {
+     "author": {
+      "id": "https://openalex.org/A0000000113",
+      "display_name": "Rue Outsider"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000106",
+       "display_name": "Example Institute E"
+      },
+      {
+       "id": "https://openalex.org/I9000000107",
+       "display_name": "Example Observatory F"
+      }
+     ]
+    },
+    {
+     "author": {
+      "id": "https://openalex.org/A0000000114",
+      "display_name": "Sev Outsider"
+     },
+     "institutions": [
+      {
+       "id": "https://openalex.org/I9000000108",
+       "display_name": "Example Institute G"
+      }
+     ]
+    }
+   ]
+  }
+ ]
+}

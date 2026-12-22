@@ -95,6 +95,10 @@ def _item_json(item: Opportunity) -> dict[str, Any]:
         profile["lab_url"] = None
     if isinstance(profile, dict) and profile.get("stub"):
         profile["checked"] = None  # a stub was never checked: no date to show
+    if isinstance(profile, dict):
+        # an uncited AI claim that someone left UChicago stays in state and the review queue;
+        # the public page only learns that the profile needs a look
+        profile["needs_review"] = bool(profile.pop("departure_claim", None))
     out["extras"] = extras_json(item.extras)
     out["link_status"] = dict(item.link_status)
     out["lab_url"] = lab_url(item)
@@ -283,7 +287,8 @@ def write_site(
 
     All items are written, whatever their status (active, past, dismissed), stale or maybe;
     the UI decides where each one appears. Each item carries its ``departments`` and deep
-    ``profile`` (or null; a ``stub`` profile has ``checked`` null) and its ``extras`` (prestige,
+    ``profile`` (or null; a ``stub`` profile has ``checked`` null; ``needs_review`` replaces
+    an uncited ``departure_claim``, which is never published) and its ``extras`` (prestige,
     grants, connections, digest, freshness; or null, see ``extras_json``) and its ``link_status`` (``{url: status}`` for links the link check
     found broken, wrong-landing or bot-blocked, or "unverified (found by search)" for a lab
     link found only by web search; ``{}`` otherwise), its derived ``lab_url`` (``lab_url``),

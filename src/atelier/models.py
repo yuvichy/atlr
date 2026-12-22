@@ -193,7 +193,8 @@ class LabProfile:
     kept as None with its key (the site then shows no line).
     ``stub`` marks a placeholder profile made only to hold a one-liner written from recent
     paper titles (no AI profile yet: the profiler treats it as due). ``quote_year`` is the
-    latest year written in ``undergrad_quote`` (None: no year). ``departure_claim`` holds the
+    latest year that dates ``undergrad_quote`` ("updated 2025", "summer 2026", "2024-25";
+    None: no such year). ``departure_claim`` holds the
     summary sentences that said the person left UChicago without citing a source: they are
     taken out of ``summary`` and kept here for the status check and for review."""
 
@@ -322,6 +323,46 @@ class Enrichment:
     works_24mo: int | None = None
     recent_works_dated: tuple[DatedWork, ...] = ()
     large_collab: bool = False
+
+
+MAX_DATED_WORKS = 5
+
+
+def _newer_grant(a: Grant, b: Grant) -> Grant:
+    return b if (b.fiscal_year or 0, b.end) > (a.fiscal_year or 0, a.end) else a
+
+
+def merge_extras(a: Enrichment | None, b: Enrichment | None) -> Enrichment | None:
+    """Two copies' enrichment as one, for merges of the same person (people audit: an
+    OpenAlex copy and a directory or RePORTER copy must not lose each other's freshness or
+    grants). Field-wise: the newest ``last_work_date`` and ``last_work_year``, the larger
+    ``works_24mo``, ``recent_works_dated`` united by title (each at its newest date, newest
+    first, at most ``MAX_DATED_WORKS``), ``grants`` united by (source, title) keeping the
+    latest fiscal year, ``grants_checked``/``large_collab`` if either. Every other field is
+    ``a``'s. Either side None gives the other unchanged."""
+    if a is None or b is None:
+        return a if b is None else b
+    dated: dict[str, date] = {}
+    for w in (*a.recent_works_dated, *b.recent_works_dated):
+        dated[w.title] = max(w.date, dated.get(w.title, w.date))
+    works = sorted(dated.items(), key=lambda tw: tw[1], reverse=True)[:MAX_DATED_WORKS]
+    grants: dict[tuple[str, str], Grant] = {}
+    for g in (*a.grants, *b.grants):
+        key = (g.source, g.title)
+        grants[key] = _newer_grant(grants[key], g) if key in grants else g
+    days = [d for d in (a.last_work_date, b.last_work_date) if d is not None]
+    years = [y for y in (a.last_work_year, b.last_work_year) if y is not None]
+    counts = [n for n in (a.works_24mo, b.works_24mo) if n is not None]
+    return replace(
+        a,
+        last_work_date=max(days, default=None),
+        last_work_year=max(years, default=None),
+        works_24mo=max(counts, default=None),
+        recent_works_dated=tuple(DatedWork(t, d) for t, d in works),
+        grants=tuple(grants.values()),
+        grants_checked=a.grants_checked or b.grants_checked,
+        large_collab=a.large_collab or b.large_collab,
+    )
 
 
 # Where a lab link came from (``Contacts.lab_status``): printed on the person's own profile

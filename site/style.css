@@ -406,10 +406,16 @@ td.num, th.h-left, th.h-starred { font-variant-numeric: tabular-nums; }
 td.left, th.h-left, td.starred, th.h-starred { text-align: right; }
 td.date .dim, td.date.dim { color: var(--ink-3); }
 td.who .sep, td.program .sep { color: var(--faint); }
-/* an item cell that carries the words of a column left out for being nearly empty: the title gives way, the words stay */
+/* an item cell that carries the words of columns left out for being nearly empty (P4): title, then
+   the stage whole, then the rest. The rest starts from nothing (basis 0) and takes only what the
+   title leaves, so it gives way first, all of it, before the title loses a letter. */
 .grid td.program .pcell { display: flex; min-width: 0; }
-.grid td.program .pt { flex: 0 100 auto; min-width: 14ch; overflow: hidden; text-overflow: ellipsis; }
-.grid td.program .pw { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.grid td.program .pt { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.grid td.program .ps { flex: none; }
+.grid td.program .pw { flex: 1 1 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* a flex item drops its leading space: the " · " between the parts keeps both of its spaces, and
+   is set like the why's own " · " (sans), so every item cell spaces its parts alike */
+.grid td.program .pcell .sep { white-space: pre; font-family: var(--sans); font-size: 13.5px; }
 td.who .tag.dim { color: var(--ink-3); }
 .cycle-value { color: var(--ink); }
 .cycle-when { color: var(--ink-3); }

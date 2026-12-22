@@ -478,7 +478,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
    the foot rule, no ring. The More line names what it holds, so it wraps on real data; its fill
    sits on "▸ More" only (app.js .d-more-t), the way a Status row fills its title, not a band. */
 .detail :is(a[href], button):focus-visible, .d-more > summary:focus-visible > .d-more-t { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); }
-.d-more > summary:focus-visible { outline: none; }
+.d-more > summary:focus-visible { outline: none; box-shadow: none; }
 .d-more-t { padding: 2px 6px; margin: -2px -6px; }
 .d-more > summary::-webkit-details-marker { display: none; }
 .d-more-t::before { content: "▸ "; color: var(--ink-3); }

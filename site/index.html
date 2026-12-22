@@ -35,6 +35,7 @@
       <button id="unreadable-export" class="plain tb warn" type="button" hidden>export unreadable</button>
       <button id="retry-sync" class="plain tb warn" type="button" hidden>retry server</button>
       <button id="start-fresh" class="plain tb warn" type="button" hidden>start fresh</button>
+      <span id="tb-count" class="tb-count" role="status" hidden></span>
       <button id="more" class="menu-btn tb more" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="More: export, import, add entry, appearance">⋯</button>
       <button id="export" type="button" hidden>export</button>
       <button id="import" type="button" hidden>import</button>
@@ -128,7 +129,8 @@
       <div><dt>l</dt><dd>best effort: open the row's link (the cell's, else lab, else faculty page) from any cell. Usually a background tab, but the browser decides.</dd></div>
       <div><dt>o</dt><dd>sort by the column the cursor is in; again reverses. Clicking a header does the same.</dd></div>
       <div><dt>u</dt><dd>People, Starred, Email list: show or hide the one-line undergrads key (the short codes in the undergrads column: welcomes, has, had, not taking, not mentioned, blank = page not read); remembered</dd></div>
-      <div><dt>p</dt><dd>starred rows first (on) or sorted with the rest (off)</dd></div>
+      <div><dt>p · g</dt><dd>starred first (on) · g labs first, in People</dd></div>
+      <div><dt>↑↓ · j k</dt><dd>in the details: ↑↓ its links and buttons · j k next row</dd></div>
       <div><dt>e · [ ]</dt><dd>People, Starred: e makes or edits a smart filter · [ ] step · Esc clears</dd></div>
       <div><dt>1–5 , { }</dt><dd>pages: 1 People · 2 To do · 3 Opportunities · 4 Status · 5 You · , Settings (⌘ in the app) · { } a page's tabs: Starred, Email list; Applications · Done is To do's last section</dd></div>
       <div><dt>To do (2)</dt><dd>next 7 days on top, then by when · x done · ⏎ opens a kit · f form · c copies a kit · h hide done · in a kit ↑↓ · c section · C all · d deadline · ← back</dd></div>
@@ -138,7 +140,7 @@
       <div><dt>j k</dt><dd>on Status: j ↓ next section, k ↑ previous; the rail on the left marks where you are · c copies the path on the row</dd></div>
       <div><dt>s</dt><dd>advance the status (people: interested → emailed → replied; programs: planning → applied → interview → decision); in Opportunities and Applications, applications move not started → working → submitted → result and professors drafted → sent → replied; the panel sets any stage directly</dd></div>
       <div><dt>t y c f</dt><dd>in Opportunities: t lists talks on your focus · y first-years only · c marks a chosen row done (again brings it back) · f opens the application's real form in a background tab</dd></div>
-      <div><dt>n · d · r</dt><dd>write a note · rate the row 0–3 · not doing, on any row and in Due soon (it folds into Not doing at the foot of its page; on To do it is skipped)</dd></div>
+      <div><dt>n · r · d</dt><dd>write a note · rate the row 1–5 · not doing, on any row and in Due soon (it folds into Not doing at the foot of its page; on To do it is skipped)</dd></div>
       <div><dt>↩</dt><dd>a follow-up is due: you emailed and have no reply yet. The strip's “↩ N follow-ups due” lists them; the panel moves the date or turns it off</dd></div>
       <div><dt>Status</dt><dd>People: blank → interested → emailed → replied. Programs: blank → planning → applied → interview → decision. Each change is dated.</dd></div>
       <div><dt>/</dt><dd>search the view · ⌘↵ by meaning</dd></div>

@@ -38,7 +38,7 @@
   --shadow-2: rgba(40, 36, 30, 0.12); /* under a dialog */
   --row-h: 32px;
   --ring: var(--ink-2); /* the keyboard focus ring: 8.9:1 on white, 7.0 on the cell fill; dark 9.5 / 7.2 */
-  --side-w: 184px;     /*  the page sidebar (v8c) */
+  --side-w: 224px;     /*  the page sidebar (v8c; P7, DESIGN.md 39: 184 → 224 so Due soon reads) */
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --sans: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
 }
@@ -209,18 +209,23 @@ html.in-mac-app .side-head { padding-top: 34px; }
   display: flex; align-items: center; gap: 1ch; width: 100%; height: 26px; padding: 0 10px 0 14px;
   border: 0; background: none; cursor: pointer; font-size: 12px; text-align: left; white-space: nowrap;
 }
-/* v19: a long title takes a second line before its ellipsis (26px one line, 42px two); app.js
-   adds rows while they fit, so the column still shows only whole rows */
-.due-row { height: auto; min-height: 26px; align-items: flex-start; padding-top: 5px; padding-bottom: 5px; line-height: 16px; white-space: normal; }
+/* v19: a long title wraps before its ellipsis, and app.js adds rows while they fit, so the
+   column still shows only whole rows. P7 (DESIGN.md 39): the title is 13px, the page names' size,
+   on a 17px line (27px one line, 44px two, 61px three), and wraps up to three lines (about 20
+   characters a line in 224px: two lines still cut 4 or 5 of the week's real titles); the 12px
+   when sits on its first baseline. */
+.due-row { height: auto; min-height: 26px; align-items: baseline; padding-top: 5px; padding-bottom: 5px; line-height: 16px; white-space: normal; }
 .due-row { color: var(--ink-2); }
-.due-more { color: var(--ink-3); }
+.due-more { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
 .due-when { flex: 0 0 5ch; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .due-when.urgent { color: var(--red); }
-.due-title { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
+.due-title { flex: 1 1 auto; min-width: 0; font-size: 13px; line-height: 17px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
 .due-row:focus-visible, .due-more:focus-visible { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); color: var(--ink); }
 /* v18 QA: the "Closing this week" label under Due soon keeps the 26px row (app.js counts whole
-   rows) but sets its words on the row's foot, so it reads as a new group, not one more row */
-.due-sub { display: flex; align-items: flex-end; line-height: 1; padding-bottom: 5px; box-sizing: border-box; }
+   rows) but sets its words on the row's foot, so it reads as a new group, not one more row.
+   P7: 10px more above it than between two rows, so Due soon (yours) and Closing this week (the
+   rest) read as two lists: space only, the same words, no rule and no colour. */
+.due-sub { display: flex; align-items: flex-end; line-height: 1; padding-bottom: 5px; box-sizing: border-box; margin-top: 10px; }
 .due-empty { margin: 0; padding: 0 14px; line-height: 26px; font-size: 12px; color: var(--ink-3); }
 /* 29px is the key line's height, so the sidebar's foot rule meets the key line's rule. v17: the
    data's date (or the refresh health) and "?" share it, one line that never wraps. */

@@ -207,7 +207,7 @@ def name_matches(given: str, item: Opportunity) -> bool:
 
 def _names(item: Opportunity, given: object = None) -> list[str]:
     """The person's name as atelier holds it, plus the file's spelling when it shares their
-    family name (a record titled "Ng Lab (Ailsa Ng)" is matched through "Ailsa Ng")."""
+    family name (a record titled "Quill Lab (Ailsa Quill)" is matched through "Ailsa Quill")."""
     own = _name(item)
     names = [own]
     if isinstance(given, str) and given.strip():

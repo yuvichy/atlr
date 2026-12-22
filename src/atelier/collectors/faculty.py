@@ -744,8 +744,8 @@ MIN_SHARED_COAUTHORS = 2
 def _related(
     one: Opportunity, others: list[Opportunity], coauthors: Mapping[str, Collection[str]]
 ) -> bool:
-    """Evidence that an initials record ("M. Li") is the same person as ``others`` ("Melisende
-    Li"): a shared work title (OpenAlex often splits one work into versions) or at least
+    """Evidence that an initials record ("M. Tse") is the same person as ``others`` ("Melisende
+    Tse"): a shared work title (OpenAlex often splits one work into versions) or at least
     ``MIN_SHARED_COAUTHORS`` shared coauthors (one is weak: a big lab's PI co-authors with
     many people). Two records listed together on one work are two people: never related."""
     mine = set(one.source_urls)
@@ -899,7 +899,7 @@ def link_publications(
     sources and the OpenAlex URLs are added; the directory id, name and contact stay). An
     initials author ("E. E. Zorn") whose initials fit exactly one directory person's full
     name is merged only when it shares a work title or coauthor with what that person already
-    has (``_related``), so a student "M. Li" never joins professor "Melisende Li". The author's own
+    has (``_related``), so a student "M. Tse" never joins professor "Melisende Tse". The author's own
     id and the ids of variants folded into it become ``merged_ids`` (``carry_over``'s URL match
     cannot carry them when the person already had a record), so their stars and notes follow but
     a not-for-me on a variant never hides the person. A name shared by two or more directory people is ambiguous:

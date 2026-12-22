@@ -281,7 +281,7 @@ def names_agree(a: PersonName, b: PersonName) -> str | None:
     "initial"
     (one writes the other's given name as a leading initial: "Y. Quinn Doe" and "Yara
     Quinn Doe"), "middle" (same given name and surname, different middle initials), or None
-    (a different person's name; an initial alone, "J. Smith", never matches "Joran Smith"; a
+    (a different person's name; an initial alone, "J. Bennett", never matches "Joran Bennett"; a
     given name that only starts the other, "Yan" and "Yang", is a different name)."""
     if not a.surname or a.surname != b.surname or not a.given or not b.given:
         return None

@@ -791,7 +791,7 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
                 if alumni and len(shown_alumni) < 4:
                     shown_alumni.append(text)
                 if not alumni and scan.heading is None and not scan.evidence:
-                    scan.evidence = text  # "Ailsa Lee, undergraduate researcher"
+                    scan.evidence = text  # "Ailsa Leung, undergraduate researcher"
         if (
             member_context
             and not alumni
@@ -833,7 +833,7 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
             rank = 0  # "Research Assistant" under a name is that person's role, not a section
         name = None if label else (name_of(text) if text else None)
         if text and not label and node.tag in _ITEM_TAGS:
-            bold = node.css_first("strong,b")  # "<p><b>Ailsa Lee <span>Intern</span></b></p>"
+            bold = node.css_first("strong,b")  # "<p><b>Ailsa Leung <span>Intern</span></b></p>"
             if bold is not None and text.startswith(" ".join(bold.text(deep=True).split())):
                 own = " ".join(bold.text(deep=False).split())
                 name = name_of(own) or name if own else name
@@ -859,7 +859,7 @@ def scan_members(html: str, *, alumni_page: bool = False) -> MemberScan:
         )  # "Masters & Undergrads"; "Alumni > Masters/Undergraduate Students"
         member_context = ug_context or any(_MEMBER_HEAD.match(h) for h in heads)
         if name is None:
-            # "Ailsa Lee" in one block and "Undergraduate Student" / "(Undergraduate)" in the next
+            # "Ailsa Leung" in one block and "Undergraduate Student" / "(Undergraduate)" in the next
             if label and prev is not None:
                 record(prev, f"{prev} {text}", ug_context, alumni, True)
             elif _FORMER_LINE.match(text):

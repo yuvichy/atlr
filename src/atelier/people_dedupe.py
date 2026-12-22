@@ -11,7 +11,7 @@ Matching (never on a name alone):
 * names are parsed by ``atelier.person_names``: credentials, parenthetical notes and " - topic"
   tails dropped, accents folded, a small nickname map ("Nati" -> "Nathan"), middle initials
   compatible when one list fits in the other. Records are compared only when surname and given
-  name agree; "J. Smith" never matches "Joran Smith", nor "Yori Kobayashi" "Yorin Kobayashi". A listed short
+  name agree; "J. Bennett" never matches "Joran Bennett", nor "Yori Kobayashi" "Yorin Kobayashi". A listed short
   form of the given name ("Kris" and "Kristopher"), a leading initial ("Y. Quinn Doe" and "Yara
   Quinn Doe") and different middle initials agree only weakly: they need a concrete
   identifier other than a shared work title (two co-authors of one surname share papers). Lab
@@ -26,7 +26,7 @@ Matching (never on a name alone):
   ``_personal_labs``), or a shared work title. A concrete identifier joins common names and
   records in different department families too.
 * *context* joins two UChicago records (at least one read off a roster) of an uncommon name
-  (``PersonName.common``: "Wenxi Wang", "Bo Sample" never join on context): one profile path on
+  (``PersonName.common``: "Wenxi Tsai", "Bo Sample" never join on context): one profile path on
   two UChicago hosts, rosters in one department family (``FAMILIES``: CS, Statistics and TTIC;
   Physics, JFI and PME), or an interdisciplinary roster (Neubauer Collegium, DSI) or a
   department-less record (NIH RePORTER, OpenAlex with a UChicago affiliation) listing someone
@@ -249,7 +249,7 @@ def _pages(
     entry without a profile link has the directory's listing page as its source URL, and
     ``listings`` names the configured ones: neither is a page of one person. A bare host
     ("https://cs.uchicago.edu/") is a page of nobody, unless it is a lab site in ``personal``
-    (``_personal_labs``: "https://azra-li.github.io/")."""
+    (``_personal_labs``: "https://azra-tse.github.io/")."""
     urls: set[str | None] = {item.contact_url}
     for u in item.source_urls:
         if item.contact_url or not item.in_directory or "openalex.org" in u:

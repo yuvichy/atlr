@@ -707,7 +707,7 @@ def carry_over(
     is a current item's former id (a merged duplicate) is not carried on its own; one whose id
     is a current item's merged id is neither matched nor carried, and its dismissal never
     reaches that item (unless that item matched no previous item by id or former id and the URL
-    match below is unambiguous: then only its first_seen is handed over, as for a re-keyed
+    match below is unambiguous and its only one: then only its first_seen is handed over, as for a re-keyed
     person: never its dismissal or its id as a former id) (``merged_ids`` are kept from the matched previous item). Current items are never stale.
     Unmatched previous items are handled by ``_vanished``; a stale one that is an earlier AI
     wording of a current item (``_retitled_copy``) becomes that item's former id instead. Order: current items as given,
@@ -762,6 +762,10 @@ def carry_over(
                 and _compatible(previous[pi], c)
             ):
                 pairs.add((ci, pi))
+    # a merged duplicate stands in only for a person with no URL pair of their own: never
+    # let it make their real earlier record ambiguous
+    own = {ci for ci, pi in pairs if pi not in merged_only}
+    pairs = {(ci, pi) for ci, pi in pairs if pi not in merged_only or ci not in own}
     per_cur = Counter(ci for ci, _ in pairs)
     per_prev = Counter(pi for _, pi in pairs)
     for ci, pi in sorted(pairs):

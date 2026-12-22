@@ -210,11 +210,14 @@ def _place_program(
     # a URL on any other current item (a series or listing page) identifies nothing, and an
     # event goes by its title only: one series page carries many talks on one date
     by_url = [n for n, i in enumerate(items) if keys & _keys(False, i.source_urls, skip)]
-    if by_url and kind != OppType.EVENT.value:
-        return by_url[0] if len(by_url) == 1 and by_url[0] in same else None
     title = title_key(str(old.get("title", "")))
     if title is None:
         return None
+    if by_url and kind != OppType.EVENT.value:
+        # one page often carries several programs: a shared page needs the same title too
+        at = by_url[0]
+        ok = len(by_url) == 1 and at in same and title_key(items[at].title) == title
+        return at if ok else None
     org = title_words(str(old.get("organisation") or ""))
     found = [
         n
@@ -235,7 +238,7 @@ def _place(
     directory profile of its own falls back to the same name, and then only with a shared work
     of ``MIN_WORK_WORDS`` words. Programs: never one whose date has passed, only the same date
     (or both undated), never an undated event; then a URL no other current item has (not for
-    events), else the same title (``title_key``) and the same date or organisation."""
+    events) with the same title, else the same title (``title_key``) and the same date or organisation."""
     if old.get("type") == OppType.LAB.value:
         return _place_person(old, items, skip)
     return _place_program(old, items, skip, today)

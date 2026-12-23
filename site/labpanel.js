@@ -461,7 +461,7 @@
       s.appendChild(el("p", "d-trail dim d-whose", "your email to " + k.leads[0].name));
       s.appendChild(kit.stageStrip(k.leads[0].id, "level"));
     } else if (k.leads.filter((p) => p.item).length > 1)
-      s.appendChild(el("p", "d-trail dim d-whose", "→ opens the lab: each leader has their own page and email status"));
+      s.appendChild(el("p", "d-trail dim d-whose", "each leader has their own page and email status: Enter on the lab's name lists them"));
     return s;
   }
 

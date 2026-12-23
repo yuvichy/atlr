@@ -12,6 +12,8 @@
   const STATE = window.AtlrResearchState;
   const MARKS = window.AtlrLabMarks;
   const STARRED = window.AtlrStarred;
+  const ORDER = window.AtlrOrder;
+  const LEARNED = window.AtlrLearned;
   let kit = null;
 
   // The page's own functions, once at start (researchKit in app.js).
@@ -79,9 +81,10 @@
     return leadersOf(r).map(kit.ugShown).filter(Boolean).sort((a, b) => a.rank - b.rank)[0] || null;
   }
 
-  // The one line about the work: a lab's own words first (D004), then its best leader's.
+  // The one line about the work: a lab's short line, written to be read in a list (DESIGN 65), or its
+  // own words (D004), then its best leader's. The details and side by side have the whole words.
   function workOf(r) {
-    const own = kit.clean(r.works_on || "");
+    const own = kit.clean(r.line || r.works_on || "");
     if (isLab(r)) {
       if (own) return own;
       const said = leadersOf(r).sort((a, b) => (kit.fitRank(a) ?? 0) - (kit.fitRank(b) ?? 0));
@@ -175,12 +178,18 @@
     isLab(r) ? leadersOf(r).map(kit.signalOf).filter(Boolean).sort((a, b) => b.rank - a.rank)[0] : kit.signalOf(r);
   const collator = new Intl.Collator("en");
 
-  // Under every sort equal rows fall back to fit, then to activity and prestige, then to the name.
+  // Under every sort equal rows fall back to fit, then to the order learned from your marks (DESIGN 68),
+  // then to activity and prestige, then to the name.
   // How open a lab is to undergraduates is a sort you can choose, never a tie-break (D042).
   // A search by meaning and a focus lift their matches while no other order was picked.
   function order(sort) {
     const col = COLS.find((c) => c.key === sort.key) || COLS[0];
     const memo = new Map();
+    const level = (rank) => (rank == null ? null : -10 - rank); // fitRank: 10 and the fit, best first
+    const place = LEARNED.places(kit.learned(), (id) => {
+      const lab = kit.lab(id);
+      return lab ? [level(rankOf(lab)), tieOf(lab)] : null;
+    });
     const read = (r) => {
       let m = memo.get(r);
       if (!m) {
@@ -192,6 +201,7 @@
           tie: tieOf(r),
           name: nameOf(r),
         };
+        m.place = place(idOf(r), level(m.fit), m.tie);
         memo.set(r, m);
       }
       return m;
@@ -206,7 +216,7 @@
         if (d) return d * sort.dir;
       }
       if (a.fit !== b.fit) return a.fit < b.fit ? -1 : 1;
-      return b.tie - a.tie || collator.compare(a.name, b.name);
+      return a.place - b.place || b.tie - a.tie || collator.compare(a.name, b.name);
     };
   }
 
@@ -291,17 +301,20 @@
   }
 
   // What the page lists, before anything is drawn:
-  //   {first: rec | null, starred: [rec], groups: [Group], outside: [Group], empty: [Empty], folds: [Fold]}
+  //   {first: rec | null, starred: [rec], groups: [Group], outside: [Group], empty: [Empty], folds: [Fold],
+  //    lists: [List]}
   //   first  under a search, the record whose name answers it best: above the groups, in none of them
   //   Group {id, name, field, labs, programs, people, also, elsewhere: {"TTIC": 1}}; ungrouped it also
   //         has `rows`, labs and people in one order (`mixed`); the last one, "gone", holds the labs at
   //         home that no longer run
   //   Empty {field, also}                   a field with nothing listed yet
   //   Fold  {id, name, people, labs}        not current, no post confirmed, no signal, not doing
+  //   List  the labs of a group, of Starred, or the headings, as you can put them in your own order
+  //         (order.js): `own` is that order, or null while another sort is chosen; `every` are all labs
   // `passes` says what the search and the filters let through, `compare` is the order, `state` is
   // AtlrResearchState's (its `tab` says which grouping counts).
   // Listed + folded + inside a lab + left out is every record once; `starred` and `also` repeat.
-  function model({ labs, people, fields, home, partners, state, passes, compare, answers }) {
+  function model({ labs, people, fields, home, partners, state, passes, compare, answers, own = {}, every = labs }) {
     const ok = passes || (() => true);
     const cmp = compare || ((a, b) => collator.compare(nameOf(a), nameOf(b)));
     const by = state.tab === "starred" ? state.group.starred : state.group.all;
@@ -345,22 +358,43 @@
       first = best.sort((a, b) => after(a) - after(b))[0] || null;
       if (first) all.splice(all.indexOf(first), 1);
     }
+    const isHere = (r) => !isGone(r) && at(r) === home;
     const past = all.filter((r) => isGone(r) && at(r) === home);
-    const here = all.filter((r) => !isGone(r) && at(r) === home);
+    const here = all.filter(isHere);
     const away = all.filter((r) => at(r) !== home);
-    const group = (id, name, rows, more) =>
-      Object.assign(
-        { id, name, field: null, labs: rows.filter(realLab), programs: rows.filter(isProgram),
+    // The rows of one list, by fit, in your order; `belongs` says which other labs are of that list,
+    // when a filter or a search leaves them out.
+    const lists = [];
+    const ordered = (name, rows, belongs, pre) => {
+      const listed = new Set(rows);
+      const whole = () => every.filter((l) => belongs(l) && !listed.has(l)).concat(rows).sort(cmp);
+      lists.push(ORDER.list(name, rows, whole, idOf, own, pre));
+      return lists[lists.length - 1].rows;
+    };
+    const starTab = state.tab === "starred";
+    const isMine = (r) => Boolean(kit.rec(idOf(r)).star);
+    const starredLabs = starred.filter(isLab).sort(cmp);
+    const group = (id, name, rows, list, belongs, more) => {
+      const part = (is) => ordered(list, rows.filter(is), (r) => is(r) && belongs(r));
+      return Object.assign(
+        { id, name, field: null, labs: part(realLab), programs: part(isProgram),
           people: rows.filter((r) => !isLab(r)) },
         { also: [], elsewhere: {} },
         more,
       );
+    };
     const groups = [];
     const empty = [];
     if (by === "none") {
-      if (here.length) groups.push(group("all", "", here, { mixed: true, rows: here.filter((r) => !isProgram(r)) }));
+      // labs and people in one order; on the Starred tab it is the order of the Starred section
+      const [list, belongs] = starTab ? ["starred", isMine] : ["none:all", isHere];
+      const rows = ordered(list, here.filter((r) => !isProgram(r)), (r) => !isProgram(r) && belongs(r));
+      const programs = ordered(list, here.filter(isProgram), (r) => isProgram(r) && belongs(r));
+      if (here.length)
+        groups.push({ id: "all", name: "", field: null, mixed: true, rows, labs: rows.filter(isLab), programs,
+          people: rows.filter((r) => !isLab(r)), also: [], elsewhere: {} });
     } else if (by === "org") {
-      if (here.length) groups.push(group(home, home, here));
+      if (here.length) groups.push(group(home, home, here, "org:" + home, isHere));
     } else if (by === "dept") {
       const depts = new Map();
       for (const r of here) {
@@ -368,11 +402,13 @@
         if (!depts.has(d)) depts.set(d, []);
         depts.get(d).push(r);
       }
-      const names = Array.from(depts.keys()).filter(Boolean);
-      if (state.az) names.sort((a, b) => collator.compare(a, b) * state.az);
-      if (depts.has("")) names.push("");
+      const found = Array.from(depts.keys()).filter(Boolean);
+      if (state.az) found.sort((a, b) => collator.compare(a, b) * state.az);
+      lists.push(ORDER.list("groups:dept", found, () => found, (d) => d, own, "g:dept:"));
+      const names = lists[lists.length - 1].rows.concat(depts.has("") ? "" : []);
       for (const d of names)
-        groups.push(group(d || "?", d || "No department listed", depts.get(d)));
+        groups.push(group(d || "?", d || "No department listed", depts.get(d), "dept:" + (d || "?"),
+          (r) => isHere(r) && deptOf(r) === d));
     } else {
       const known = new Set(fields.map((f) => f.id));
       const pool = only.size ? touching.concat(here) : here;
@@ -389,22 +425,30 @@
         const elsewhere = {};
         for (const r of away)
           if (r.field_main === f.id && !isProgram(r)) elsewhere[at(r)] = (elsewhere[at(r)] || 0) + 1;
-        groups.push(group(f.id, f.name, rows, { field: f, also, elsewhere }));
+        groups.push(group(f.id, f.name, rows, "field:" + f.id, (r) => isHere(r) && r.field_main === f.id,
+          { field: f, also, elsewhere }));
       }
-      const rest = here.filter((r) => !known.has(r.field_main));
-      if (rest.length) groups.push(group("?", "Field not known yet", rest));
+      const heads = ORDER.list("groups:field", groups, () => fields, (x) => x.id, own, "g:field:");
+      lists.push(heads);
+      groups.splice(0, groups.length, ...heads.rows);
+      const isRest = (r) => !known.has(r.field_main);
+      const rest = here.filter(isRest);
+      if (rest.length) groups.push(group("?", "Field not known yet", rest, "field:?", (r) => isHere(r) && isRest(r)));
     }
     // what one can no longer join is no lab of a field, and no fold either: a fold is a lab you can miss
     if (past.length)
-      groups.push(group("gone", "No longer running here", [], { labs: past, count: kit.plural(past.length, "lab", "labs") }));
+      groups.push(group("gone", "No longer running here", [], "gone", () => false, {
+        labs: ordered("gone", past, (r) => isGone(r) && at(r) === home), count: kit.plural(past.length, "lab", "labs") }));
     const orgs = partners.concat(away.map(at)).filter((o, n, a) => a.indexOf(o) === n);
     const outside = orgs
-      .map((o) => group(o, o, away.filter((r) => at(r) === o)))
+      .map((o) => group(o, o, away.filter((r) => at(r) === o), "org:" + o, (r) => at(r) === o))
       .filter((g) => held(g).length);
     const named = foldNames(home);
     return {
       first,
-      starred: starred.filter(isLab).sort(cmp).concat(starred.filter((r) => !isLab(r)).sort(cmp)),
+      starred: (starTab ? starredLabs : ordered("starred", starredLabs, isMine, STARRED.PREFIX))
+        .concat(starred.filter((r) => !isLab(r)).sort(cmp)),
+      lists,
       groups,
       outside,
       empty,
@@ -421,7 +465,7 @@
 
   // Everything a lab is found by: its own words, its leaders' (all that finds them), its members' names.
   const labOwnText = (lab) =>
-    [lab.name, lab.short, ...kit.list(lab.other_names), lab.works_on, ...lab.units, ...leadNames(lab), kit.rec(idOf(lab)).note]
+    [lab.name, lab.short, ...kit.list(lab.other_names), lab.line, lab.works_on, ...lab.units, ...leadNames(lab), kit.rec(idOf(lab)).note]
       .map(kit.clean).join(" ").toLowerCase(); // prettier-ignore
   const labText = (lab) =>
     [labOwnText(lab), ...leadersOf(lab).map(kit.searchText), ...lab.members.map((m) => kit.clean(m.name))]
@@ -454,15 +498,26 @@
   const CH = 7.83; // one character of the table's 13px mono
   const TW = 2; // the ▸ before a lab's name takes two of them
 
-  // The name and "works on" share what the fixed columns leave: about two fifths to the name, never
-  // more than its longest, so the eye has no gap to cross. The settled widths are in fields-spec 2.
+  // "What they work on" comes first (DESIGN 65): two lines of it hold what 9 in 10 labs say, about 60
+  // characters a line at 1440. The name and the lead take what whole words of theirs need, on two lines
+  // too. SHARE: of what the fixed columns leave, [part, at least px, at most px].
+  const SHARE = {
+    labs: { name: [0.271, 208, 316], dept: [0.18, 156, 192] },
+    people: { name: [0.225, 184, 232], dept: [0.225, 168, 264] },
+  };
+  const share = (room, [part, least, most]) => Math.max(least, Math.min(most, Math.round(room * part)));
+
   function columns(ctx, recs) {
     const { avail, inner, panel, by, see, sort } = ctx;
-    const narrow = panel && inner < 1400;
-    const base = narrow ? 0 : panel ? 192 : by !== "field" ? 176 : inner < 1400 ? 200 : 232;
-    const field = by !== "field" && !panel ? 140 : 0;
+    const part = SHARE[see === "people" ? "people" : "labs"];
+    // beside the open details, which name the lead, the words need the lead's room more
+    const noDept = panel && inner < (see === "people" ? 1400 : 1700);
+    const base = noDept ? 0 : part.dept[1];
+    const shorts = world().fields.map((f) => f.short.length);
+    // where no heading names the field: a column of its own where there is room, else before the lead
+    const field = by !== "field" && !panel && inner >= 1700 ? Math.min(140, Math.ceil(Math.max(5, ...shorts) * CH) + 18) : 0;
     const links = panel ? 0 : 112;
-    const min = panel ? 216 : 232;
+    const min = part.name[1];
     // Your email status, your note marks and an award stand only when a row has one, and only while
     // the work keeps its room; the panel says them too.
     const extra = new Map();
@@ -479,12 +534,13 @@
     const said = Math.max(0, ...recs.map((r) => (levelOf(r) ? kit.levelText(idOf(isLab(r) ? soleLeader(r) : r)).length : 0)));
     want("status", Math.min(184, Math.max(100, Math.ceil(said * CH) + 18)), sort.key === "status" || said > 0, 170);
     want("notes", 40, sort.key === "notes" || recs.some((r) => kit.rec(idOf(r)).note), 280);
-    want("signal", 200, avail >= 1500 && recs.some(signalOf), 460);
+    want("signal", 200, avail >= 1500 && recs.some(signalOf), 500);
     // every lab's name counts, listed or not, so the columns stand still when you press g
     const longest = Math.max(...world().labs.map((l) => nameOf(l).length), 20);
-    const lab = Math.max(min, Math.min(344, Math.round(left * 0.415), Math.ceil((longest + TW) * CH) + 18));
-    const name = see === "people" ? Math.min(232, lab) : lab;
-    const dept = base && base + lab - name;
+    const room = left + base;
+    const name = Math.min(share(room, part.name), Math.ceil((longest + TW) * CH) + 18);
+    const dept = base && share(room, part.dept);
+    ctx.words = Math.floor((room - name - dept - 16) / CH); // characters on a line of the words
     const col = (key, label, w) => {
       const c = COLS.find((x) => x.key === key);
       return { key, label, w, min: 200, val: c && c.val, words: c && c.words };
@@ -564,7 +620,7 @@
     };
     const home = world().home;
     const out = (r.org || home) !== home;
-    const showField = !at.child && ctx.by === "field" && (at.out || at.also || at.copy);
+    const showField = !at.child && (ctx.by === "field" ? at.out || at.also || at.copy : !ctx.w.field);
     const short = showField && fieldWord(r.field_main);
     if (short) {
       put(short, shortOf(r.field_main).length);
@@ -572,15 +628,23 @@
       ctx.saysField = true; // the header names it too (draw)
     }
     const lab = isLab(r);
+    let fieldAbove = false;
     if (lab) {
       const names = leadNames(r);
       const more = names.length > 1 ? " +" + (names.length - 1) : "";
-      const lead = names.length ? fitName(names[0], room - more.length) : "";
-      if (lead) put(el("span", "lead", lead + more), (lead + more).length);
+      let lead = names.length ? fitName(names[0], room - more.length) : "";
+      // after a field the lead takes the second line, on every row that has one, and rather than
+      // lose a part of the name
+      fieldAbove = Boolean(short) && names.length > 0 && (at.two || lead !== names[0]);
+      if (fieldAbove) lead = fitName(names[0], line - more.length);
+      if (lead) put(el("span", "lead", lead + more), (lead + more).length, fieldAbove);
       else if (!names.length && room >= 14) put(el("span", null, "lead not found"), 14);
       whole.push(names.length ? "led by " + names.join(", ") : "lead not found");
     }
-    if (at.child) return td;
+    if (at.child) {
+      td.append(el("span", "role", at.role || ""));
+      return td;
+    }
     // a starred professor is named with their lab (DESIGN 60)
     const named = !lab && (ctx.see === "people" || at.copy) ? labBeside(r) : null;
     if (named) {
@@ -610,7 +674,10 @@
     td.setAttribute("aria-label", whole.filter(Boolean).join(" · "));
     let text = "";
     let n = 0;
-    const below = !away && !under && at.two && parts.length > 0 && room > -4 && units.length > 0 && units[0].length > room;
+    // units stand under the lead, or under a person's lab, on every row of two lines, so the names
+    // read as one column
+    const below = !away && !under && !fieldAbove && at.two && parts.length > 0 && room > -4 && units.length > 0 &&
+      (lab || named || units[0].length > room); // prettier-ignore
     if (below) room = line;
     for (const u of units) {
       const next = (n ? text + ", " : "") + u;
@@ -619,9 +686,8 @@
       n += 1;
     }
     if (!n && !parts.length && units.length) {
-      text = units[0]; // alone in its cell it may end in "…"; the panel has it whole
+      text = units[0]; // alone in its cell it may take the second line
       n = 1;
-      td.classList.add("may-cut");
     }
     if (text) put(document.createTextNode(text + (n < units.length ? " +" + (units.length - n) : "")), 0, below);
     return td;
@@ -634,10 +700,11 @@
       td.setAttribute("aria-label", on ? "Starred" : "Not starred");
       return td;
     },
-    name(r, at) {
+    name(r, at, ctx) {
       const td = kit.textCell("name", "name", "");
       td.append(el("span", "tw", at.open == null ? "" : at.open ? "▾" : "▸"), at.who || nameOf(r));
-      const beside = at.role || (isLab(r) && kindBeside(r));
+      // what somebody is in the lab stands under its lead, one below the other, where that column is
+      const beside = (ctx.w.dept ? "" : at.role) || (isLab(r) && kindBeside(r));
       if (beside) td.append(" ", el("span", "role", beside));
       if (isLab(r)) td.setAttribute("aria-label", nameOf(r) + ", lab");
       return td;
@@ -665,9 +732,7 @@
     dept: deptCell,
     research(r, at) {
       const td = kit.textCell("research", "research", "");
-      const text = kit.marked(workOf(r));
-      if (at.two) td.appendChild(el("div", "w2")).append(text);
-      else td.append(text);
+      td.appendChild(el("div", "w2")).append(kit.marked(workOf(r)));
       return td;
     },
     recent(r, at, ctx) {
@@ -696,29 +761,36 @@
     notes: (r) => kit.notesCell(idOf(r)),
   };
 
+  const OPENS_DOWN = ["name", "relevance", "ug", "field", "dept"];
+
   // One row. `at` says where it stands: {key, out, dept, also, copy, child, role, open, who}.
   function rowOf(r, at, ctx) {
     const lab = isLab(r) && !at.who;
     const chars = Math.floor((ctx.w.name - 16) / CH) - TW - (at.child ? 2 : 0);
-    const beside = at.role || (lab && kindBeside(r)) || "";
+    const beside = (ctx.w.dept ? "" : at.role) || (lab && kindBeside(r)) || "";
     const long = (at.who || nameOf(r)).length + (beside ? beside.length + 1 : 0) > chars;
     // a lab's name beside a person is never cut either: it takes the second line too
     const mine = (ctx.see === "people" || at.copy) && ctx.w.dept && !lab && !at.child && labBeside(r);
     const field = mine && ctx.by === "field" && (at.out || at.also || at.copy) ? shortOf(r.field_main).length + 3 : 0;
     const mark = mine ? markOf(r) : "";
+    const units = mine ? unitsOf(r, world().home).join(", ").length + 3 : 0; // under it, not cut to "+1"
     const deep = Boolean(mine) &&
-      nameOf(mine).length + field + (mark ? mark.length + 3 : 0) > Math.floor((ctx.w.dept - 16) / CH); // prettier-ignore
+      nameOf(mine).length + field + units + (mark ? mark.length + 3 : 0) > Math.floor((ctx.w.dept - 16) / CH); // prettier-ignore
     const away = lab && ctx.w.dept && soleLeader(r) && kit.leaveOf(soleLeader(r));
-    at.two = long || deep || Boolean(away);
-    const cls = ["prow", lab && "labrow", at.child && "lab-child", at.two && "two",
+    const said = !at.who && workOf(r).length > ctx.words; // the words take their second line
+    at.two = long || deep || said || Boolean(away);
+    const cls = ["prow", lab && "labrow", at.child && "lab-child",
       !at.who && notDoing(r) && "is-grey", r.manual && "is-mine",
       !at.who && kit.isFocus(isLab(r) ? leadersOf(r) : [r]) && "is-focus"]; // prettier-ignore
     const tr = kit.navRow(at.key, cls.filter(Boolean).join(" "));
     if (!at.who && at.key !== idOf(r)) tr.dataset.parent = idOf(r);
     if (lab) tr.setAttribute("aria-expanded", at.open ? "true" : "false");
     for (const c of ctx.cols) {
-      const blank = at.who && c.key !== "name";
-      tr.appendChild(blank ? kit.cell(c.key === "relevance" ? "relevance" : c.key) : CELLS[c.key](r, at, ctx));
+      const blank = at.who && c.key !== "name" && c.key !== "dept";
+      const td = blank ? kit.cell(c.key === "relevance" ? "relevance" : c.key) : CELLS[c.key](r, at, ctx);
+      // DESIGN 65: Enter on what a lab is (not on its words) opens it down to its people
+      if (lab && OPENS_DOWN.includes(c.key)) td.dataset.action = "lab-open";
+      tr.appendChild(td);
     }
     return tr;
   }
@@ -935,7 +1007,7 @@
     const view = Object.assign({}, state, { see, fields: areas, az: page.sort.key === "name" ? page.sort.dir : 0 });
     const alone = see === "starred";
     const m = model({
-      labs: mine.labs, people: mine.people, fields, home, partners, state: view, compare,
+      labs: mine.labs, people: mine.people, fields, home, partners, state: view, compare, own: page.own, every: labs,
       passes: (r, where) => found(r) && (where === "star" || filtered(r)),
       answers: searching && !alone && !kit.byMeaning() ? answers : null,
     }); // prettier-ignore
@@ -955,6 +1027,7 @@
     for (const c of ctx.cols) ctx.w[c.key] = c.w;
     const label = starTab ? "Starred" : "Research";
     const { table, tbody } = kit.buildGrid(label, ctx.cols, page.sort, null);
+    table.classList.add("lines");
     const nodes = [];
     const add = (list) => list.forEach((n) => nodes.push(n)); // a spread of 5,000 rows would not do
     const mixed = m.groups.find((g) => g.mixed);
@@ -1078,6 +1151,19 @@
 
   // ---- what app.js asks after a draw --------------------------------------------------------------
 
+  // Where a row can be moved: {list, id}, for a lab in a group or in Starred and for the heading of a
+  // field or department; null for every other row (a person, a fold, a line that repeats a lab).
+  function standing(tab, row) {
+    if (!drawn[tab]) return null;
+    const { model: m, ctx } = drawn[tab];
+    const k = row.dataset.key || "";
+    const pre = row.classList.contains("grp") ? "g:" + ctx.by + ":" : STARRED.isCopy(k) ? STARRED.PREFIX : "";
+    const id = k.slice(pre.length);
+    if (!row.matches(".grp, .labrow")) return null;
+    const list = m.lists.find((l) => l.pre === pre && l.ids.includes(id));
+    return list ? { list, id } : null;
+  }
+
   // The numbers beside "labs" and "people": what the open tab holds, without the counted folds.
   function counts(tab) {
     const { labs, people } = world();
@@ -1110,13 +1196,8 @@
     const action = stop.dataset.action;
     if (action === "rs-head") return turnHead(tab, row, dir);
     if (action === "rs-fold") return turnFold(ctx, row, stop, dir);
-    if (!row.classList.contains("labrow")) return null;
+    if (dir || !row.classList.contains("labrow")) return null; // → and ← only move (DESIGN 65)
     const id = row.dataset.parent || row.dataset.key;
-    const lab = kit.findItem(id);
-    const open = labOpen(lab, ctx);
-    // from the name (or the star before it): on an opened lab → goes on to its cells
-    if (dir && !["name", "star"].includes(stop.dataset.key)) return null;
-    if ((dir > 0 && open) || (dir < 0 && !open)) return null;
     if (ctx.openLabs.has(id)) ctx.openLabs.delete(id);
     else ctx.openLabs.add(id);
     return row.dataset.key;
@@ -1218,6 +1299,8 @@
     counts,
     fieldChoices,
     line: (tab) => drawn[tab].line,
+    lists: (tab) => (drawn[tab] ? drawn[tab].model.lists : []),
+    standing,
     turn,
     reveal,
     labsWith,

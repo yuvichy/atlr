@@ -23,11 +23,12 @@
   <div class="toolbar" id="toolbar" data-tb-row="1" role="toolbar" aria-label="Search, sort and toggles">
   <h2 id="page-title" class="page-title"></h2>
     <label class="search" id="search-wrap"><span class="dim" aria-hidden="true">/</span><input id="search" class="tb" type="search" autocomplete="off" spellcheck="false" placeholder="search, e.g. neuro imaging" aria-label="Search" aria-describedby="search-example"><span id="search-example" class="search-example">e.g. <span class="ex-q">neuro imaging</span><span class="ex-more"> · both words</span></span><span id="search-meaning-hint" class="search-example" hidden><kbd>⌘↵</kbd> by meaning</span></label>
-    <button id="group" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Group by (b)" hidden>group</button>
+    <button id="group" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="List" hidden>list</button>
     <button id="sort" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Sort">sort</button>
     <button id="tier" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Fit filter" hidden>fit</button>
     <button id="ai-role" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="AI involvement filter (a)" hidden>AI</button>
     <button id="field" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Field filter (f)" hidden>field</button>
+    <button id="worth" class="menu-btn tb" type="button" aria-haspopup="listbox" aria-expanded="false" aria-label="Show everything, or only what is worth it" hidden>show</button>
     <button id="pin" class="toggle tb" type="button" aria-pressed="true"></button>
     <button id="labs" class="toggle tb" type="button" aria-pressed="false" aria-keyshortcuts="g" hidden></button>
     <button id="talks" class="toggle tb" type="button" aria-pressed="false" hidden></button>
@@ -145,7 +146,7 @@
         <div><dt>Long moves</dt><dd class="k">Home End PgUp PgDn</dd><dd>first or last row · 10 rows at a time</dd></div>
         <div><dt>Toolbar</dt><dd class="k">↑ from row 1</dd><dd>← → between controls; ⋯ holds export, import, add, appearance</dd></div>
         <div><dt>Sidebar</dt><dd class="k">Esc from the table</dd><dd>j k or ↑↓ change the page; ↓ past the last: Due soon</dd></div>
-        <div><dt>Go up a level</dt><dd class="k">Esc</dd><dd>menu, choice, filter, details, then the sidebar</dd></div>
+        <div><dt>Go up a level</dt><dd class="k">Esc</dd><dd>menu, choice, details, opened lab, filter, sidebar</dd></div>
         <div><dt>This sheet</dt><dd class="k">?</dd><dd>opens on the page you are on; Esc or ? closes</dd></div>
       </dl>
       <dl>
@@ -184,9 +185,11 @@
         <div><dt>Follow-up due</dt><dd class="k">↩</dd><dd>you emailed, no reply yet; the panel moves the date</dd></div>
         <div><dt>See</dt><dd class="k">g G</dd><dd>labs, people, everything; it opens on labs</dd></div>
         <div><dt>See starred</dt><dd class="k">p</dd><dd>only what you starred; p or Esc shows the rest</dd></div>
-        <div><dt>Labs</dt><dd class="k">→ ←</dd><dd>a lab opens downward to its people</dd></div>
-        <div><dt>Group</dt><dd class="k">b</dd><dd>by field, organization, department or nothing</dd></div>
+        <div><dt>A lab’s people</dt><dd class="k">⏎ on its name</dd><dd>shows or hides them; so do fit, undergrads, lead</dd></div>
+        <div><dt>A lab’s details</dt><dd class="k">⏎ on its words</dd><dd>“what they work on” opens them; → ← only move</dd></div>
+        <div><dt>One list, or groups</dt><dd class="k">b</dd><dd><span id="help-flip">best fit first</span>; “list” has organization, department</dd></div>
         <div><dt>Headings</dt><dd class="k">⌥↓ ⌥↑</dd><dd>next, previous; → shows all of a group, ← less</dd></div>
+        <div><dt>Your own order</dt><dd class="k">⌥⇧↑ ⌥⇧↓</dd><dd>or drag it; headings too; ⌘: top or end</dd></div>
         <div><dt>On a lab</dt><dd class="k">x d n</dd><dd>x, d: leaders too · n: the lab’s note</dd></div>
         <div><dt>Compare</dt><dd class="k">v</dd><dd>chosen rows, or your starred labs, side by side</dd></div>
         <div><dt>AI involvement, field</dt><dd class="k">a · f</dd><dd>narrow by how they use AI, or by field</dd></div>
@@ -221,6 +224,7 @@
         <div><dt>See starred</dt><dd class="k">p</dd><dd>only the Starred section; p or Esc shows everything</dd></div>
         <div><dt>Open to you</dt><dd class="k">open column</dd><dd>5 open … 1 no: how open it is to a first-year</dd></div>
         <div><dt>First-years only</dt><dd class="k">y</dd><dd>programs a first-year can apply to</dd></div>
+        <div id="help-worth" hidden><dt>Worth it</dt><dd class="k">w</dd><dd>turns a verdict round; “show” lists only these</dd></div>
         <div><dt>Talks</dt><dd class="k">t</dd><dd>talks on your focus, in the list</dd></div>
         <div><dt>Starred row done</dt><dd class="k">c</dd><dd>marks a starred row done; again brings it back</dd></div>
         <div><dt>Copy for Docs</dt><dd class="k">⏎ on copy · C</dd><dd>the questions, to write in; C again: every row</dd></div>
@@ -271,10 +275,13 @@
 <script src="calendar.js"></script>
 <script src="research-state.js"></script>
 <script src="labmarks.js"></script>
+<script src="order.js"></script>
+<script src="learned.js"></script>
 <script src="research.js"></script>
 <script src="labpanel.js"></script>
 <script src="compare.js"></script>
 <script src="todo.js"></script>
+<script src="worth.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

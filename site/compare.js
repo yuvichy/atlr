@@ -238,7 +238,14 @@
       bar.appendChild(
         el("span", null, "comparing " + (n < recs.length ? first + 1 + "–" + (first + n) + " of " : "") + things(recs.length, labs)),
       );
-      if (n < recs.length) bar.appendChild(el("span", "dim", "→ past the last one shows the next"));
+      // the arrows go past the edge; so does a click on the words that say it (DESIGN 65)
+      const past = (dir, words) => {
+        const b = el("span", "press dim", words);
+        b.dataset.past = dir;
+        bar.appendChild(b);
+      };
+      if (first > 0) past(-1, "← shows the one before");
+      if (first + n < recs.length) past(1, "→ past the last one shows the next");
 
       const table = el("table", "cmp");
       const head = el("thead");
@@ -372,6 +379,8 @@
     }
 
     host.addEventListener("click", (e) => {
+      const past = e.target.closest("[data-past]");
+      if (past) return step((Number(past.dataset.past) < 0 ? first - 1 : first + shown()) - col, 0);
       const c = e.target.closest(".cmp-c");
       if (!c) return;
       col = Number(c.dataset.at);

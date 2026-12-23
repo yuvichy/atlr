@@ -2,7 +2,8 @@
 
     uv run python scripts/readme_shots.py docs/images
 
-Everything shown is invented: the ``tests/site_demo`` people (example.edu), a few stars and email
+Everything shown is invented: the labs and people of ``tests/research_fixture`` on Research, the
+``tests/site_demo`` people (example.edu) on the other pages, a few stars and email
 stages seeded into a throwaway browser profile, kits and interest areas written to a temp folder.
 Nothing is read from ``local/``. Headless Chromium with its sandbox on; the clock is pinned to
 noon in Chicago on 17 Dec 2026 so deadlines and the "local time" column are stable.
@@ -20,6 +21,8 @@ sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "src"))
 
 from playwright.sync_api import sync_playwright
+from research_fixture import LABS, payload, write_research
+from research_fixture import state as research_state
 from site_demo import program
 from site_fixtures import CLOCK, PROGRAM_EXTRAS, all_items, extras_for, inject
 from v6_helpers import V2_KEY, answer_locally, colour_programs, ids_of, patch_items, write
@@ -359,12 +362,20 @@ def main(out_dir: Path) -> None:
         threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True).start()
         url = f"http://127.0.0.1:{srv.server_address[1]}/"
         state = json.dumps(json.dumps(demo_state(items)))
+        labs = write_research(root / "research", payload())
+        labs_url = (labs if labs.is_dir() else labs.parent).as_uri() + "/index.html"
+        labs_state = json.dumps(json.dumps(research_state()))
         with sync_playwright() as pw:
             browser = pw.chromium.launch(headless=True, chromium_sandbox=True)
 
             def shot(
-                name: str, tab: str, scheme: str = "light", keys: tuple[str, ...] = ()
+                name: str,
+                tab: str,
+                scheme: str = "light",
+                keys: tuple[str, ...] = (),
+                at: str = "",
             ) -> None:
+                research = tab == "research"
                 ctx = browser.new_context(
                     viewport={"width": 1440, "height": 900},
                     color_scheme=scheme,
@@ -380,17 +391,20 @@ def main(out_dir: Path) -> None:
                     ),
                 )
                 ctx.add_init_script(
-                    f"if (!localStorage.getItem('{V2_KEY}')) localStorage.setItem('{V2_KEY}', {state});"
+                    f"if (!localStorage.getItem('{V2_KEY}')) localStorage.setItem('{V2_KEY}', {labs_state if research else state});"
                     "localStorage.setItem('atelier.notice.x-stars.v1', 'seen');"
                     "localStorage.setItem('atelier.notice.keys.v2', 'seen');"
+                    "localStorage.setItem('atelier.notice.research.v1', 'seen');"
                 )
                 page = ctx.new_page()
                 page.on("pageerror", lambda e: print("PAGE ERROR", e))
                 page.clock.set_fixed_time(CLOCK)
-                page.goto(url)
+                page.goto(labs_url if research else url)
                 page.wait_for_selector(".panel:not([hidden])")
                 page.evaluate(f"location.hash = '#{tab}'")
                 page.wait_for_timeout(900)
+                if at:
+                    page.click(f".panel:not([hidden]) tr[data-key='{at}'] td.relevance")
                 for k in keys:
                     page.keyboard.press(k)
                     page.wait_for_timeout(150)
@@ -398,14 +412,14 @@ def main(out_dir: Path) -> None:
                 page.screenshot(path=str(out_dir / name))
                 ctx.close()
 
-            shot("people.png", "people", keys=("ArrowDown", "ArrowDown"))
-            shot("people-detail.png", "people", keys=("ArrowDown", "ArrowDown", "Enter"))
+            shot("research.png", "research")
+            shot("research-detail.png", "research", at=LABS["one_leader"], keys=("Enter",))
             shot("email-list.png", "email")
             shot("opportunities.png", "deadlines", keys=("ArrowDown", "ArrowDown"))
             shot("funded.png", "deadlines", keys=("}",))
             shot("todo.png", "todo", keys=("ArrowDown",))
             shot("settings.png", "settings", keys=("ArrowDown",))
-            shot("dark.png", "people", scheme="dark", keys=("ArrowDown", "ArrowDown"))
+            shot("dark.png", "research", scheme="dark")
             browser.close()
         srv.shutdown()
 

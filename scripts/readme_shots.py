@@ -83,7 +83,7 @@ RENAMES = {
     "Argonne summer internship": "Riverbend National Lab Summer Internship",
     "Winter research travel grant": "Lakeshore Winter Travel Grant",
     "Second-year research fellowship": "Harlow Second-Year Research Fellowship",
-    "Applied already award": "Marsh Undergraduate Research Award",
+    "Applied already award": "Tarwyk Undergraduate Research Award",
     "Maybe-soon scholarship": "Fenwick Summer Scholarship",
     "First-year friendly research program": "Prairie First-Year Research Program",
 }
@@ -255,7 +255,7 @@ READINGS: dict[str, tuple] = {
         None,
         None,
     ),
-    "Marsh Undergraduate Research Award": (
+    "Tarwyk Undergraduate Research Award": (
         2,
         "stretch",
         "prefers students who already have a lab placement",
@@ -328,6 +328,47 @@ def one_liners(rows: list[dict]) -> None:
             prof["one_liner_key"] = "demo"
 
 
+# What the invented labs and people of the Research pictures work on (tests keep their own lines).
+WORK = {
+    "Lantern Language Lab (LLL)": "Language models that say what would change their mind",
+    "Harbor Vision Group": "Seeing depth and motion from a single moving camera",
+    "Copper Robotics Lab": "Robot hands that learn to fold, pour and tie from a few examples",
+    "Northlight Data Group": "Databases that explain why a query gave the answer it did",
+    "Quiet Systems Laboratory": "Operating systems that keep running through hardware faults",
+    "Tidewater Autonomy Center": "Small boats that map rivers without a satellite signal",
+    "Slow Neutron Lab": "Neutron lifetimes and the first minutes of the universe",
+    "Kestrel Catalysis Lab": "Catalysts that make old air useful again",
+    "Tidepool Circuits Lab": "How small circuits in the brain keep a rhythm",
+    "Vale Memory Lab": "Why some memories survive the night and others do not",
+    "Tarn Sleep Lab": "What the sleeping brain rehearses",
+    "Paper Machines Studio": "Printing machines that draw what they hear",
+    "Perceptual Tides Group": "Vision models tested against human eyes",
+    "Solheim Learning Lab": "When a learned model should be trusted, and when not",
+    "Clementine Ashdown": "Proofs that a language model can check for itself",
+    "Wren Halloway": "How people and language models argue",
+    "Tamsin Orrell": "Finding the training example behind an answer",
+    "Tobiah Quist": "Statistics for data that arrives late or not at all",
+}
+
+WHY = {
+    "Wren Halloway": "Builds tests of whether a language model changes its mind for a good reason.",
+}
+
+
+def tell_work(data: dict) -> dict:
+    """The research payload with a believable line for each lab and person in the pictures."""
+    for lab in data["labs"]:
+        lab["works_on"] = WORK.get(lab["name"], lab["works_on"])
+    for item in data["items"]:
+        line = WORK.get(item["title"])
+        prof = item.get("profile")
+        if line and isinstance(prof, dict):
+            prof["one_liner"], prof["one_liner_key"] = line, "demo"
+        if line and isinstance(item.get("evidence"), dict):
+            item["evidence"]["why"] = WHY.get(item["title"], line)
+    return data
+
+
 def main(out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -362,7 +403,7 @@ def main(out_dir: Path) -> None:
         threading.Thread(target=srv.serve_forever, args=(0.02,), daemon=True).start()
         url = f"http://127.0.0.1:{srv.server_address[1]}/"
         state = json.dumps(json.dumps(demo_state(items)))
-        labs = write_research(root / "research", payload())
+        labs = write_research(root / "research", tell_work(payload()))
         labs_url = (labs if labs.is_dir() else labs.parent).as_uri() + "/index.html"
         labs_state = json.dumps(json.dumps(research_state()))
         with sync_playwright() as pw:
@@ -378,6 +419,7 @@ def main(out_dir: Path) -> None:
                 research = tab == "research"
                 ctx = browser.new_context(
                     viewport={"width": 1440, "height": 900},
+                    device_scale_factor=2,
                     color_scheme=scheme,
                     reduced_motion="reduce",
                     timezone_id="America/Chicago",

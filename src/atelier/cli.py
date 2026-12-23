@@ -449,10 +449,20 @@ def _learn_order(args: argparse.Namespace, hooks: Hooks) -> None:
     print(f"your marks: {text}")
 
 
+def _demo_profile(args: argparse.Namespace, profile: Path) -> None:
+    """A fresh clone on the demo data starts from the example profile; one that is there is yours."""
+    if resolve_data(Path(args.root)).kind == "demo" and not profile.exists():
+        profile.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(ROOT / "profile.example.toml", profile)
+        print(f"atelier: {profile} is a copy of profile.example.toml; edit it", file=sys.stderr)
+
+
 def cmd_run(args: argparse.Namespace, hooks: Hooks) -> int:
     paths = _paths(args)
     if args.dry_run:
         return _dry_run(paths)
+    if args.profile is None:
+        _demo_profile(args, paths.profile)
     health = _refresh_path(paths)
     try:
         with run_lock(paths.lock):

@@ -22,6 +22,7 @@ when the title gives it, else the surname the lab is named for.
 import re
 import unicodedata
 from dataclasses import dataclass
+from functools import lru_cache
 
 # Degrees and credentials printed after a name ("Name, MD PhD", "Name, PhD, MPH"). After a comma
 # every one of these is dropped; without a comma only the unambiguous ones are (``_BARE``):
@@ -31,7 +32,7 @@ _CREDENTIALS = frozenset(
         "phd", "md", "mba", "mph", "ms", "msc", "ma", "mfa", "ba", "bs", "bsc", "jd", "llm",
         "dphil", "mbbs", "mbchb", "dds", "dmd", "do", "dvm", "pharmd", "rn", "bsn", "msn", "np",
         "dnp", "pa", "faan", "facs", "facp", "frcp", "frcpc", "fasco", "faha", "msw", "lcsw",
-        "edd", "drph", "mhs", "mscr", "mpp", "mpa", "mhsa", "ms ed", "abpp", "jr", "sr", "ii",
+        "edd", "drph", "frs", "fba", "mhs", "mscr", "mpp", "mpa", "mhsa", "ms ed", "abpp", "jr", "sr", "ii",
         "iii", "iv",
     }
 )  # fmt: skip
@@ -84,6 +85,7 @@ NICKNAMES: dict[str, tuple[str, ...]] = {
     "frank": ("francis", "franklin"),
     "pat": ("patrick", "patricia"),
     "kathy": ("katherine", "kathryn", "catherine"),
+    "cathy": ("catherine", "katherine"),
     "nat": ("nathan", "nathaniel", "natalie"),
     "ted": ("edward", "theodore"),
     "phil": ("philip", "phillip"),
@@ -228,6 +230,7 @@ def strip_credentials(text: str) -> str:
     return " ".join(words).strip(" ,")
 
 
+@lru_cache(maxsize=65536)  # one build reads the same few thousand names many times over
 def parse_name(raw: str) -> PersonName:
     """``raw`` parsed into a ``PersonName`` (see the module docstring)."""
     notes = tuple(n.strip() for n in _PARENS.findall(raw) if n.strip())

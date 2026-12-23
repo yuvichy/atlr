@@ -1,0 +1,184 @@
+# The fields Research groups labs and people by, in the order the page lists them. It is data, not
+# code: another project brings its own list. A field is only ever shown as its word.
+#   id     short and permanent: saved filters and the directory use it
+#   name   a heading
+#   short  a cell
+#   said   inside a sentence: "26 labs listed under other fields also work on AI"
+
+home = "UChicago" # everything else stands under "Outside UChicago"
+partners = ["TTIC", "Argonne", "Fermilab", "MBL", "NORC"]
+
+# Pages that list people of other universities beside their own: being on one is not a post.
+guest_lists = ["Neubauer Collegium"]
+
+# Where a professor's named work ("Q8R") is their lab even when its name does not say so. In the other
+# fields such a name is a project or a series, listed under "centers and programs".
+lab_fields = ["ai", "cs", "math", "phys", "chem", "eng", "earth", "bio", "neuro", "med"]
+
+# The field of somebody no directory gives one for, from their department: the first line whose word
+# begins a word of the department's name. A department in no line gives none.
+departments = [
+  ["neurolog", "med"], ["neurosurg", "med"], ["neuro", "neuro"], ["mind and biology", "neuro"], ["psycholog", "neuro"],
+  ["computer", "cs"], ["ttic", "cs"], ["data science", "cs"],
+  ["computational and applied math", "math"], ["mathemat", "math"], ["statistic", "math"],
+  ["geophys", "earth"], ["epic", "earth"], ["climate", "earth"],
+  ["biophysical", "bio"], ["quantum", "eng"], ["molecular engineering", "eng"], ["pme", "eng"],
+  ["chemi", "chem"], ["materials research", "chem"], ["franck", "phys"],
+  ["physics", "phys"], ["fermi", "phys"], ["kavli", "phys"], ["astro", "phys"],
+  ["genetics", "bio"], ["biochem", "bio"], ["biolog", "bio"], ["ecolog", "bio"], ["ben may", "bio"],
+  ["microbio", "bio"], ["medic", "med"], ["surg", "med"], ["patholog", "med"], ["pediatric", "med"],
+  ["psychiatr", "med"], ["anesthes", "med"], ["radi", "med"],
+  ["obstetric", "med"], ["ophthalm", "med"], ["orthop", "med"], ["health", "med"], ["cancer", "med"],
+  ["econom", "econ"], ["becker friedman", "econ"], ["booth", "econ"], ["business", "econ"],
+  ["law", "law"], ["public policy", "law"], ["political", "law"],
+  ["social work", "edu"], ["education", "edu"],
+  ["sociolog", "soc"], ["anthropolog", "soc"], ["human development", "soc"], ["urban", "soc"],
+  ["art history", "art"], ["visual art", "art"],
+  ["cinema", "film"], ["music", "film"], ["theater", "film"],
+  ["philosoph", "phil"], ["divinity", "phil"],
+  ["history", "hist"], ["language", "hist"], ["literature", "hist"], ["linguistic", "hist"],
+  ["classics", "hist"], ["creative writing", "hist"], ["ancient cultures", "hist"],
+]
+
+# How pages write the organizations above, and the web addresses that are theirs.
+[org_names]
+"University of Chicago" = "UChicago"
+"Toyota Technological Institute" = "TTIC"
+"Fermi National" = "Fermilab"
+"Marine Biological Laboratory" = "MBL"
+
+[hosts]
+"uchicago.edu" = "UChicago"
+"chicagobooth.edu" = "UChicago"
+"uchicagomedicine.org" = "UChicago"
+"uchospitals.edu" = "UChicago"
+"ttic.edu" = "TTIC"
+"anl.gov" = "Argonne"
+"fnal.gov" = "Fermilab"
+"mbl.edu" = "MBL"
+"norc.org" = "NORC"
+
+[[field]]
+id = "ai"
+name = "AI and machine learning"
+short = "AI"
+said = "AI"
+
+[[field]]
+id = "cs"
+name = "Computer science and software"
+short = "Computing"
+said = "computing"
+
+[[field]]
+id = "math"
+name = "Math and statistics"
+short = "Math, stats"
+said = "math or statistics"
+
+[[field]]
+id = "phys"
+name = "Physics and astronomy"
+short = "Physics"
+said = "physics"
+
+[[field]]
+id = "chem"
+name = "Chemistry and materials"
+short = "Chemistry"
+said = "chemistry"
+
+[[field]]
+id = "eng"
+name = "Engineering and quantum"
+short = "Engineering"
+said = "engineering"
+
+[[field]]
+id = "earth"
+name = "Earth, climate and environment"
+short = "Earth"
+said = "earth and climate"
+
+[[field]]
+id = "bio"
+name = "Biology and genetics"
+short = "Biology"
+said = "biology"
+
+[[field]]
+id = "neuro"
+name = "Neuroscience and mind"
+short = "Neuro"
+said = "neuroscience"
+
+[[field]]
+id = "med"
+name = "Medicine and health"
+short = "Medicine"
+said = "medicine"
+
+[[field]]
+id = "econ"
+name = "Economics and business"
+short = "Economics"
+said = "economics"
+
+[[field]]
+id = "law"
+name = "Politics, policy and law"
+short = "Policy, law"
+said = "policy or law"
+
+[[field]]
+id = "soc"
+name = "Society and behavior"
+short = "Society"
+said = "society and behavior"
+
+[[field]]
+id = "edu"
+name = "Education and social work"
+short = "Education"
+said = "education"
+
+[[field]]
+id = "art"
+name = "Visual art and design"
+short = "Visual art"
+said = "visual art"
+
+[[field]]
+id = "film"
+name = "Film, media, music and performance"
+short = "Film, music"
+said = "film or music"
+
+[[field]]
+id = "hist"
+name = "History, language and literature"
+short = "History, lit"
+said = "history or literature"
+
+[[field]]
+id = "phil"
+name = "Philosophy and religion"
+short = "Philosophy"
+said = "philosophy"
+
+# The rater's 13 fields (atelier.me.ratings.FIELDS) in these terms, for a filter saved before. All
+# the ids an old field stood for, so a saved filter never leaves somebody out; none: no filter.
+[old]
+"CS" = ["cs", "ai"]
+"Statistics/Data Science" = ["math", "ai"]
+"Economics/Business" = ["econ"]
+"Neuroscience" = ["neuro"]
+"Physics" = ["phys"]
+"Chemistry/Materials" = ["chem", "eng"]
+"Biology/Medicine" = ["bio", "med"]
+"Math" = ["math"]
+"Philosophy/Humanities" = ["phil", "hist"]
+"Social Science" = ["soc", "edu"]
+"Policy/Law" = ["law"]
+"Art/Design" = ["art", "film"]
+"Other" = []

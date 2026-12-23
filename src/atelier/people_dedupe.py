@@ -45,7 +45,11 @@ Matching (never on a name alone):
   in its department family or with its lab page; with several or none it stays a lab row.
 
 Pairs with the same key that are not merged are returned as ``ambiguous`` in the report
-(``data/people_ambiguous.json``) so they can be checked by hand.
+(``data/people_ambiguous.json``) so they can be checked by hand. *You said so* is the check by
+hand: rows the user said are one person (People's = key, a record's ``same`` set in
+``local/tracking.json``, ``said_same``) join after every other rule; a conflict or a clash of
+names between the records either side holds still keeps them apart, changes no other join, and
+the report says so.
 
 The merged record is the *survivor*: a person's own row over a lab row, then a record read this
 run over one carried with last run's data, then the record whose id (or a former id) was in the
@@ -62,14 +66,24 @@ cleaned display name; a dash tail becomes a topic. ``Merge.rules`` names the rul
 each group.
 """
 
+import json
 import re
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date
+from itertools import combinations
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from atelier.models import Contacts, Opportunity, OppType, Status, canonical_url
+from atelier.models import (
+    LAB_VERIFIED,
+    Contacts,
+    LabProfile,
+    Opportunity,
+    OppType,
+    Status,
+    canonical_url,
+)
 from atelier.normalize import RECENT_WORKS_CAP
 from atelier.person_names import (
     PersonName,
@@ -533,7 +547,11 @@ def _contacts(head: Opportunity, rest: list[Opportunity]) -> Contacts | None:
         if not out.email and other.email:
             out = replace(out, email=other.email, email_url=other.email_url)
         if not out.lab_url and other.lab_url:
-            out = replace(out, lab_url=other.lab_url, lab_status=other.lab_status)
+            out = replace(
+                out, lab_url=other.lab_url, lab_status=other.lab_status, lab_name=other.lab_name
+            )
+        elif not out.lab_name and other.lab_name and _canon(out.lab_url) == _canon(other.lab_url):
+            out = replace(out, lab_name=other.lab_name)  # one site, and only one copy has its name
         if not out.page_url and other.page_url:
             out = replace(
                 out,
@@ -543,6 +561,10 @@ def _contacts(head: Opportunity, rest: list[Opportunity]) -> Contacts | None:
                 research_text=out.research_text or other.research_text,
                 checked=out.checked or other.checked,
             )
+    for hand in (c for c in pool if c.lab_name_status == LAB_VERIFIED):
+        out = replace(out, lab_name=hand.lab_name, lab_name_status=LAB_VERIFIED)
+        if hand.lab_status == LAB_VERIFIED:
+            return replace(out, lab_url=hand.lab_url, lab_status=LAB_VERIFIED)
     return out
 
 
@@ -562,6 +584,25 @@ def _profile_text(item: Opportunity) -> int:
     if p is None:
         return -1
     return len(p.summary or "") + len(p.own_words or "") + 20 * len(p.tags)
+
+
+def _profile(everyone: list[Opportunity]) -> LabProfile | None:
+    """The best-evidenced record's profile. When it has no checked one-liner and another copy has,
+    that line comes along: the page would lose it."""
+    best = _best(everyone, _profile_text).profile
+    if best is None or (best.one_liner and best.one_liner_key):
+        return best
+    donor = _first(
+        o.profile for o in everyone if o.profile and o.profile.one_liner and o.profile.one_liner_key
+    )
+    if donor is None:
+        return best
+    return replace(
+        best,
+        one_liner=donor.one_liner,
+        one_liner_key=donor.one_liner_key,
+        one_liner_model=donor.one_liner_model,
+    )
 
 
 def _crawl_text(item: Opportunity) -> int:
@@ -621,7 +662,6 @@ def _fold(
     active = [o.research_active for o in everyone if o.research_active is not None]
     directory = _first(o for o in everyone if o.in_directory)
     ids = _union(i for o in rest for i in (o.id, *o.former_ids, *o.merged_ids))
-    profiled = _best(everyone, _profile_text)
     crawled = _best(everyone, _crawl_text)
     return replace(
         head,
@@ -640,7 +680,7 @@ def _fold(
         research_active=(True if True in active else (active[0] if active else None)),
         research_evidence=_union(e for o in everyone for e in o.research_evidence),
         extras=_first(o.extras for o in fresh),
-        profile=profiled.profile,
+        profile=_profile(everyone),
         lab_crawl=crawled.lab_crawl,
         why_match=max((o.why_match for o in everyone), key=len),
         first_seen=min(o.first_seen for o in everyone),
@@ -702,20 +742,64 @@ class _Groups:
         return out
 
 
+YOU_SAID = "you said so"
+SAID_BUT = "you said one person, but "  # a refused join's reason starts with it
+
+
+def said_same(path: Path, warnings: list[str]) -> tuple[tuple[str, str], ...]:
+    """The pairs of records the user said are one person: every two ids of each record's
+    ``same`` set in ``local/tracking.json`` (People's = key, saved by ``atelier serve``), the
+    record's own id with them. The set holds the id = was pressed on too, so it says the same
+    under whichever id the page moves the record to after a fold. A missing file gives none; an
+    unreadable one gives none and a warning (those people stay apart this run)."""
+    if not path.exists():
+        return ()
+    try:
+        records = json.loads(path.read_text(encoding="utf-8"))["items"]
+        if not isinstance(records, dict):
+            raise TypeError("items is not an object")
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        warnings.append(
+            f"People dedupe: could not read your tracking file ({type(exc).__name__}); the "
+            "people you said are one person stay apart this run"
+        )
+        return ()
+    return tuple(
+        pair
+        for key, rec in records.items()
+        if isinstance(rec, dict) and isinstance(rec.get("same"), list)
+        for pair in combinations(
+            dict.fromkeys([str(key), *(i for i in rec["same"] if isinstance(i, str) and i)]), 2
+        )
+    )
+
+
+def _ids(item: Opportunity) -> set[str]:
+    return {item.id, *item.former_ids, *item.merged_ids}
+
+
+def _said(a: Opportunity, b: Opportunity, said: Collection[frozenset[str]]) -> bool:
+    ids_a, ids_b = _ids(a), _ids(b)
+    return any(frozenset((x, y)) in said for x in ids_a for y in ids_b)
+
+
 def _components(
     bucket: list[_Rec],
     listings: Collection[str],
     apart: Collection[str],
     personal: Collection[str] = (),
+    said: Collection[frozenset[str]] = frozenset(),
 ) -> tuple[list[tuple[list[int], tuple[str, ...]]], list[Ambiguous]]:
     """Groups of positions in ``bucket`` that are one person (with the rules that joined
     them), and the unmerged pairs. Concrete identifiers join first; a group whose members
     conflict is not merged at all. Context rules then join groups of one uncommon name only
-    when no member of one conflicts with a member of the other."""
+    when no member of one conflicts with a member of the other. What the user said (``said``)
+    joins last, on the same condition, so a pair that is refused changes no other join."""
     groups = _Groups(len(bucket))
     reasons: dict[tuple[int, int], str] = {}
     weak: list[tuple[int, int, str, bool]] = []
-    blocked: set[tuple[int, int]] = set()
+    blocked: dict[tuple[int, int], str] = {}
+    told: list[tuple[int, int]] = []
     for i, a in enumerate(bucket):
         for j in range(i + 1, len(bucket)):
             b = bucket[j]
@@ -725,6 +809,8 @@ def _components(
             veto = _conflict(a.item, b.item)
             if a.item.id in apart and b.item.id in apart:
                 veto = "split after the contacts step read a different email"
+            if _said(a.item, b.item, said):
+                told.append((i, j))
             proof = (
                 None
                 if veto
@@ -738,7 +824,7 @@ def _components(
                 bypass = rule == PROFILE_PATH and _path_link(a, b, listings)[1]
                 weak.append((i, j, rule, bypass))
             if veto:
-                blocked.add((i, j))
+                blocked[(i, j)] = veto
             reasons[(i, j)] = (
                 veto
                 or why
@@ -785,12 +871,26 @@ def _components(
             for y in right
         ):
             groups.join(i, j, rule)
-    found = groups.members()
-    merged = [
-        (ms, tuple(sorted(groups.rules[root])))
-        for root, ms in found.items()
-        if len(ms) > 1 and not set(ms) & split
-    ]
+    parts: list[tuple[list[int], set[str]]] = []
+    for root, ms in groups.members().items():
+        parts += [([m], set()) for m in ms] if set(ms) & split else [(ms, groups.rules[root])]
+    refused: set[tuple[int, int]] = set()
+    for i, j in told:
+        one, two = (next(p for p in parts if n in p[0]) for n in (i, j))
+        if one is two:
+            continue  # joined already
+        why = blocked.get((i, j)) or _names_clash(i, j)
+        if why is None:
+            between = [(min(x, y), max(x, y)) for x in one[0] for y in two[0]]
+            found = (blocked.get(p) or _names_clash(*p) for p in between)
+            why = next((f"{w} with a row it is joined to" for w in found if w), None)
+        if why:
+            refused.add((i, j))
+            reasons[(i, j)] = f"{SAID_BUT}{why}"
+            continue
+        parts = [p for p in parts if p is not one and p is not two]
+        parts.append((sorted(one[0] + two[0]), one[1] | two[1] | {YOU_SAID}))
+    merged = [(ms, tuple(sorted(rules))) for ms, rules in sorted(parts) if len(ms) > 1]
     joined = {m for ms, _ in merged for m in ms}
     unmerged = [
         Ambiguous(
@@ -799,7 +899,7 @@ def _components(
             reasons[(i, j)],
         )
         for (i, j) in sorted(reasons)
-        if i not in joined and j not in joined
+        if (i, j) in refused or (i not in joined and j not in joined)
     ]
     return merged, unmerged
 
@@ -957,13 +1057,16 @@ def dedupe_people(
     listing_urls: Iterable[str] = (),
     apart: Collection[str] = (),
     dismissed: Collection[str] = (),
+    together: Iterable[tuple[str, str]] = (),
 ) -> tuple[list[Opportunity], PeopleReport]:
     """Fold records of one person into one (see the module docstring). Other items and people
     with an empty name key pass through; records whose ids are in ``apart`` (a merge undone by
     ``split_conflicts``) are never merged with each other; ``dismissed`` are the ids the user
-    dismissed (``_dismissed``); a merged person sits where their first record was. People's
-    rows get their cleaned display names."""
+    dismissed (``_dismissed``); ``together`` are pairs of ids the user said are one person
+    (``said_same``); a merged person sits where their first record was. People's rows get their
+    cleaned display names."""
     listings = _canons(listing_urls)
+    said = {frozenset(p) for p in together if len(set(p)) == 2}
     recs: dict[int, _Rec] = {}
     buckets: dict[str, list[tuple[int, _Rec]]] = {}
     for n, item in enumerate(items):
@@ -980,7 +1083,7 @@ def dedupe_people(
     for bucket in buckets.values():
         if len(bucket) < 2:
             continue
-        groups, unmerged = _components([r for _, r in bucket], listings, apart, personal)
+        groups, unmerged = _components([r for _, r in bucket], listings, apart, personal, said)
         ambiguous += unmerged
         for members, rules in groups:
             group = [bucket[m] for m in members]
@@ -1005,6 +1108,93 @@ def dedupe_people(
     ]
     out, by_surname = _lab_surnames(out, listings, personal)
     return out, PeopleReport(tuple(merges + by_surname), tuple(ambiguous))
+
+
+def _names_differ(a: Opportunity, b: Opportunity) -> bool:
+    x, y = (parse_name(o.contact_name or o.title) for o in (a, b))
+    return names_agree(x, y) in (None, "middle")
+
+
+def fold_known(
+    items: Sequence[Opportunity],
+    groups: Iterable[Sequence[str]],
+    *,
+    always: bool = False,
+    sure: bool = False,
+) -> list[Opportunity]:
+    """Fold each group of ids known to be one person, the first of a person's own rows leading (a
+    directory record before others). Emails that differ, or one directory listing both, keep the group
+    apart, unless ``sure`` (somebody looked: they are one) or ``always``: the first id is the person, and
+    the others are records of their lab, whose status and dates are not theirs."""
+    at = {i.id: i for i in items}
+    out = {i.id: i for i in items}
+    for group in groups:
+        members = [out[i] for i in dict.fromkeys(group) if i in out]
+        if len(members) < 2:
+            continue
+        if always:
+            head, rest = members[0], members[1:]
+            rest = [
+                replace(o, last_checked=min(o.last_checked, head.last_checked), stale=head.stale)
+                for o in rest
+            ]
+            folded = replace(
+                _fold([head, *rest], 0),
+                faculty_status=head.faculty_status,
+                faculty_note=head.faculty_note,
+                sources=head.sources,
+                departments=head.departments,
+            )
+        else:
+            pairs = [(a, b) for n, a in enumerate(members) for b in members[n + 1 :]]
+            if not sure and any(_conflict(a, b) or _names_differ(a, b) for a, b in pairs):
+                continue
+            pick = next((n for n, o in enumerate(members) if o.in_directory), 0)
+            head = members[pick]
+            folded = _fold(members, pick)
+        for member in members:
+            del out[member.id]
+        out[head.id] = folded
+    return [out[i] for i in at if i in out]
+
+
+def namesakes(
+    items: Iterable[Opportunity], *, listing_urls: Iterable[str] = ()
+) -> dict[str, list[dict[str, str | None]]]:
+    """For each People row, the other rows whose names the dedupe reads as one person's
+    (``names_agree`` "same", "nickname" or "initial": "Wren M Hollis" and "Wren M. Hollis",
+    "Bill Tamsin" and "William L. Tamsin"), so People's = can offer every row a "you said so"
+    would fold, not only rows printed alike. Each is ``{"id", "apart"}``: ``apart`` is why the
+    dedupe (``_components``, asked with this pair said to be one person) still keeps the two
+    apart ("different emails", or a clash with a third record it joins to one of them), or
+    None: it folds them. Names with different middle initials are left out: a group holding
+    them is never folded."""
+    listings = _canons(listing_urls)
+    out: dict[str, list[dict[str, str | None]]] = {}
+    buckets: dict[str, list[_Rec]] = {}
+    recs = [_parse(i) for i in items if i.type is OppType.LAB]
+    for rec in recs:
+        if key := _bucket_key(rec):
+            buckets.setdefault(key, []).append(rec)
+    personal = _personal_labs(recs, listings)
+    for bucket in buckets.values():
+        for i, a in enumerate(bucket):
+            for b in bucket[i + 1 :]:
+                if names_agree(a.name, b.name) in (None, "middle"):
+                    continue
+                pair = (a.item.id, b.item.id)
+                _, unmerged = _components(bucket, listings, (), personal, {frozenset(pair)})
+                apart = next(
+                    (
+                        u.reason.removeprefix(SAID_BUT)
+                        for u in unmerged
+                        if u.ids == pair and u.reason.startswith(SAID_BUT)
+                    ),
+                    None,
+                )
+                out.setdefault(a.item.id, []).append({"id": b.item.id, "apart": apart})
+                out.setdefault(b.item.id, []).append({"id": a.item.id, "apart": apart})
+    return out
 
 
 def save_report(

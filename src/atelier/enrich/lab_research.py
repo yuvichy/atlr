@@ -56,12 +56,13 @@ from atelier.enrich.contacts import (
     _names_personal_path,
     _surname,
     belongs_to,
+    off_directory,
 )
 from atelier.enrich.labsite import registrable
 from atelier.models import (
     LAB_FROM_RESEARCH,
-    LAB_FROM_SEARCH,
     LAB_SIGNALS,
+    LAB_UNCONFIRMED,
     Contacts,
     Opportunity,
     OppType,
@@ -81,14 +82,10 @@ STANCES = {
     "none found": "none found",
 }
 _FENCE = re.compile(r"```(?:toml)?[ \t]*\r?\n(.*?)\r?\n```", re.DOTALL)
-_DIRECTORY = re.compile(
-    r"/(?:faculty|people|directory|profiles?|staff|bios?|experts?)/", re.IGNORECASE
-)
 INSTITUTION_DOMAINS = frozenset({"uchicago.edu", "uchospitals.edu"})
 SHOWN = 80  # characters of an untrusted value printed to the terminal
 _DIRECTORY_HOSTS = frozenset({"faculty", "people", "directory", "profiles"})
-_LAB_WORD = re.compile(r"\b(?:lab|labs|laboratory|group)\b", re.IGNORECASE)
-_REPLACEABLE = (None, LAB_FROM_SEARCH, LAB_FROM_RESEARCH)
+_REPLACEABLE = (None, *LAB_UNCONFIRMED, LAB_FROM_RESEARCH)
 
 
 @dataclass(frozen=True)
@@ -223,13 +220,6 @@ def _https(url: str) -> str:
     return "https://" + url[len("http://") :] if url.lower().startswith("http://") else url
 
 
-def _lab_like(host: str, path: str) -> bool:
-    """A host or path prefix that is a lab's own site: a lab or group word in its own host part
-    or path (``quill-lab.example.edu``, ``/quill-group/``; never a department host)."""
-    labels = [x for x in host.split(".") if x != "www"]
-    return bool(_LAB_WORD.search(".".join(labels[:-2]) + path))
-
-
 def checked_url(url: str, item: Opportunity, given_name: object = None) -> tuple[str | None, str]:
     """(the link to keep or None, why): http is upgraded to https; a member page inside a lab
     site (``quill-lab.example.edu/People/x.php``) is trimmed to the lab site; a directory,
@@ -256,13 +246,12 @@ def checked_url(url: str, item: Opportunity, given_name: object = None) -> tuple
     if host in _PERSONAL_HOSTS and not segments:
         return None, "a bare shared host"
     first = host.split(".")[0]
-    directory = _DIRECTORY.search(parts.path + "/")
     home = segments[:1] and segments[0].startswith("~")  # a ~user home page: their own site
-    if named or home or (directory is None and first not in _DIRECTORY_HOSTS):
+    site = off_directory(fixed)
+    if named or home or (site == fixed and first not in _DIRECTORY_HOSTS):
         return fixed, note
-    prefix = parts.path[: directory.start() + 1] if directory else "/"
-    if directory and _lab_like(host, prefix):
-        return f"https://{parts.netloc}{prefix}", "trimmed to the lab site"
+    if site is not None and site != fixed:
+        return site, "trimmed to the lab site"
     return None, "a directory or department profile page"
 
 

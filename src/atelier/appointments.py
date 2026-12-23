@@ -81,7 +81,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from atelier.collectors.labstaff import JOINT_DEPARTMENT, is_lab_staff
-from atelier.models import LAB_FROM_SEARCH, Opportunity, OppType
+from atelier.models import LAB_UNCONFIRMED, Opportunity, OppType
 from atelier.profile import FacultyStatus
 
 CORE = "core"
@@ -562,14 +562,14 @@ def _ours(host: str) -> bool:
 
 
 def _lab_urls(item: Opportunity) -> list[str]:
-    """The person's own lab links: not a web-search hit (unverified, and kept by name, so
-    maybe another person's) and not a crawled link found to be someone else's lab or a
+    """The person's own lab links: not an unconfirmed one (a web-search hit, or a lab
+    their page only names: maybe another person's) and not a crawled link found to be someone else's lab or a
     generic page ("mismatch") or their PI's lab ("pi_lab")."""
     found = item.contacts
     crawl = item.lab_crawl
     urls = [
         item.profile.lab_url if item.profile is not None else None,
-        found.lab_url if found is not None and found.lab_status != LAB_FROM_SEARCH else None,
+        found.lab_url if found is not None and found.lab_status not in LAB_UNCONFIRMED else None,
         crawl.lab_url if crawl is not None and crawl.lab_check not in _NOT_OWN_LAB else None,
     ]
     return [u for u in urls if u]

@@ -30,6 +30,10 @@ roles and organizations, and mix a page's words with notes about it. ``collect``
       status = "leader has left"  # status: that, "inactive" or "active";
       merge = ["Lantern Light Lab"]  # merge: other rows of this lab, by name or {name, org, leader, site};
       aka = ["LLL"]            # aka: other names it goes by
+      # what somebody read about undergraduates on the lab's page: open, has, had or no with the page's
+      # words, or "blank" (read, says nothing); own = false: the words are a reader's, not the page's
+      undergrads = {code = "open", quote = "...", url = "https://...", checked = "2026-12-22"}
+      how_to_join = {quote = "...", url = "https://...", checked = "2026-12-22"}
       # another organization the survey read into this row gets a row of its own, with the names, pages,
       # people and news that are its own; ``url`` and ``leaders`` of the fix say whose the rest is
       split = [{name = "Lantern Exchange", url = "https://...", leaders = ["Bo Reed"], works_on = "..."}]
@@ -173,6 +177,7 @@ _CODES = (
         r"\b(?:works? with|working with|collaborat|mentor|advis|supervis|includ|lists?|listed|team|our lab"
         r"|research|trains?|program)\w*", re.IGNORECASE)),
 )  # fmt: skip
+_BY_HAND_CODES = {"open": "open", "has": "has", "had": "had", "no": "no", "blank": "–"}
 _COURSES = re.compile(
     r"\b(?:major|minor|courses?|teach\w*|thes[ei]s|student organi[sz]ation)\b", re.IGNORECASE
 )
@@ -1083,6 +1088,26 @@ def _split(labs: list[Row], fixes: Iterable[Row]) -> None:
             )
 
 
+def _told(fix: Row, key: str) -> Row:
+    """What somebody read on the lab's page, as the row keeps it: also whether the words are the page's."""
+    said, code = fix[key], {}
+    where = f"{FIXES}: {key} of {fix['name']!r}"
+    if key == "undergrads":
+        if said.get("code") not in _BY_HAND_CODES:
+            raise ValueError(f"{where} has no code open, has, had, no or blank")
+        code = {"code": _BY_HAND_CODES[said["code"]]}
+    try:
+        day = date.fromisoformat(str(said.get("checked"))).isoformat()
+    except ValueError as exc:
+        raise ValueError(f"{where} needs checked, the day it was read") from exc
+    if said.get("code") == "blank":
+        return {**code, "quote": None, "url": None, "checked": day}
+    quote, url = _text(said.get("quote")), _link(said.get("url"))
+    if quote is None or url is None:
+        raise ValueError(f"{where} needs a quote and the url of its page")
+    return {**code, "quote": quote, "url": url, "checked": day, "own": said.get("own", True)}
+
+
 def _fix(rows: list[Row], fixes: Iterable[Row], fields: FieldList, what: str) -> list[Row]:
     """The corrections by hand; one that names no row, or two, stops the import: it would be lost."""
     gone: set[int] = set()
@@ -1118,6 +1143,7 @@ def _fix(rows: list[Row], fixes: Iterable[Row], fields: FieldList, what: str) ->
             row["status_by_hand"] = True
         if "kind" in fix:
             row["kind"], row["kind_by_hand"] = fix["kind"], True
+        row.update({k: _told(fix, k) for k in ("undergrads", "how_to_join") if k in fix})
         row["aka"] = list(dict.fromkeys((*row["aka"], *_list(fix.get("aka")))))
         if "rename" in fix:
             row["aka"] = list(dict.fromkeys((*row["aka"], row["name"])))

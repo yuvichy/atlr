@@ -50,6 +50,7 @@ from atelier.people_dedupe import SHARED_HOST_SURNAMES
 from atelier.person_names import PersonName, fold, names_agree, parse_name
 from atelier.quotes import survey_words, without_notes
 from atelier.research_contract import (
+    MAX_LINE,
     TYPE_WORDS,
     ArtSoftware,
     Dated,
@@ -66,6 +67,7 @@ from atelier.research_contract import (
 from atelier.work_line import plain_line, starts_with_filler
 
 FILE_NAME = "directory.json"
+LINES_NAME = "short-lines.json"
 RECENT_DAYS = 731  # "recent" is the last 24 months
 MAX_RECENT = 5
 
@@ -475,9 +477,12 @@ _SIGNALS = {
 
 
 def _quoted(said: Row | None) -> Row | None:
-    """A survey's sentence, and whether it is the page's own (D030, ``quotes.survey_words``)."""
+    """A survey's sentence, and whether it is the page's own (D030, ``quotes.survey_words``). What was
+    read by hand says so itself, also that the page is silent."""
     if not said:
         return None
+    if "own" in said or not said["quote"]:
+        return said
     words, own = survey_words(said["quote"])
     return {**said, "quote": words, "own": own}
 
@@ -762,6 +767,7 @@ def _built(
         "field_others": ids[1 : 1 + MAX_OTHERS],
         "field_source": source if ids else None,
         "works_on": _work(draft, by_id, not alone.isdisjoint(draft.leaders[:1]), what["program"]),
+        "line": None,  # when every lab has its id (``_short_lines``)
         "leaders": draft.leaders,
         "members": draft.members,
         "recent": recent,
@@ -833,6 +839,29 @@ def _keep_ids(
 
 
 # ---- people -------------------------------------------------------------------------------------
+
+
+def _short_lines(path: Path, labs: Iterable[Lab], warnings: list[str]) -> None:
+    """What each lab works on, short enough for a list: ``{"lines": {lab id: text}}`` in a file of its
+    own beside the directory, so any build shows it without a new import. A lab whose id changed is
+    found by an old one. The file is optional and never stops a build: a file or a text that cannot
+    be used is left out with a warning, and the list shows ``works_on``."""
+    try:
+        lines = json.loads(path.read_text(encoding="utf-8"))["lines"]
+        texts = {i: " ".join(t.split()) for i, t in lines.items() if isinstance(t, str)}
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+        warnings.append(f"{path.name}: left out, cannot be read: {type(exc).__name__}: {exc}")
+        return
+    fit = {i: t for i, t in texts.items() if t and len(t) <= MAX_LINE}
+    if bad := [i for i in lines if i not in fit]:
+        warnings.append(
+            f"{path.name}: {len(bad)} left out, not a text of 1 to {MAX_LINE} characters:"
+            f" {', '.join(bad[:3])}{', …' if len(bad) > 3 else ''}"
+        )
+    for lab in labs:
+        lab["line"] = next((fit[i] for i in (lab["id"], *lab["former_ids"]) if i in fit), None)
 
 
 def _view(item: Opportunity, row: Row | None) -> dict[str, Any]:
@@ -986,6 +1015,7 @@ def research(
     _tell_apart(done)
     _name_others(done, kept, orgs)
     _keep_ids(kept, done, before, people.ids)
+    _short_lines(path.with_name(LINES_NAME), done, warnings)
     _tie(done, facts)
     art = {p: _art(r["art"]) for p, r in entries.items() if r.get("art")}
     coverage = cast(LabCoverage | None, raw.get("coverage"))

@@ -119,6 +119,7 @@ class Lab(TypedDict):
     field_others: list[str]
     field_source: str | None
     works_on: str | None
+    line: str | None  # what it works on in at most MAX_LINE characters: what a list shows
     leaders: list[str]
     members: list[Member]
     recent: list[Dated]
@@ -157,6 +158,7 @@ class LabCoverage(TypedDict):
     checked: str
 
 
+MAX_LINE = 60
 LAB_KEYS = frozenset(Lab.__annotations__)
 PERSON_KEYS = frozenset(PersonFacts.__annotations__)
 PAYLOAD_KEYS = (
@@ -226,6 +228,8 @@ def _said(name: str, said: Mapping[str, Any] | None) -> Iterable[str]:
 def _lab(lab: Mapping[str, Any], people: Mapping[str, Mapping[str, Any]]) -> Iterable[str]:
     if not _LAB_ID.fullmatch(lab["id"]):
         yield "id is not lab: and 16 hex digits"
+    if len(lab["line"] or "") > MAX_LINE:
+        yield f"line is over {MAX_LINE} characters"
     if not lab["short"] or (lab["kind"] is not None and lab["kind"] != lab["kind"].casefold()):
         yield "no short name, or a kind that is not one plain word"
     names = [lab["name"], lab["short"]]

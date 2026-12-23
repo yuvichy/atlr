@@ -2,6 +2,9 @@
 
     uv run python scripts/readme_shots.py docs/images
 
+The two pictures in the README show the public demo page (``scripts/demo_site.py``); its moving picture
+is recorded from the same page. The others show ``tests/`` data.
+
 Everything shown is invented: the labs and people of ``tests/research_fixture`` on Research, the
 ``tests/site_demo`` people (example.edu) on the other pages, a few stars and email
 stages seeded into a throwaway browser profile, kits and interest areas written to a temp folder.
@@ -13,15 +16,17 @@ import json
 import sys
 import tempfile
 import threading
-from datetime import date
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tests"))
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(ROOT / "scripts"))
 
-from playwright.sync_api import sync_playwright
-from research_fixture import LABS, payload, write_research
+import demo_site
+from playwright.sync_api import Browser, sync_playwright
+from research_fixture import payload, write_research
 from research_fixture import state as research_state
 from site_demo import program
 from site_fixtures import CLOCK, PROGRAM_EXTRAS, all_items, extras_for, inject
@@ -369,6 +374,40 @@ def tell_work(data: dict) -> dict:
     return data
 
 
+def demo_shots(browser: Browser, page_dir: Path, out_dir: Path) -> None:
+    """The README's two pictures: a lab's details beside the list, and the programs that are worth it."""
+    day = date(2026, 12, 23)
+    index = demo_site.build(page_dir, day)
+    for name, tab, cell, keys in (
+        ("research-detail.png", "research", "tr.labrow:nth-of-type(8) td.research", ("Enter",)),
+        ("opportunities.png", "deadlines", "", ("ArrowDown", "ArrowDown")),
+    ):
+        ctx = browser.new_context(
+            viewport={"width": 1440, "height": 900},
+            device_scale_factor=2,
+            color_scheme="light",
+            reduced_motion="reduce",
+            timezone_id="America/Chicago",
+        )
+        ctx.route(
+            "**/*", lambda r: r.continue_() if r.request.url.startswith("file:") else r.abort()
+        )
+        page = ctx.new_page()
+        page.on("pageerror", lambda e: print("PAGE ERROR", e))
+        page.clock.set_fixed_time(datetime(day.year, day.month, day.day, 18, tzinfo=UTC))
+        page.goto(f"{index.as_uri()}#{tab}")
+        page.wait_for_selector(".panel:not([hidden]) tr[data-key]")
+        page.wait_for_timeout(900)
+        if cell:
+            page.click(f".panel:not([hidden]) {cell}")
+        for k in keys:
+            page.keyboard.press(k)
+            page.wait_for_timeout(150)
+        page.wait_for_timeout(400)
+        page.screenshot(path=str(out_dir / name))
+        ctx.close()
+
+
 def main(out_dir: Path) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
@@ -414,7 +453,6 @@ def main(out_dir: Path) -> None:
                 tab: str,
                 scheme: str = "light",
                 keys: tuple[str, ...] = (),
-                at: str = "",
             ) -> None:
                 research = tab == "research"
                 ctx = browser.new_context(
@@ -445,8 +483,6 @@ def main(out_dir: Path) -> None:
                 page.wait_for_selector(".panel:not([hidden])")
                 page.evaluate(f"location.hash = '#{tab}'")
                 page.wait_for_timeout(900)
-                if at:
-                    page.click(f".panel:not([hidden]) tr[data-key='{at}'] td.relevance")
                 for k in keys:
                     page.keyboard.press(k)
                     page.wait_for_timeout(150)
@@ -455,13 +491,12 @@ def main(out_dir: Path) -> None:
                 ctx.close()
 
             shot("research.png", "research")
-            shot("research-detail.png", "research", at=LABS["one_leader"], keys=("Enter",))
             shot("email-list.png", "email")
-            shot("opportunities.png", "deadlines", keys=("ArrowDown", "ArrowDown"))
             shot("funded.png", "deadlines", keys=("}",))
             shot("todo.png", "todo", keys=("ArrowDown",))
             shot("settings.png", "settings", keys=("ArrowDown",))
             shot("dark.png", "research", scheme="dark")
+            demo_shots(browser, root / "demo", out_dir)
             browser.close()
         srv.shutdown()
 

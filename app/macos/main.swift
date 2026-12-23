@@ -291,7 +291,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
 
     @objc func showWindowAction(_ sender: Any?) { showWindow() }
 
-    /// View > People … Settings (⌘1–⌘5, Settings ⌘,): the page is the site URL's fragment; the site switches
+    /// View > Research … Settings (⌘1–⌘5, Settings ⌘,): the page is the site URL's fragment; the site switches
     /// tabs on hashchange (or reads the fragment when it loads), so no JavaScript bridge.
     @objc func showPage(_ sender: NSMenuItem) {
         guard let page = sender.representedObject as? String,
@@ -505,11 +505,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let downloads = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
         var name = (suggestedFilename as NSString).lastPathComponent
         // Only plain data files: anything else (no name, a dotfile, .app, .command...) becomes
-        // atelier-export.json.
-        let allowedExtensions: Set<String> = ["json", "csv", "txt"]
+        // atlr-export.json.
+        let allowedExtensions: Set<String> = ["json", "csv", "txt", "ics"]
         if name.hasPrefix(".")
             || !allowedExtensions.contains((name as NSString).pathExtension.lowercased()) {
-            name = "atelier-export.json"
+            name = "atlr-export.json"
         }
         let base = (name as NSString).deletingPathExtension
         let ext = (name as NSString).pathExtension
@@ -670,7 +670,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         // indented and without a key. Settings is ⌘, in the atlr menu, where macOS puts it.
         // Done (v18) is To do's last section, not a tab: #done lands the cursor on it.
         let pages = [
-            ("People", "people", "1"), ("Starred", "starred", ""), ("Email list", "email", ""),
+            ("Research", "research", "1"), ("Starred", "starred", ""), ("Email list", "email", ""),
             ("To do", "todo", "2"), ("Applications", "applications", ""), ("Done", "done", ""),
             ("Opportunities", "deadlines", "3"),
             ("Status", "status", "4"), ("You", "you", "5"), ("Settings", "settings", ""),

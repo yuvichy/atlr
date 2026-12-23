@@ -1,5 +1,5 @@
 /* atlr: ink on white paper. Every colour carries one meaning (docs/DESIGN.md).
-   Monospace everywhere except the explanation column, which is read as prose (system sans);
+   Monospace everywhere except the explanation column, which is read as prose (Charter, the serif the user chose: DESIGN 60);
    no external resources; no inline styles. */
 :root {
   color-scheme: light dark; /* native controls and scrollbars follow the page (dark mode, v9) */
@@ -40,7 +40,7 @@
   --ring: var(--ink-2); /* the keyboard focus ring: 8.9:1 on white, 7.0 on the cell fill; dark 9.5 / 7.2 */
   --side-w: 224px;     /*  the page sidebar (v8c; P7, DESIGN.md 39: 184 → 224 so Due soon reads) */
   --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
-  --sans: system-ui, -apple-system, "Segoe UI", Helvetica, Arial, sans-serif;
+  --sans: Charter, "Bitstream Charter", "Iowan Old Style", Georgia, serif; /* what you read in sentences: the user's choice (DESIGN 60); it comes with macOS */
 }
 
 /* ---- v16: the cursor, one definition for every list, menu and rail ----------------------------
@@ -146,7 +146,8 @@ body {
 /* v8c: the pages live in a sidebar; everything else is one column beside it */
 .app { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
 button, input, select, textarea { font: inherit; color: inherit; }
-/* bold is for page titles and dialog titles only; every other heading is the same weight as the text */
+/* bold is for titles: a page, a dialog, a panel and (DESIGN 51) a group of rows; every other heading
+   is the same weight as the text. The one other bold word is what is on: a tab, a stage, a mark. */
 h1, h2, h3, h4, h5, b, strong, th { font-weight: 400; }
 .dialog-box h2 { font-weight: 600; }
 .dim { color: var(--ink-3); }
@@ -220,7 +221,13 @@ html.in-mac-app .side-head { padding-top: 34px; }
 .due-more { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
 .due-when { flex: 0 0 5ch; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .due-when.urgent { color: var(--red); }
-.due-title { flex: 1 1 auto; min-width: 0; font-size: 13px; line-height: 17px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
+/* DESIGN 53: "6 hours left" is wider than the column of day counts, so it takes a line of its own,
+   and the title starts under it on the same edge as every other title */
+.due-row:has(> .due-when[data-hours]) { flex-wrap: wrap; row-gap: 1px; }
+.due-when[data-hours] { flex: 1 0 100%; }
+.due-when[data-hours] + .due-what { flex: 0 1 calc(100% - 5.54ch); margin-left: 5.54ch; } /* 6ch of the 12px row */
+.due-what { flex: 1 1 auto; min-width: 0; }
+.due-title { font-size: 13px; line-height: 17px; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
 .due-row:focus-visible, .due-more:focus-visible { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); color: var(--ink); }
 /* v18 QA: the "Closing this week" label under Due soon keeps the 26px row (app.js counts whole
    rows) but sets its words on the row's foot, so it reads as a new group, not one more row.
@@ -253,6 +260,19 @@ html.in-mac-app .side-head { padding-top: 34px; }
 .subtab-n { font-size: 12px; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
 .subtab-n:empty { display: none; }
 .subtab:focus-visible { outline-offset: -2px; }
+/* DESIGN 53: what is listed (starred.js, seeRow): words after the tabs, the chosen one underlined
+   like a tab. The same part on Research and Opportunities. */
+.see { display: flex; align-items: stretch; gap: 0 16px; margin-left: 12px; padding-left: 22px; position: relative; }
+.see[hidden] { display: none; }
+.see::before { content: ""; position: absolute; left: 0; top: 9px; bottom: 9px; width: 1px; background: var(--rule); }
+.see-k { align-self: center; color: var(--ink-3); }
+.see-word { display: inline-flex; align-items: center; gap: 1ch; padding: 0 2px; border: 0; background: none; color: var(--ink-3); cursor: pointer; white-space: nowrap; box-shadow: inset 0 -2px 0 transparent; }
+.see-word[aria-pressed="true"] { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
+.see-n { font-size: 12px; font-weight: 400; color: var(--ink-3); font-variant-numeric: tabular-nums; }
+.see-word:focus-visible { outline-offset: -2px; }
+/* the Starred section above the complete table: a full rule ends it; space parts the two lists */
+.grid tr.starred-last > td { border-bottom: 1px solid var(--rule); }
+.grid tr.starred-none > td { height: var(--row-h); padding-left: var(--gutter); }
 .top { padding: 0 16px; border-bottom: 1px solid var(--rule); flex: 0 0 auto; }
 /* P6 (DESIGN.md 38): the header never scrolls. A long "not saved" note gives way with "…" (never
    below "! not saved"; the whole note is its aria-description) before ⋯ could leave the screen;
@@ -291,14 +311,15 @@ html.in-mac-app .side-head { padding-top: 34px; }
 /* two classes, so it wins over .overlay's centring further down */
 .overlay.jump-overlay { align-items: flex-start; padding-top: 14vh; }
 /* two classes: .dialog-box's padding comes later in the file and would win */
-.dialog-box.jump-box { width: 64ch; max-width: calc(100vw - 48px); padding: 0; overflow: hidden; }
+.dialog-box.jump-box { width: 80ch; max-width: calc(100vw - 48px); padding: 0; overflow: hidden; }
 #jump-input {
   display: block; width: 100%; border: 0; border-bottom: 1px solid var(--rule);
   padding: 12px 16px; background: transparent; font-size: 14px;
 }
 #jump-input::placeholder { color: var(--ink-3); }
 #jump-input:focus { box-shadow: none; outline-offset: -2px; }
-.jump-list { max-height: 50vh; overflow: auto; padding: 4px 0; }
+/* whole rows only: half the window, rounded down to the row height (the 8px are the padding) */
+.jump-list { max-height: calc(round(down, 50vh - 8px, var(--row-h)) + 8px); overflow: auto; padding: 4px 0; }
 /* two columns that share the line: the note is whole whenever name and note fit side by side.
    When they don't, a grid hands the room out equally, so the shorter of the two stays whole
    ("program" beside a long title, a short name beside a long note) and the longer gives way,
@@ -319,6 +340,7 @@ html.in-mac-app .side-head { padding-top: 34px; }
 /* v7b: toolbar focus is the tab underline: 2px ink-2 under the control, square; a chip also
    takes the tint. The search box already has its own bottom rule. */
 .top .tb:focus-visible { outline-offset: -2px; box-shadow: var(--rule-under); }
+.top .more { min-width: 24px; min-height: 24px; padding: 2px 6px; } /* a target of 24px, its ring clear of the dots */
 .top .chip.tb:focus, .top .chip.tb:focus-visible { background: var(--here); }
 .top #search:focus, .top #search:focus-visible { box-shadow: none; }
 
@@ -367,23 +389,29 @@ main { flex: 1 1 auto; min-height: 0; display: flex; }
 }
 /* P9: the first row of a group scrolls clear of the sticky header and its group label too, so the
    label is never half under the header (36px header + one group row) */
-.grid tr.grp + tr[data-nav] > td { scroll-margin-top: calc(36px + var(--row-h) + 1px); }
+.grid tr.grp + tr[data-nav] > td { scroll-margin-top: calc(36px + var(--row-h) + 9px); }
 /* v9 (2026-12-20): nothing changes under the mouse. The
    cursor row is only a whisper (--cursor-row); the focused cell below is where you are. */
 .grid tr.sel > td { background: var(--cursor-row); }
 .grid tr.sel { outline: var(--cursor-line); outline-offset: -1.5px; }
 /* v7b: the focused cell is filled edge to edge with --focus, square; a link fills the slot it
    occupies, top to bottom, and keeps its own underline. No ring, no rounding. */
-.grid td.stop[tabindex="0"], .grid a.stop[tabindex="0"] { background: var(--cursor-fill); border-radius: 0; box-shadow: var(--cursor-mark); }
+.grid td.stop[tabindex="0"], .grid :is(a, button).stop[tabindex="0"] { background: var(--cursor-fill); border-radius: 0; box-shadow: var(--cursor-mark); }
 /* the filled cell is the cursor; no ring on top of it, on a link either: its underline sets it apart */
-.grid td.stop:focus-visible, .grid a.stop:focus-visible { outline: none; }
+.grid td.stop:focus-visible, .grid :is(a, button).stop:focus-visible { outline: none; }
 /* P3 (DESIGN.md 35): with focus in the sidebar, the toolbar, the panel, a menu or a dialog (the
    regions that take the keys for themselves, as onKey routes them), the cell you will come back to
    whispers like its row and keeps only its 2px foot rule; the deep fill is wherever the keys go
    now, once on screen. Focus on <body> (on load, after a click on blank space) still drives the
    table, so the cell keeps the fill then. */
-body:has(:is(#pages, .top, #detail, #menu, .overlay, #note-editor):focus-within) .grid :is(td, a).stop[tabindex="0"] { background: var(--cursor-row); }
-.grid td.links a.stop { display: inline-block; line-height: calc(var(--row-h) - 1px); padding: 0 4px; margin: 0 -4px; }
+body.away .grid :is(td, a, button).stop[tabindex="0"] { background: var(--cursor-row); }
+/* DESIGN 50: a fold row's one cell spans the table; only its words take the deep fill and the foot
+   rule: deep is only where the cursor is (D075) */
+.grid tr.fold-row td.stop[tabindex="0"] { background: var(--cursor-row); box-shadow: none; }
+.grid tr.fold-row td.stop .fold-label { display: inline-block; line-height: calc(var(--row-h) - 1px); padding: 0 6px; margin: 0 -6px; }
+.grid tr.fold-row td.stop[tabindex="0"] .fold-label { background: var(--cursor-fill); box-shadow: var(--cursor-mark); }
+body.away .grid tr.fold-row td.stop[tabindex="0"] .fold-label { background: var(--cursor-row); }
+.grid td.links :is(a, button).stop { display: inline-block; line-height: calc(var(--row-h) - 1px); padding: 0 4px; margin: 0 -4px; }
 /* Chosen rows (⇧↑↓, ⇧-click, ⌘-click): the same tint, and the quieter 3px rule down their
    left edge (the cursor row keeps the bright one), so a choice reads as one bracketed block. */
 .grid tr.picked > td { background: var(--here); }
@@ -391,7 +419,7 @@ body:has(:is(#pages, .top, #detail, #menu, .overlay, #note-editor):focus-within)
 .grid tr.sel.picked > td { background: var(--here); }
 .grid .stop { cursor: default; }
 .grid td.stop[data-action="star"], .grid td.stop[data-action="level"], .grid td.stop[data-action="app"],
-.grid td.stop[data-action="note"], .grid td.stop[data-action="jump"], .grid a.stop { cursor: pointer; }
+.grid td.stop[data-action="note"], .grid td.stop[data-action="docs"], .grid td.stop[data-action="jump"], .grid :is(a, button).stop { cursor: pointer; }
 .grid th.h-star, .grid td.star { text-align: center; padding: 0; }
 /* v7: a starred row shows a plain mono x; an unstarred cell is empty, and only the cursor row
    previews a faint x (what x or Enter would do there). See DESIGN.md v7, "the x". */
@@ -403,7 +431,8 @@ td.name { color: var(--ink); }
 td.dept[data-mark]::before { content: attr(data-mark) " · "; color: var(--ink-3); }
 td.dept[data-mark]:empty::before { content: attr(data-mark); }
 td.name[data-mark]::after { content: " " attr(data-mark); color: var(--ink-3); }
-td.dept { color: var(--ink-2); }
+td.dept { color: var(--ink-3); } /* the name is the one word in full ink on a person's row */
+td.dept.mark-only[data-mark]::before { content: attr(data-mark) " "; }
 td.otype { color: var(--ink); } /* P15: the verb in ink, its noun .dim (v9 had the type word in ink-2) */
 td.dept.mine { font-style: italic; }
 td.research { color: var(--ink-2); }
@@ -432,11 +461,12 @@ td.who .sep, td.program .sep { color: var(--faint); }
 .grid td.program .pp { flex: none; white-space: nowrap; }
 .grid td.program .pp.why { flex: 0 1 auto; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; }
 /* a tail left less than 8ch shows nothing, not a stub ("· …", "×…"): whole-ish or not at all */
-@container (width < 8ch) { .grid td.program .pwi { visibility: hidden; } }
+/* (a short tag that fits is shown even there: it is whole, or it wraps out of sight) */
+@container (width < 8ch) { .grid td.program .pwi:has(.why) { visibility: hidden; } }
 /* a flex item drops its leading space: the " · " between the parts keeps both of its spaces, and
    is set like the why's own " · " (sans, ink-2), so every item cell spaces and colours its parts
    alike */
-.grid td.program .pcell .sep { white-space: pre; font-family: var(--sans); font-size: 13.5px; color: var(--ink-2); }
+.grid td.program .pcell .sep { display: inline-block; width: 15px; text-align: center; white-space: pre; font-family: var(--sans); font-size: 13.5px; color: var(--ink-2); }
 td.who .tag.dim { color: var(--ink-3); }
 .cycle-value { color: var(--ink); }
 .cycle-when { color: var(--ink-3); }
@@ -454,12 +484,33 @@ td.links { text-overflow: clip; }
    pad starts the 13px mark half its width (0.54ch) before the middle; the mark starts its slot
    (not centred) so a trailing ? * or † never pulls it off its word. Lab 0–3ch, page 3–9ch,
    email 9–13.25ch: 95.8px, inside the 96px a 112px column holds. */
+/* DESIGN 51: the link fills its slot (lab reaches 4px into the cell's padding), so each mark is a
+   target of 25px or more and the cursor is the whole slot, as a cell's is the whole cell. */
 td.links.glyphs .slot { box-sizing: border-box; font-size: 12px; text-align: left; }
-td.links.glyphs .slot-lab { width: 3ch; padding-left: 0.96ch; }
-td.links.glyphs .slot-page { width: 6ch; padding-left: 2.46ch; }
-td.links.glyphs .slot-email { width: 4.25ch; padding-left: 1.96ch; }
-td.links.glyphs .cell-link { font-size: 13px; }
+td.links.glyphs .slot-lab { width: 3ch; --mark: calc(0.96ch * 12 / 13 + 4px); }
+td.links.glyphs .slot-page { width: 6ch; --mark: calc(2.46ch * 12 / 13); }
+td.links.glyphs .slot-email { width: 4.25ch; --mark: calc(1.96ch * 12 / 13); }
+.grid td.links.glyphs .cell-link { display: block; margin: 0; padding: 0 0 0 var(--mark); font-size: 13px; }
+.grid td.links.glyphs .slot-lab a.cell-link { margin-left: -4px; }
+/* a cell with one link: the link fills the cell */
+.grid td.links:not(.glyphs) .slot:only-child { display: block; width: auto; }
+.grid td.links:not(.glyphs) .slot:only-child .cell-link { display: block; margin: 0 -8px; padding: 0 8px; }
+/* the header names the mark and the column holds nothing else, so a mark needs no underline */
+.cell-link.glyph { color: var(--ink-2); text-decoration: none; }
+.cell-link.glyph.lk-broken { color: var(--ink-3); text-decoration: line-through; }
 .cell-link { padding: 1px 2px; margin: 0 -2px; }
+/* an address is a button that copies it (DESIGN 62): it looks as the links beside it do */
+.addr { border: 0; background: none; color: inherit; font: inherit; line-height: inherit; text-align: left; cursor: pointer; }
+.addr:not(.glyph) { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.addr .lk-note { display: inline-block; text-decoration: none; }
+.grid td.links.glyphs .addr { width: 100%; }
+/* 43px of word for a 31px slot: it starts 10px earlier, where the page's mark has left room */
+.grid td.links.glyphs .addr.is-copied { width: max-content; margin-left: -10px; padding-left: 0; font-size: 12px; }
+.grid td.links:not(.glyphs) .slot:only-child .addr { width: calc(100% + 16px); }
+/* DESIGN 61: "copy 4 q" is an action that looks like the links beside it: the word is underlined
+   as they are, the count (or "–": the questions are not known) is not */
+td.docs { text-overflow: clip; font-variant-numeric: tabular-nums; }
+td.docs .cell-link { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
 
 tr.is-grey > td, tr.is-grey td .good, tr.is-grey td .cycle-value, tr.is-grey td .hit-list,
 tr.is-grey a { color: var(--ink-3); }
@@ -478,26 +529,75 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
   flex: 0 0 auto; width: clamp(300px, calc((100vw - var(--side-w)) * 0.3), 440px);
   border-left: 1px solid var(--rule); overflow: auto; background: var(--bg);
 }
+/* ---- the details panel's parts (DESIGN 51), one set for every page: the bar with the name, the
+   subtitle, label and value rows, links, actions, the stage strip, sections, quotes. Mono is for
+   labels, dates, names and controls; a sentence is read, so it is the sans the list's explanation
+   uses. */
 .d-bar {
   position: sticky; top: 0; z-index: 1; height: 35px; padding: 0 20px;
   display: flex; align-items: center; justify-content: space-between;
   background: var(--bg); border-bottom: 1px solid var(--rule); color: var(--ink-3); font-size: 12px;
 }
-.d-body { padding: 14px 20px 32px; overflow-wrap: anywhere; }
-.d-title { font-size: 15px; font-weight: 600; margin: 0 0 2px; line-height: 1.4; }
+/* the bar is the name: a short one meets the table header's rule, a long one takes the lines it needs */
+.d-bar.d-named { height: auto; min-height: 35px; padding-top: 5px; padding-bottom: 5px; gap: 2ch; align-items: baseline; }
+.d-title { font-size: 15px; font-weight: 600; margin: 0; line-height: 24px; color: var(--ink); overflow-wrap: anywhere; }
+.d-named .d-title { flex: 1 1 0; min-width: 0; }
+.d-close { flex: none; }
+.d-body { padding: 10px 20px 32px; overflow-wrap: anywhere; }
 .d-star { color: var(--ink); font-weight: 400; font-family: var(--mono); }
-.d-sub { margin: 0 0 4px; color: var(--ink-2); }
-.d-sec { margin-top: 16px; }
-.d-h { margin: 0 0 4px; font-size: 12px; font-weight: 400; color: var(--ink-3); }
-.d-p { margin: 0 0 4px; color: var(--ink); line-height: 1.55; }
+.d-sub { margin: 0; line-height: 20px; color: var(--ink-2); }
+.d-role { display: block; }
+.d-role + .d-parts { color: var(--ink-3); }
+
+/* facts on one line, parted by dots: each part carries the dot before it in its own left padding,
+   the box is shifted left by that much and clipped there, so the dot of a part that starts a line
+   is out of sight and no line ends on one */
+.d-parts { --dot: 1.8em; display: block; margin-left: calc(-1 * var(--dot)); clip-path: inset(-6px -6px -6px var(--dot)); }
+.d-part { display: inline-block; max-width: 100%; padding-left: var(--dot); vertical-align: top; }
+.d-part > .sep { display: inline-block; width: var(--dot); margin-left: calc(-1 * var(--dot)); text-align: center; white-space: pre; }
+
+/* label and value rows: one label edge and one value edge for the whole panel */
+.d-facts { margin: 8px 0 0; }
+.d-fact { display: grid; grid-template-columns: 66px minmax(0, 1fr); align-items: baseline; padding: 2px 0; line-height: 20px; }
+.d-fact dt { font-size: 12px; color: var(--ink-3); }
+.d-fact dd { margin: 0; }
+.d-fact .good { color: var(--green); }
+
+/* links and actions, between two rules near the top */
+.d-acts { margin-top: 12px; padding: 8px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
+.d-links { display: flex; flex-wrap: wrap; column-gap: 2ch; margin: 0; }
+.d-links .d-line { max-width: 100%; line-height: 20px; padding: 2px 0; }
+.d-links :is(a, .addr) { display: inline-block; max-width: 100%; padding: 2px 0; margin: -2px 0; }
+.nb { white-space: nowrap; }
+.d-keys { display: flex; flex-wrap: wrap; column-gap: 2ch; margin: 0; }
+/* a control in the panel is a word, never a box: underlined, as every link is */
+.detail .act { min-width: 24px; border: 0; background: none; padding: 2px 0; font-size: 12px; line-height: 20px; color: var(--ink-2); text-align: left; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.detail .key-act { text-decoration: none; }
+.act-k { color: var(--ink-3); }
+.act-w { text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+/* what is on (the stage you are at, a mark you set) reads as the tab you are on: ink, semibold, a
+   2px ink line. The cursor is the only fill. */
+.detail .act.on { color: var(--ink); font-weight: 600; text-decoration: none; }
+.detail .act.stage.on:not(:focus-visible), .detail .key-act.on .act-w { box-shadow: inset 0 -2px 0 var(--ink); }
+.detail .key-act.on .act-k { font-weight: 400; }
+.detail .key-act.on .act-w { display: inline-block; text-decoration: none; }
+.d-acts .d-stage { margin: 0; }
+.d-stage .d-fact { padding: 0; }
+@media (min-width: 1800px) { .d-stage .status-ctl { column-gap: 7px; } } /* a program's five stages on one line at 440px */
+.d-trail { margin: 2px 0 0; font-size: 12px; line-height: 18px; color: var(--ink-3); }
+.d-keys + .d-trail { margin: 0 0 4px; }
+
+.d-sec { margin-top: 20px; }
+.d-acts + .d-sec { margin-top: 16px; }
+.d-sec.d-acts { margin-top: 12px; }
+.d-h { margin: 0 0 4px; font-size: 12px; font-weight: 400; line-height: 16px; color: var(--ink-3); }
+.d-p { margin: 0 0 4px; color: var(--ink); line-height: 20px; }
 .d-note { margin: 4px 0 0; font-size: 12px; color: var(--ink-3); }
+/* sentences: the page's own words, the reasons, the summaries and the lists of papers */
+.quote, .d-prose, .d-p.why, .d-list li { font-family: var(--sans); font-size: 13.5px; line-height: 20px; }
 .d-list { margin: 0; padding-left: 2ch; list-style: "- "; line-height: 1.55; }
 .d-list li.good::marker { color: var(--green); }
 .d-lines { line-height: 1.7; }
-/* the People audit's panel: one block of links and actions near the top, the rest behind More */
-.d-acts { margin-top: 10px; padding: 8px 0; border-top: 1px solid var(--rule); border-bottom: 1px solid var(--rule); }
-.d-acts .d-p { margin-bottom: 6px; }
-.d-acts .d-p:last-child { margin-bottom: 0; }
 .d-links .lk-note { margin-left: 0.5ch; }
 .d-more { margin-top: 18px; border-top: 1px solid var(--rule); padding-top: 8px; }
 .d-more > summary { cursor: pointer; color: var(--ink-2); font-size: 12px; list-style: none; padding: 2px 0; }
@@ -553,7 +653,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 .help-box dl { margin: 4px 0 0; }
 /* Everywhere is four runs of lines (getting around, rows, your marks, what marks mean), parted by space alone */
 .help-box dl + dl { margin-top: 10px; }
-.help-box dl > div { display: grid; grid-template-columns: 23ch 18ch 1fr; gap: 0 1.5ch; padding: 1px 0; }
+.help-box dl > div { display: grid; grid-template-columns: 23ch 20ch 1fr; gap: 0 1.5ch; padding: 1px 0; }
 .help-box dt { white-space: nowrap; }
 .help-box dd { margin: 0; color: var(--ink-2); }
 .help-box dd.k { color: var(--ink); white-space: nowrap; }
@@ -576,8 +676,7 @@ tr.empty td { height: 48px; color: var(--ink-2); white-space: normal; }
 
 /* REVISE (v6.1) */
 tr.pin-end > td { border-bottom: 1px solid var(--faint); }
-.status-ctl { display: flex; flex-wrap: wrap; gap: 4px; }
-.act.stage.on { border-color: var(--ink-3); color: var(--ink); background: var(--here); }
+.status-ctl { display: flex; flex-wrap: wrap; gap: 0 12px; }
 /* DESIGN.md entry 5: sans for the explanation only (76 vs 65 characters at 1440 under a lens) */
 td.research { font-family: var(--sans); font-size: 13.5px; }
 .grid td.notes, .grid th.h-notes { text-align: center; padding-left: 0; padding-right: 0; }
@@ -698,7 +797,7 @@ code.path > span { white-space: nowrap; }
 .orphan code.path { font-size: 12px; color: var(--ink-3); }
 .orphan.forgotten .st-path-label { color: var(--ink-2); }
 
-/* Add from Handshake. P11: a plain rule row at rest; the dashed outline only during a drag */
+/* Add saved pages or screenshots. P11: a plain rule row at rest; the dashed outline only during a drag */
 /* P11 QA: no side borders, so its text lines up with every other row (x=426, not 427); the
    cursor is the one every row has; the drag outline is an outline, so nothing shifts */
 .drop {
@@ -727,7 +826,7 @@ body.dropping #views { box-shadow: inset 0 0 0 2px var(--ink-2); }
 /* ---- v7: Deadlines, upgraded (checked block, mentor, notes, recommendation) ------------ */
 .strip-gap { margin-left: 24px; }
 /* v7b: the small caption over the pinned, checked deadlines */
-tr.dl-cap td, tr.out-cap td { height: 24px; padding-top: 6px; color: var(--ink-3); font-size: 12px; border-bottom: 0; }
+tr.dl-cap td, tr.out-cap:not(.grp) td { height: 24px; padding-top: 6px; color: var(--ink-3); font-size: 12px; border-bottom: 0; }
 td.mentor { color: var(--ink); }
 td.mentor.dim { color: var(--ink-3); }
 td.vnote { color: var(--ink-2); }
@@ -746,7 +845,6 @@ tr.t2 td.date, tr.t2 td.left { }
 /* a caption is exactly one row tall, like every row (the geometry test holds all rows equal) */
 td.program .t-why { color: var(--ink-2); font-family: var(--sans); font-size: 13.5px; }
 td.program .t-dept { color: var(--ink-3); }
-.status-ctl .act.stage { padding: 0 0.75ch; }
 td.date.target { color: var(--ink); }
 tr.todo-empty td { color: var(--ink-3); }
 tr.is-done > td, tr.is-done td .cycle-value { color: var(--ink-3); }
@@ -885,7 +983,7 @@ td.rating { white-space: nowrap; }
 .low .dot { border-color: var(--ink-2); }
 .low .dot.on { background: var(--ink-2); }
 .rating-head .dots { margin-right: 0.5ch; }
-.d-p.why { color: var(--ink-2); }
+.d-p.why { color: var(--ink); }
 .you-col .first, .you-col .st-hint, .me-profile { max-width: 72ch; }
 @media (prefers-reduced-motion: reduce) { .me-dots { animation: none; } }
 
@@ -971,7 +1069,7 @@ mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2
 .why { color: var(--ink); }
 
 /* ---- v13: the To do page (key 2) and its kits (DESIGN.md v13) ------------------------------ */
-.kit-view { max-width: 980px; margin: 0 auto; padding-top: 8px; }
+.kit-view { max-width: 980px; padding: 8px 8px 0; } /* DESIGN 57: on the page's own left edge */
 /* the kit view's own bits (the list itself is the shared grid) */
 .td-date { color: var(--ink-3); font-size: 12px; font-variant-numeric: tabular-nums; display: flex; flex-direction: column; }
 .td-time { font-size: 12px; } /* Rule 8: no text under 12px (P12 QA; was 11.5px) */
@@ -995,19 +1093,21 @@ mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2
 .kit-note.open { white-space: normal; }
 .kit-meta .lv-urgent { color: var(--red); }
 .kit-meta .lv-tomorrow { color: var(--yellow); }
-.kit-keys { margin: 6px 0 0 30px; font-size: 12px; }
 .kit-secs { padding-top: 6px; }
-.kit-sec { margin: 12px 0; padding: 10px 16px 12px; border: 1px solid var(--rule); border-radius: 4px; }
+/* DESIGN 57: a section is a heading and a rule, like a group of rows; it was a box */
+.kit-sec { margin: 0; padding: 16px 0 18px; }
+.kit-sec + .kit-sec { border-top: 1px solid var(--rule); }
 /* P3 (DESIGN.md 35): a section under the cursor is a row like Status's: the whisper, no ring, and
    the fill and foot rule on its heading's words; the prose stays on paper. The heading fits its
    words (auto margin keeps the copy button right), so the fill is no wider than the title. */
 .kit-sec:focus, .kit-sec:focus-visible { background: var(--cursor-row); outline: none; box-shadow: none; }
 .kit-sh { display: flex; align-items: center; gap: 12px; }
-.kit-sh h3 { margin: 0 auto 0 0; font-size: 14px; flex: 0 1 auto; }
+.kit-sh { max-width: 884px; }
+.kit-sh h3 { margin: 0 auto 0 0; font-size: 13px; font-weight: 600; flex: 0 1 auto; }
 .kit-sec:focus .kit-sh h3 { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); padding: 2px 6px; margin: -2px auto -2px -6px; }
-.kit-copy { font: inherit; font-size: 12px; color: var(--ink-2); background: none; border: 1px solid var(--rule);
-  border-radius: 3px; padding: 1px 8px; cursor: pointer; }
-.kit-body { margin-top: 6px; font-size: 14px; line-height: 1.55; max-width: 104ch; }
+.kit-copy { font: inherit; font-size: 12px; color: var(--ink-3); background: none; border: 0; padding: 0;
+  min-width: 24px; min-height: 24px; cursor: pointer; text-decoration: underline; text-decoration-color: var(--faint); text-underline-offset: 3px; }
+.kit-body { margin-top: 6px; font-family: var(--sans); font-size: 13.5px; line-height: 20px; max-width: 884px; }
 .kit-body p { margin: 6px 0; }
 .kit-body ul, .kit-body ol { margin: 4px 0; padding-left: 22px; }
 .kit-body li { margin: 2px 0; }
@@ -1029,19 +1129,26 @@ mark.meaning-mark { background: var(--here); color: var(--ink); border-bottom: 2
 /* People: the count on the toolbar line, the strip gone when it held nothing else */
 .tb-count { color: var(--ink-2); }
 .strip.strip-off { display: none; }
-/* a header's second line spells out the column's codes, at the 12px floor like every header
-   word (P14: it was 10px). "undergrads" (72.3px) fits the ug column at 82px; "lab page email"
-   (101.2px) may use the links header's own right padding (8px), so that column keeps its
-   112px and its place at 1280 */
-.grid th .th-label { display: block; line-height: 14px; }
-.grid th .th-sub { display: block; font-size: 12px; line-height: 14px; color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; }
-.grid th.h-links .th-sub { margin-right: -8px; }
+.grid th.h-links { padding-right: 0; } /* "lab page email" (101.2px) in the 112px column */
 .grid th.sorted .th-label { display: inline; }
 
 /* ---- v16: group headers, the check column and the unconfirmed marker, shared by every list ---- */
 /* a group header says once what the rows below have in common (closing this week, done, missed) */
-.grid tr.grp td { height: var(--row-h); padding-top: 10px; border-bottom: 1px solid var(--rule); color: var(--ink-3); font-size: 12px; }
-.grp-name { color: var(--ink-2); }
+/* DESIGN 51: its name is as strong as the rows it heads (it was 12px grey, fainter than they are),
+   it starts on the edge the rows' first words start on (--gutter), and the 8px more above it is
+   the section break. The first group sits right under the header, so it needs none. */
+.grid { --gutter: 8px; }
+.grid:has(> colgroup > .c-star:first-child) { --gutter: 42px; }
+.grid:has(> colgroup > .c-check:first-child) { --gutter: 52px; }
+.grid tr.grp td { height: calc(var(--row-h) + 8px); padding-top: 14px; border-bottom: 1px solid var(--rule); color: var(--ink-3); font-size: 13px; }
+.grid tr.grp td.full, .grid tr.fold-row td.fold { padding-left: var(--gutter); }
+.grid tbody tr.grp:first-child td { height: var(--row-h); padding-top: 8px; }
+.grp-name { color: var(--ink); font-weight: 600; }
+/* a fold line: "▸" in the gutter under the rows' marks (in the line where there is no gutter),
+   what it holds, then what Enter does, dim */
+.fold-m { color: var(--ink-3); white-space: pre; }
+.grid:has(> colgroup > .c-star:first-child) .fold-m { display: inline-block; width: 29px; margin-left: -29px; }
+.grid:has(> colgroup > .c-check:first-child) .fold-m { display: inline-block; width: 34px; margin-left: -34px; }
 .grp-n { margin-left: 1ch; font-variant-numeric: tabular-nums; }
 .grid td.check { text-align: center; padding: 0; color: var(--ink); }
 tr.sel td.check:not(.on)::after { content: "\2713"; color: var(--faint); }
@@ -1059,13 +1166,13 @@ tr.sel td.check:not(.on)::after { content: "\2713"; color: var(--faint); }
 td.left .t-why { color: var(--ink-3); }
 
 /* ---- v16 People: the narrow fit number, the undergrads label, lab rows ---------------------------- */
-.grid td.relevance { text-align: center; padding: 0 4px; font-variant-numeric: tabular-nums; }
+.grid td.relevance { padding: 0 0 0 8px; font-variant-numeric: tabular-nums; color: var(--ink-2); }
 td.relevance .mine-mark { display: inline-block; width: 0; overflow: visible; margin-left: 2px; font-size: 10px; line-height: 1; color: var(--ink-3); }
-.grid th.h-relevance { text-align: center; padding: 0 4px; }
+.grid th.h-relevance { padding: 0 0 0 8px; }
 td.ug { color: var(--ink-2); }
 td.ug.good { color: var(--green); }
 td.signal { color: var(--ink-3); }
-td.dept .lab-name { color: var(--ink); }
+td.dept .lab-name { color: var(--ink-2); }
 .grid td.labmark { text-align: center; padding: 0; color: var(--ink-3); }
 /* a lab is a row like a professor; opened, its professors sit under it, indented */
 .grid tr.lab-child > td.name { padding-left: 24px; }
@@ -1085,9 +1192,175 @@ td.ug, th.h-ug { padding-left: 8px; padding-right: 0; white-space: nowrap; }
 
 /* v19 Opportunities: "open" to a first-year, "5 open" … "1 no"; 5 is good news (green), "?" dim */
 td.open { color: var(--ink-2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.grid td.open, .grid th.h-open { padding-left: 16px; } /* the "~" hangs clear of the item's fill */
+.dt-hour { font-size: 12px; color: var(--ink-3); } /* the days read as one column of ink */
 td.open.good { color: var(--green); }
 td.open.dim { color: var(--ink-3); }
 .d-p.good { color: var(--green); }
 /* v19 Funded: the perk chips are words like the who-can-apply tags; travel leads */
 td.perks { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink-2); }
 td.perks .perk:first-child { color: var(--ink); }
+
+/* DESIGN 50: a note row that wraps rather than being cut (Settings' interest areas explanation) */
+.grid tr.wrap > td { white-space: normal; height: auto; padding-top: 6px; padding-bottom: 6px; line-height: 1.45; }
+/* Re-QA (DESIGN 50): a Settings row's "about" words wrap onto a second line rather than being cut
+   ("… · You › Exclusions: 9 te…" at 1280 and 1440); a one-line row keeps its height */
+#panel-settings .grid tr.srow > td.dim { white-space: normal; line-height: 1.45; padding-top: 4px; padding-bottom: 4px; }
+
+/* ---- Research (DESIGN 55): labs and people by field -------------------------------------------
+   A name starts 58px in: the star, the padding and the ▸. Headings, folds and lines start there too. */
+.res .grid { --in: 58px; }
+.res .grid td.name { padding-left: 8px; }
+.tw { display: inline-block; width: 2ch; color: var(--ink); }
+.res .grid tr.lab-child > td.name { padding-left: calc(8px + 2ch); }
+.res .role, .res td.dept .sep { color: var(--ink-3); }
+.res td.dept .lead { color: var(--ink-2); }
+.res td.dept:not(.may-cut) { text-overflow: clip; }
+.res td.recent { color: var(--ink-2); }
+.field-word { color: var(--ink-2); }
+/* a name is never cut: a long one takes a second line, and the work uses that line too */
+.res .grid tr.two > td { height: 48px; vertical-align: top; padding-top: 7px; padding-bottom: 7px; line-height: 17px; }
+.res .grid tr.two > td.name { white-space: normal; text-overflow: clip; overflow-wrap: break-word; padding-left: calc(8px + 2ch); text-indent: -2ch; }
+.res .grid tr.two.lab-child > td.name { padding-left: calc(8px + 4ch); }
+.res .grid tr.two > td.name > * { text-indent: 0; }
+.res .grid tr.two > td.links { padding-top: 0; }
+.res .grid tr.two > td.dept { white-space: normal; }
+.res .w2 { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; }
+/* headings are the group headings of every page (DESIGN 51, 60). Here they also stick under the column
+   header, so the field you are in is always named; the cells below scroll clear of both */
+.res .grid td { scroll-margin-top: 78px; }
+.res .grid tr.grp > td, .res .grid tr.gather > td { scroll-margin-top: 42px; }
+.res .grid tr.grp > td { position: sticky; top: 34px; z-index: 1; background: var(--bg); padding-left: var(--in); overflow: visible; }
+.res .grid tr.grp.grp-starred > td { position: static; }
+/* the cursor on a heading or a fold fills its words, as it fills a cell */
+.res .grid :is(.grp-name, .gather .fold-label).stop { padding: 5px 6px; margin: 0 -6px; }
+.res .grid :is(.grp-name, .gather .fold-label).stop[tabindex="0"] { background: var(--cursor-fill); box-shadow: var(--cursor-mark); outline: none; }
+.res .grid tr.sel:is(.grp, .gather) > td { background: var(--bg); }
+body.away .res .grid :is(.grp-name, .gather .fold-label).stop[tabindex="0"] { background: var(--cursor-row); }
+.res .grid tr.fold-row > td.fold { padding-left: var(--in); font-size: 12px; border-bottom: 0; }
+.res .grid tr.fold-row .fold-m { width: 2ch; margin-left: -2ch; font-size: 13px; color: var(--ink); }
+.res .grid tr.sub > td { padding: 10px 8px 4px var(--in); color: var(--ink-3); font-size: 12px; border-bottom: 1px solid var(--rule); }
+.res .grid tr:is(.coverage, .unread, .lab-empty, .empty) > td { padding-left: var(--in); font-size: 12px; }
+.res .grid tr.out-cap:not(.grp) > td { padding: 20px 8px 4px var(--in); height: 46px; font-size: 12px; border-bottom: 1px solid var(--rule); }
+.res .grid tr.gather > td { height: 64px; padding: 26px 8px 12px var(--in); color: var(--ink-3); font-size: 12px; line-height: 26px; white-space: normal; border-bottom: 0; }
+.gather .gather-k, .gather .gather-f { display: inline-block; margin-right: 3ch; white-space: nowrap; }
+.gather .gather-f .fold-label { margin-left: 1ch; }
+/* the partners stand under a darker line of their own */
+.res .grid tr.band > td {
+  position: sticky; top: 22px; z-index: 1; background: var(--bg); height: 58px; padding: 28px 8px 0 var(--in); border-bottom: 1px solid var(--ink-3); color: var(--ink);
+}
+.band-name { font-weight: 600; }
+.res .grid tr.band .dim { margin-left: 1ch; }
+.menu .opt-apart { margin-top: 5px; border-top: 1px solid var(--rule-soft); }
+/* ---- the lab's panel, what a person's panel adds, and compare (DESIGN 56) ----------------------- */
+/* the head: the field's name, then who leads it and where */
+.d-mast { display: flex; flex-direction: column; min-width: 0; }
+.d-field { color: var(--ink); }
+.d-also { font-size: 12px; color: var(--ink-3); }
+.d-field + .d-lead, .d-also + .d-lead { margin-top: 6px; }
+.d-lead { color: var(--ink); }
+.d-units { color: var(--ink-3); }
+.d-whose { margin-top: 6px; }
+.d-ties { margin-top: 4px; }
+.d-h + .d-facts { margin-top: 0; }
+.d-foot { margin-top: 20px; }
+/* an artist's work: the title, then its own line under it */
+.d-work-line { display: block; }
+
+/* labs side by side: facts are rows, labs are columns, a sentence never wider than it reads well */
+body.comparing .views > .panel, body.comparing .toolbar, body.comparing .strip, body.comparing .legend, body.comparing .see { display: none; }
+.cmp-bar { height: 40px; display: flex; align-items: center; gap: 24px; border-bottom: 1px solid var(--rule-soft); }
+.cmp-bar .dim { color: var(--ink-3); font-size: 12px; }
+.cmp { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.cmp th, .cmp td { padding: 9px 16px 10px 8px; border-bottom: 1px solid var(--rule-soft); font-weight: 400; text-align: left; vertical-align: top; overflow-wrap: anywhere; }
+.cmp thead > tr > * { position: sticky; top: 0; z-index: 1; background: var(--bg); border-bottom: 1px solid var(--rule); font-size: 13px; line-height: 20px; }
+.cmp thead td { width: 128px; }
+.cmp tbody th { color: var(--ink-3); font-size: 12px; line-height: 20px; }
+.cmp tbody td { font: 13.5px/20px var(--sans); color: var(--ink-2); scroll-margin-top: 64px; }
+.cmp p { margin: 0 0 4px; max-width: 62ch; }
+.cmp p:last-child { margin: 0; }
+.cmp .mono, .cmp p.mono { font: 13px/20px var(--mono); }
+.cmp-c { outline: none; }
+.cmp-c .good { color: var(--green); }
+.cmp-none, .cmp-gap, .cmp-by { color: var(--ink-3); }
+.cmp p.cmp-by, .cmp span.cmp-by, .cmp tbody td.cmp-gap { font-size: 12px; }
+.cmp-name { color: var(--ink); }
+.cmp-name.is-off { color: var(--ink-3); }
+.cmp tbody .cmp-cap th { color: var(--ink); padding-top: 24px; border-bottom: 1px solid var(--rule); }
+/* the cell you are on, and only it, has the cursor's fill; a whisper while the focus is elsewhere */
+.cmp .cur { background: var(--cursor-row); --ink-3: var(--on-cursor-ink-3); --red: var(--on-cursor-red); --green: var(--on-cursor-green); }
+.cmp .cur:focus { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); }
+.cmp a:focus { background: var(--cursor-fill); outline: var(--cursor-line); outline-offset: -1.5px; box-shadow: var(--cursor-mark); }
+/* where a source stands is said on the panel's links; behind every quote and title it is noise */
+.cmp .domain, .d-list .domain, .d-note .domain, .d-lead .domain { display: none; }
+/* ---- DESIGN 57: To do, Applications, the sidebar ------------------------------------------- */
+td.step { color: var(--ink-2); }
+#entry .entry-box { width: 74ch; }
+#entry .kinds { gap: 1.6ch; }
+#entry .kinds label { display: flex; align-items: center; gap: 0.6ch; white-space: nowrap; }
+#entry .kinds input { margin: 0; }
+.entry-said { margin: -6px 0 10px 110px; min-height: 16px; font-size: 12px; } /* on the field's edge */
+/* a question of a kit, or in an application's panel: its copy stands at the end of its line */
+.kit-ask, .d-asks > li { position: relative; padding-right: 64px; }
+.kit-body li.kit-ask { margin: 0; padding-top: 4px; padding-bottom: 4px; padding-left: 4px; scroll-margin: calc(var(--kit-head-h, 150px) + 10px) 0 24px; }
+.kit-ask:focus, .kit-ask:focus-visible { background: var(--cursor-fill); outline: none; box-shadow: var(--cursor-mark); }
+.ask-copy { position: absolute; right: 0; top: 2px; font-family: var(--mono); }
+.kit-over p { margin: 3px 0 0; font-size: 12px; color: var(--ink-3); }
+/* why a suggestion is one, or the next step of what is next for you: one whole or cut line */
+.due-why { display: block; font-size: 12px; line-height: 16px; color: var(--ink-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* ---- DESIGN 58: the pages that are not lists of people or programs ------------------------------ */
+/* D154: the note box has one quiet edge, its border. Its caret says where the keys go; the ring, the
+   foot rule and the shadow drew three more. */
+.note-editor, .note-editor:focus, .note-editor:focus-visible { outline: none; box-shadow: none; }
+.note-editor { padding: 6px 8px; }
+
+/* Status, Data: a label and what holds now, on the panel's label column (.d-facts) */
+.st-fact { display: grid; grid-template-columns: 11ch minmax(0, 1fr); padding: 6px 8px 6px 10px; line-height: 20px; }
+.st-fact[data-act], .st-fact[data-href] { cursor: pointer; }
+.st-fact-k { color: var(--ink-3); }
+.st-fact-v { justify-self: start; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+/* sentences are sans, as in the panel (DESIGN 51): what a page is for, your own words and writing,
+   what a new program is */
+.st-note.st-top, .about-point, .piece-text, td.nwhy { font-family: var(--sans); font-size: 13.5px; }
+.st-note.st-top { line-height: 20px; }
+
+/* You: a point of your own summary, a move of fit, a past piece read in place */
+.about-point { line-height: 20px; }
+.you-col .opt-tag { color: var(--ink-3); }
+.about-point::before { content: "\2013\00a0"; color: var(--ink-3); }
+.you-col .piece-text {
+  display: block; margin: 8px 0 6px; max-width: 72ch; white-space: pre-wrap; overflow-wrap: anywhere;
+  line-height: 1.55; color: var(--ink);
+}
+
+/* New: its focus words are set like the "see" words of the lists, not as boxes (D182) */
+#lens-strip .chip[data-lens] { border: 0; background: none; padding: 0 2px; margin-right: 8px; line-height: 34px; color: var(--ink-3); }
+#lens-strip .chip[data-lens].on { color: var(--ink); font-weight: 600; box-shadow: inset 0 -2px 0 var(--ink); }
+#lens-strip .chip.tb[data-lens]:focus-visible { background: var(--cursor-fill); box-shadow: var(--cursor-mark); outline: var(--cursor-line); outline-offset: -1.5px; }
+
+/* Coverage: a name or a sentence wraps, and only its words take the cursor */
+.grid tr.crow > td { vertical-align: top; }
+.grid tr.crow > td.people { text-align: right; padding-right: 20px; }
+.grid th.h-people { text-align: right; padding-right: 20px; }
+.grid span.stop { padding: 2px 6px; margin: -2px -6px; }
+.grid span.stop[tabindex="0"] { background: var(--cursor-fill); box-shadow: var(--cursor-mark); -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+.grid span.stop:focus-visible { outline: none; }
+body.away .grid span.stop[tabindex="0"] { background: var(--cursor-row); }
+.grid tr.error > td { color: var(--red); }
+
+/* ⌘K: a lab's field */
+.jump-field { color: var(--ink-2); }
+
+/* the hint for searching by meaning, when it stands at the end of the tab row */
+.bar-right > #search-meaning-hint { margin-left: 0; }
+/* the ? sheet: the way to the overview stands in its title bar, whatever group it opened on */
+.help-hint { float: right; font-size: 12px; font-weight: 400; color: var(--ink-3); }
+/* Settings: a long name takes a second line, as its "about" does */
+#panel-settings .grid tr.srow > td.program { white-space: normal; }
+#panel-settings .grid tr.srow > :is(td.program, td.value) { line-height: 1.45; padding-top: 4px; padding-bottom: 4px; }
+/* a program's questions, and what you wrote before that comes near each (D157) */
+.d-past { display: block; margin-top: 2px; font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
+/* the list did not load: nothing to sort or filter, so none of that stands above the sentence (D195) */
+body.no-list :is(#group, #sort, #tier, #ai-role, #field, #pin, #labs, #talks, #see, #lens-strip) { display: none; }
+/* the search box's own × is drawn in the system's blue; no blue here */
+#search::-webkit-search-cancel-button { filter: grayscale(1) contrast(0.8); }

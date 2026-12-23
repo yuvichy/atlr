@@ -147,6 +147,60 @@
     return el("span", "unc", text); // the "~" is drawn by the style sheet (.unc::before)
   }
 
+  // ---- the details panel's parts (DESIGN 51) ------------------------------------------------
+  //
+  // Every details panel is built of these, so a fact, an action or a stage looks and reads the
+  // same on every page. The look is style.css "the details panel's parts".
+
+  // Short facts on one line, parted by " · ". A line that wraps breaks before a dot, and the dot
+  // that would start the new line is clipped (.d-parts), so no line ends or starts on one. A part is
+  // a string, a node or an array of them; empty parts are left out. The text reads "a · b · c".
+  function dotted(parts) {
+    const box = el("span", "d-parts");
+    for (const p of parts) {
+      if (p == null || p === "") continue;
+      const part = el("span", "d-part");
+      if (box.childNodes.length) part.appendChild(el("span", "sep", " · "));
+      part.append(...(Array.isArray(p) ? p : [p]));
+      box.appendChild(part);
+    }
+    return box;
+  }
+
+  // A sentence and a short fact after it ("A paper's title · Dec 2025"): the last word, the dot
+  // and the fact stay together, so the dot never ends or starts a line.
+  function tailed(text, fact) {
+    const at = text.lastIndexOf(" ") + 1;
+    const box = el("span", null, text.slice(0, at));
+    box.appendChild(el("span", "nb", text.slice(at) + " · " + fact));
+    return box;
+  }
+
+  // Label and value rows: `facts()` is the list, `fact(list, label, ...value)` adds a row and
+  // returns its value cell. Labels are lower case and at most 9 characters.
+  function facts(cls) {
+    return el("dl", "d-facts" + (cls ? " " + cls : ""));
+  }
+
+  function fact(dl, label, ...value) {
+    const row = el("div", "d-fact");
+    const dd = el("dd");
+    dd.append(...value);
+    row.append(el("dt", null, label), dd);
+    dl.appendChild(row);
+    return dd;
+  }
+
+  // An action: its key, dim, then what it does, underlined ("x star"), as the footer writes keys.
+  // `on` (true or false) makes it a mark that is set or not; null is a plain action.
+  function keyAct(key, words, on) {
+    const b = el("button", "act key-act" + (on ? " on" : ""));
+    b.type = "button";
+    b.append(el("span", "act-k", key), " ", el("span", "act-w", words));
+    if (on != null) b.setAttribute("aria-pressed", on ? "true" : "false");
+    return b;
+  }
+
   // ---- arrow-key regions ------------------------------------------------------------------
   //
   // The page is four regions left to right: the sidebar, the toolbar and band, the list, the
@@ -177,6 +231,11 @@
     hints,
     groupHeader,
     unconfirmed,
+    dotted,
+    tailed,
+    facts,
+    fact,
+    keyAct,
     neighbour,
     up,
   });

@@ -1,9 +1,10 @@
 """Retake the README screenshots from the synthetic demo site (a tool, not a test).
 
-    uv run python scripts/readme_shots.py docs/images
+    uv run python scripts/readme_shots.py docs/images         # the two pictures of the README
+    uv run python scripts/readme_shots.py /tmp/shots --all    # the other pages too, to look at
 
 The two pictures in the README show the public demo page (``scripts/demo_site.py``); its moving picture
-is recorded from the same page. The others show ``tests/`` data.
+is recorded from the same page. The others (``--all``) show ``tests/`` data.
 
 Everything shown is invented: the labs and people of ``tests/research_fixture`` on Research, the
 ``tests/site_demo`` people (example.edu) on the other pages, a few stars and email
@@ -408,7 +409,7 @@ def demo_shots(browser: Browser, page_dir: Path, out_dir: Path) -> None:
         ctx.close()
 
 
-def main(out_dir: Path) -> None:
+def main(out_dir: Path, everything: bool = False) -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
@@ -490,16 +491,17 @@ def main(out_dir: Path) -> None:
                 page.screenshot(path=str(out_dir / name))
                 ctx.close()
 
-            shot("research.png", "research")
-            shot("email-list.png", "email")
-            shot("funded.png", "deadlines", keys=("}",))
-            shot("todo.png", "todo", keys=("ArrowDown",))
-            shot("settings.png", "settings", keys=("ArrowDown",))
-            shot("dark.png", "research", scheme="dark")
+            if everything:
+                shot("research.png", "research")
+                shot("email-list.png", "email")
+                shot("funded.png", "deadlines", keys=("}",))
+                shot("todo.png", "todo", keys=("ArrowDown",))
+                shot("settings.png", "settings", keys=("ArrowDown",))
+                shot("dark.png", "research", scheme="dark")
             demo_shots(browser, root / "demo", out_dir)
             browser.close()
         srv.shutdown()
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]))
+    main(Path(sys.argv[1]), "--all" in sys.argv[2:])

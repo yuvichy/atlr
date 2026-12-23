@@ -15,7 +15,8 @@ from typing import Any
 
 from atelier.collectors.discovery import Runner, RunnerError
 from atelier.fit import load_fit
-from atelier.me.areas import areas_text, ensure_areas
+from atelier.me.about import confirm_about, read_about
+from atelier.me.areas import areas_text, ensure_areas, load_areas, whole_names
 from atelier.me.corrections import (
     CORRECTIONS_SOURCE,
     Correction,
@@ -35,7 +36,7 @@ from atelier.me.evidence import (
 from atelier.me.fitedit import Edit, apply_edits
 from atelier.me.materials import Materials
 from atelier.me.rate import Person, approved_profile, run_rating
-from atelier.me.ratings import RatingStore
+from atelier.me.ratings import RatingStore, moved
 from atelier.me.suggest import (
     SuggestError,
     Suggestions,
@@ -74,8 +75,10 @@ class MeService:
         evidence_waiting: Callable[[], int] = lambda: 0,
         rubric_files: Sequence[Path] = (),
         areas_path: Path | None = None,
+        summary_path: Path | None = None,
         models: Models | None = None,
     ) -> None:
+        self.summary_path = summary_path
         self.models = models or Models()
         self.areas_path = areas_path
         self.evidence_people = evidence_people
@@ -117,6 +120,9 @@ class MeService:
             "token": self.token,
             "materials": self.materials.listing(),
             "suggestions": load_suggestions(self._suggestions_path),
+            "about": read_about(self.root, self.summary_path) if self.summary_path else None,
+            "areas": self._areas(),
+            "moved": moved(ratings, ids),
             "ratings_summary": {
                 "rated": len(ids & ratings["ratings"].keys()),
                 "total": len(ids),
@@ -126,6 +132,20 @@ class MeService:
             },
             "jobs": jobs,
         }
+
+    def _areas(self) -> dict[str, Any] | None:
+        """The interest areas the ratings use, as Settings lists them (None: no file yet)."""
+        found = load_areas(self.areas_path) if self.areas_path else None
+        if found is None or self.areas_path is None:
+            return None
+        found = whole_names(found, self.areas_path.with_name("fit-profile.md"))
+        return {k: found[k] for k in ("areas", "not_interested")}
+
+    def confirm(self, key: str) -> dict[str, Any]:
+        """Your word that the summary the page showed (``key``) is right."""
+        if self.summary_path is None:
+            raise MeError("there is no summary to confirm")
+        return confirm_about(self.root, self.summary_path, key, self.clock())
 
     # -- jobs --
 

@@ -85,7 +85,7 @@ _OPP_TYPES: dict[str, tuple[str, str | None]] = {
     # a travel grant is an application, whatever the conference
     "conference_travel": ("apply", "travel grant"),
     "grant": ("apply", "grant"),
-    "credits_tools": ("apply", None),
+    "credits_tools": ("apply", "credits"),
     "study_abroad": ("apply", "program"),
     "seminar": ("attend", "talk"),
     "workshop": ("attend", "workshop"),
@@ -140,7 +140,12 @@ def kind_of(
     if reach_kind in VERBS:
         verb = reach_kind
         sub = subtype_noun(reach_subtype) if reach_subtype else None
-        noun = sub if sub is not None or _repeats(reach_subtype) else noun
+        # "other" names nothing: an application keeps the noun of its own type (D103)
+        blank = _repeats(reach_subtype) and not (verb == "apply" and noun)
+        noun = sub if sub is not None or blank else noun
+    # a talk you apply to is days of seminars, not something you walk into (D103)
+    if verb == "apply" and noun == "talk":
+        noun = "seminar"
     return {"verb": verb, "noun": noun}
 
 

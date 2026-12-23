@@ -46,6 +46,7 @@ from atelier.assess import (
     validate_perks,
     validate_standing,
 )
+from atelier.catalogue import UNVERIFIED
 from atelier.challenge import challenge_page
 from atelier.collectors.discovery import (
     Runner,
@@ -849,6 +850,14 @@ def _merge_restrictions(item: Opportunity, facts: tuple[Fact, ...]) -> tuple[str
     return tuple(dict.fromkeys((*tags, *kept)))
 
 
+def _curated_since(item: Opportunity, reading: PageReading) -> bool:
+    """Whether the item's catalogue entry was verified on or after the day of ``reading``: its
+    date, or having none, then stands (a page's year-less "March 15" may be last year's)."""
+    if item.verified is None or item.verified == UNVERIFIED:
+        return False
+    return date.fromisoformat(item.verified) >= reading.checked
+
+
 def apply_reading(item: Opportunity, reading: PageReading, today: date) -> Opportunity:
     """``item`` as its page reading shows it (see the module docstring); ``reading`` is kept on
     the item for the site's details. A reading of a page atlr could not read changes nothing, and
@@ -866,6 +875,8 @@ def apply_reading(item: Opportunity, reading: PageReading, today: date) -> Oppor
         restrictions=_merge_restrictions(item, reading.facts),
     )
     when, quote = reading.deadline, reading.deadline_quote
+    if when != item.deadline and _curated_since(item, reading):
+        return out  # a person's later reading of the page rules the date, and "not announced"
     if when is not None and quote and when >= today:
         out = replace(
             out,

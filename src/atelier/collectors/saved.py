@@ -170,12 +170,39 @@ def read_saved(path: Path) -> SavedPage:
     return SavedPage(urlunsplit(parts._replace(fragment="")), html, saved_on)
 
 
+# "1-25 of 312", "Showing 26 to 50 of 1,204 results", "Page 2 of 7": how a list says it goes on
+_RANGE = re.compile(
+    r"\b(\d{1,6})\s?(?:-|\u2013|\u2014|to)\s?(\d{1,6}) of (?:about |over )?(\d{1,3}(?:,\d{3})+|\d{1,7})\b",
+    re.IGNORECASE,
+)
+_PAGE_OF = re.compile(r"\bpage (\d{1,4}) of (\d{1,4})\b", re.IGNORECASE)
+MAX_TEXT_SCAN = 2_000_000
+
+
+def part_of(html: str) -> tuple[int, int] | None:
+    """(page, pages) when a saved list says it is one page of several, else None. Only what the
+    page itself prints counts; a count that makes no sense (26 to 25, page 9 of 7) is ignored."""
+    body = LexborHTMLParser(html).body
+    text = " ".join((body.text(separator=" ") if body else "")[:MAX_TEXT_SCAN].split())
+    for m in _PAGE_OF.finditer(text):
+        page, pages = int(m[1]), int(m[2])
+        if 1 <= page <= pages and pages > 1:
+            return page, pages
+    for m in _RANGE.finditer(text):
+        first, last, total = int(m[1]), int(m[2]), int(m[3].replace(",", ""))
+        if 1 <= first <= last < total:  # the last page is a short one: its size says nothing
+            size = last - first + 1
+            return (first - 1) // size + 1, -(-total // size)
+    return None
+
+
 @dataclass(frozen=True)
 class IngestSummary:
-    """``ingested``: {file, url, source, saved_on}; ``skipped``: {file, reason};
-    ``remaining``: the URLs still queued for ``atelier unblock``."""
+    """``ingested``: {file, url, source, saved_on, and ``page``/``pages`` when the saved list says
+    it is one page of several}; ``skipped``: {file, reason}; ``remaining``: the URLs still queued
+    for ``atelier unblock``."""
 
-    ingested: list[dict[str, str]]
+    ingested: list[dict[str, Any]]
     skipped: list[dict[str, str]]
     remaining: list[str]
 
@@ -199,7 +226,7 @@ def ingest(
     symlinked are skipped; saved copies that are no longer fresh are dropped from the store."""
     loaded = load_pages(pages_path)
     stored = prune_saved(loaded, today)
-    ingested: list[dict[str, str]] = []
+    ingested: list[dict[str, Any]] = []
     skipped: list[dict[str, str]] = []
     covered: set[str] = set()  # configured URLs a fresh stored copy stands for
     files = sorted(p for p in directory.iterdir() if p.suffix.lower() in SUFFIXES)
@@ -236,12 +263,14 @@ def ingest(
             skipped.append(_skip(path, f"a newer copy of {page.url} is stored ({old.fetched})"))
         else:
             stored[page.url] = new
+            part = part_of(page.html)
             ingested.append(
                 {
                     "file": path.name,
                     "url": page.url,
                     "source": source.name,
                     "saved_on": page.saved_on.isoformat(),
+                    **({"page": part[0], "pages": part[1]} if part else {}),
                 }
             )
         kept = stored[page.url]

@@ -24,7 +24,8 @@ publication date, so an OpenAlex person carries ``last_work_date`` and their new
 ``recent_works_dated``. Those works are only the topic-matching ones, so they never set
 ``works_24mo`` or ``last_work_year`` (a quiet verdict needs the whole output):
 ``apply_author_stats`` sets both from ``counts_by_year`` (whole calendar years inside the window
-only, so it can undercount; a dated work inside the window raises the count) and flags
+only, so it can undercount; a dated work inside the window raises the count; a person whose own
+works were looked up, ``enrich.facts``, keeps that count) and flags
 ``large_collab`` from the share of works with very long author lists (``LARGE_COLLAB_*``).
 """
 
@@ -32,7 +33,7 @@ import logging
 import os
 import re
 import stat
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
@@ -56,6 +57,14 @@ USER_AGENT = "research-atelier/0.1"
 # UChicago Medical Center, UChicago Medicine Comprehensive Cancer Center. Many medical authors
 # list only the latter two, so all are matched (coverage over precision).
 UCHICAGO_INSTITUTION_IDS: tuple[str, ...] = ("I40347166", "I4210087865", "I4390039251")
+# The partner organizations whose people the directory lists (verified via /institutions on
+# 2026-12-22). Argonne's lineage already names the university; the others stand alone.
+PARTNER_INSTITUTION_IDS: tuple[str, ...] = (
+    "I160992636",  # TTIC
+    "I1282105669",  # Argonne
+    "I1314696892",  # Fermilab
+    "I1338920048",  # MBL
+)
 DEFAULT_SINCE_YEARS = 3
 # Cursor-paging cap per topic: bounds request volume against the free daily budget.
 MAX_PAGES = 5
@@ -736,7 +745,7 @@ def _fresh_from_years(
         worked.append(extras.last_work_date.year)
     return replace(
         extras,
-        works_24mo=max(counted, dated),
+        works_24mo=max(counted, dated) if extras.works_checked is None else extras.works_24mo,
         last_work_year=max(worked, default=None),
         large_collab=_large_collab(years, big, today),
     )
@@ -749,7 +758,7 @@ def apply_author_stats(
     freshness fields from their yearly counts (``today`` defaults to each item's
     ``last_checked``, the run's day). A person linked to several OpenAlex profiles (one person
     split by OpenAlex) gets the sum of the citations and yearly counts and the largest
-    h-index. Items with no stats are unchanged."""
+    h-index, dated with that day (``citations_checked``). Items with no stats are unchanged."""
     out: list[Opportunity] = []
     for item in items:
         found = [stats[u] for u in author_urls(item) if u in stats]
@@ -763,15 +772,15 @@ def apply_author_stats(
         if item.type is not OppType.LAB or not (hs or cites or years):
             out.append(item)
             continue
+        day = today or item.last_checked
         extras = replace(
             item.extras or Enrichment(),
             h_index=max(hs) if hs else None,
             citations=sum(cites) if cites else None,
+            citations_checked=day if cites else None,
         )
         if years:
-            extras = _fresh_from_years(
-                extras, years, sum(bigs) if bigs else None, today or item.last_checked
-            )
+            extras = _fresh_from_years(extras, years, sum(bigs) if bigs else None, day)
         out.append(replace(item, extras=extras))
     return out
 
@@ -1046,3 +1055,227 @@ def author_overview(
         raise failure
     titles = _names(body.get("results"), "title", MAX_OVERVIEW_WORKS)
     return tuple(dict.fromkeys(topics))[:MAX_OVERVIEW_TOPICS], titles
+
+
+# ---- a person's own dated works (enrich.facts) --------------------------------------------
+
+HOME_INSTITUTION_IDS = (*UCHICAGO_INSTITUTION_IDS, *PARTNER_INSTITUTION_IDS)
+NAMES_PER_SEARCH = 40  # with their short forms well under the 100 values a filter takes
+# A search costs ten times a filtered list ($0.001 against $0.0001 of the $1 a day, measured
+# 2026-12-22), whatever number of names it holds: names are asked for together.
+SEARCH_PAGE = 200
+MAX_SEARCH_PAGES = 3
+WORKS_PAGE = 50
+AUTHORS_LISTED = 100  # a list answer names at most this many authors of a work
+# Papers, preprints and books; not datasets, errata, peer reviews, front matter or grants.
+WORK_TYPES = ("article", "preprint", "review", "book", "book-chapter", "report")
+
+
+def _get(client: httpx.Client, path: str, params: dict[str, str], what: str) -> dict[str, Any]:
+    """One OpenAlex answer. Failures raise unchained, as in ``_fetch_page``."""
+    failure: SourceFailure
+    try:
+        resp = client.get(f"{BASE_URL}{path}", params=params)
+        resp.raise_for_status()
+        return _as_dict(resp.json(), "body")
+    except httpx.HTTPStatusError as exc:
+        status = exc.response.status_code
+        kind = _RateLimited if status == 429 else SourceFailure
+        failure = kind(f"openalex: HTTP {status} for {what}")
+    except httpx.HTTPError as exc:
+        failure = _fail(f"{what} failed: {redact(str(exc))}")
+    except ValueError:
+        failure = _fail(f"invalid JSON for {what}")
+    raise failure
+
+
+def _short_id(value: object) -> str:
+    return value.rsplit("/", 1)[-1] if isinstance(value, str) else ""
+
+
+def _at_home(institutions: object) -> bool:
+    """One of ``institutions`` (or an organization it belongs to) is the university or a partner."""
+    if not isinstance(institutions, list):
+        return False
+    ids = {
+        _short_id(i)
+        for inst in institutions
+        if isinstance(inst, dict)
+        for i in (inst.get("id"), *(inst.get("lineage") or ()))
+    }
+    return not ids.isdisjoint(HOME_INSTITUTION_IDS)
+
+
+def _name_forms(want: tuple[str, str]) -> list[str]:
+    """First and last name as searched for (a middle initial would have to match too), and with
+    each short form of the first name: a search for "William" does not find "Bill"."""
+    first, last = want
+    short = sorted({n for g in _NICKNAME_GROUPS if first in g for n in g} - {first})
+    return [f"{f} {last}" for f in (first, *short)]
+
+
+_DASH = re.compile(r"\s*[-\u2010-\u2015]\s*")
+
+
+def _double_given(name: str) -> str:
+    """The given name when it is written with a hyphen ("Suo-Fen" of "Suo-Fen Tarn"), else "";
+    matching on first and last word alone would call her "Suo Tarn"."""
+    first = _DASH.sub("-", name.strip()).split(" ")[0]
+    return first.replace("-", "").casefold() if "-" in first else ""
+
+
+def _can_be(want: tuple[str, str], name: str, shown: str) -> bool:
+    """The record shown as ``shown`` can be the person ``name`` (see ``authors_named``)."""
+    given = _double_given(name), _double_given(shown)
+    if any(given) and given[0] != given[1]:
+        return False
+    return _same_person(want, shown) or _nickname_of(want, shown)
+
+
+def authors_named(client: httpx.Client, names: Sequence[str]) -> dict[str, list[dict[str, Any]]]:
+    """For each name, the /authors records of that name (the first name in full or a known short
+    form of it, ``_nickname_of``) whose last known institution is the university or a partner. At
+    most ``NAMES_PER_SEARCH`` names go into one search. Raises ``SourceFailure``."""
+    out: dict[str, list[dict[str, Any]]] = {n: [] for n in names}
+    wanted = {n: t for n in names if (t := _name_tokens(n)) is not None and len(t[0]) > 1}
+    todo = list(wanted)
+    for at in range(0, len(todo), NAMES_PER_SEARCH):
+        batch = todo[at : at + NAMES_PER_SEARCH]
+        asked = [form for n in batch for form in _name_forms(wanted[n])]
+        records: list[Any] = []
+        for page in range(1, MAX_SEARCH_PAGES + 1):
+            body = _get(
+                client,
+                "/authors",
+                {
+                    "filter": f"display_name.search:{'|'.join(asked)},"
+                    f"affiliations.institution.id:{'|'.join(HOME_INSTITUTION_IDS)}",
+                    "select": "id,display_name,works_count,last_known_institutions,topics",
+                    "per-page": str(SEARCH_PAGE),
+                    "page": str(page),
+                },
+                "an author search",
+            )
+            found = _as_list(body.get("results"), "results")
+            records += found
+            if len(found) < SEARCH_PAGE:
+                break
+        here = [
+            r
+            for r in records
+            if isinstance(r, dict)
+            and _AUTHOR_URL.fullmatch(str(r.get("id")))
+            and _at_home(r.get("last_known_institutions"))
+            and len((_name_tokens(str(r.get("display_name"))) or ("",))[0]) > 1
+        ]
+        for name in batch:
+            out[name] = [r for r in here if _can_be(wanted[name], name, r["display_name"])]
+    return out
+
+
+def published_here_as(client: httpx.Client, name: str, today: date) -> bool:
+    """Whether a work of the last 24 months names somebody here with this surname and first
+    initial, under whatever author record. Asked before a person is called quiet: OpenAlex splits
+    people ("Will" and "Wilhelmina") and one half can look idle for years. A list too long to read
+    whole counts as yes. Raises ``SourceFailure``."""
+    want = _name_tokens(name)
+    if want is None:
+        return True
+    body = _get(
+        client,
+        "/works",
+        {
+            "filter": f"raw_author_name.search:{want[1]},"
+            f"authorships.institutions.lineage:{'|'.join(HOME_INSTITUTION_IDS)},"
+            f"from_publication_date:{window_start(today).isoformat()},"
+            f"to_publication_date:{today.isoformat()}",
+            "select": "id,authorships",
+            "per-page": str(SEARCH_PAGE),
+        },
+        "a surname check",
+    )
+    works = [w for w in _as_list(body.get("results"), "results") if isinstance(w, dict)]
+    if len(works) >= SEARCH_PAGE:
+        return True
+    for work in works:
+        ships = work.get("authorships")
+        for ship in ships if isinstance(ships, list) else ():
+            if not isinstance(ship, dict) or not _at_home(ship.get("institutions")):
+                continue
+            author = ship.get("author")
+            shown = author.get("display_name") if isinstance(author, dict) else None
+            got = _name_tokens(shown) if isinstance(shown, str) else None
+            if got is not None and got[1] == want[1] and got[0][0] == want[0][0]:
+                return True
+    return False
+
+
+def _exact_day(value: object) -> date | None:
+    """The day a work came out. January 1 is what OpenAlex writes when it knows only the year,
+    so it is no date: nothing is shown with a day nobody stated."""
+    day = _day(value) if isinstance(value, str) else None
+    return None if day is None or (day.month, day.day) == (1, 1) else day
+
+
+class PersonWorks(NamedTuple):
+    """The works of the last 24 months that name the person at the university or a partner:
+    ``dated`` the newest with their pages, ``total`` all of them (at least: one page is read).
+    ``elsewhere`` counts works of the record that name another place, usually a namesake's."""
+
+    dated: tuple[DatedWork, ...]
+    total: int
+    elsewhere: int
+
+
+def _author_at_home(ships: object, ids: Collection[str]) -> bool:
+    """The authorship of one of ``ids`` lists the university or a partner. An author missing from
+    a list cut at ``AUTHORS_LISTED`` names is taken on the record's word."""
+    rows = [s for s in ships if isinstance(s, dict)] if isinstance(ships, list) else []
+    mine = [
+        s for s in rows if isinstance(a := s.get("author"), dict) and _short_id(a.get("id")) in ids
+    ]
+    if not mine:
+        return len(rows) >= AUTHORS_LISTED
+    return any(_at_home(s.get("institutions")) for s in mine)
+
+
+def person_works(client: httpx.Client, urls: Iterable[str], today: date) -> PersonWorks:
+    """What the authors ``urls`` (one person) published in the window. A record often holds a
+    namesake's papers too, so a work counts only when it lists the person here (measured on seven
+    records, 2026-12-22: the works that did not were other people's, or from an earlier post).
+    Raises ``SourceFailure``."""
+    ids = sorted({m.group(1) for u in urls if (m := _AUTHOR_URL.fullmatch(u))})
+    body = _get(
+        client,
+        "/works",
+        {
+            "filter": f"author.id:{'|'.join(ids)},"
+            f"from_publication_date:{window_start(today).isoformat()},"
+            f"to_publication_date:{today.isoformat()},is_retracted:false,"
+            f"type:{'|'.join(WORK_TYPES)}",
+            "select": "id,doi,display_name,publication_date,authorships",
+            "sort": "publication_date:desc",
+            "per-page": str(WORKS_PAGE),
+        },
+        "a person's works",
+    )
+    seen: set[str] = set()
+    dated: list[DatedWork] = []
+    elsewhere = 0
+    for raw in _as_list(body.get("results"), "results"):
+        work = raw if isinstance(raw, dict) else {}
+        title = " ".join((_text(work, "display_name") or "").split())
+        page = _text(work, "doi") or _text(work, "id") or ""
+        if not title or not page.startswith("https://"):
+            continue
+        if not _author_at_home(work.get("authorships"), ids):
+            elsewhere += 1
+            continue
+        if title.casefold() in seen:
+            continue  # a preprint and its paper: the newest stands for both
+        seen.add(title.casefold())
+        day = _exact_day(work.get("publication_date"))
+        if day is not None:
+            dated.append(DatedWork(title, day, page))
+    newest = sorted(dated, key=lambda w: w.date, reverse=True)[:MAX_RECENT_WORKS]
+    return PersonWorks(tuple(newest), len(seen), elsewhere)

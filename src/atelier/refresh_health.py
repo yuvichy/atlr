@@ -192,7 +192,7 @@ def summarize(path: Path, now: datetime) -> dict[str, Any]:
             "failed",
             "last refresh stopped" + where,
             f"The refresh started {_day(started, now)} {_clock(started)} never finished"
-            f"{where}. Run `atelier run`.",
+            f"{where}. Run `atlr run`.",
             "interrupted:" + started.isoformat(),
         )
     if last is None or finished is None:
@@ -231,6 +231,12 @@ def summarize(path: Path, now: datetime) -> dict[str, Any]:
     if nh:
         bits.append(f"{nh} page{'s' if nh != 1 else ''} need{'s' if nh == 1 else ''} a human click")
     return _out("fresh", text, "; ".join(bits).capitalize() + "." if bits else "", "")
+
+
+def last_good_start(path: Path) -> datetime | None:
+    """When the last refresh that ended well began: a page saved before it has been read."""
+    last = _load(path)["last"]
+    return _when(last.get("started")) if last and last.get("ok") else None
 
 
 def _out(state: str, text: str, detail: str, key: str) -> dict[str, Any]:

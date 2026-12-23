@@ -1,6 +1,6 @@
 """Static site lantern: writes ``data.json`` and ``data.js`` next to the static UI.
 
-The UI (``site/index.html``, ``theme.js``, ``smart.js``, ``ds.js``, ``app.js``, ``style.css``) is committed; the data files are
+The UI (``STATIC_FILES`` in ``site/``) is committed; the data files are
 gitignored because they hold the user's personal results. ``data.js`` exists because a page
 opened from disk (``file://``) cannot ``fetch`` a JSON file.
 
@@ -14,7 +14,7 @@ import os
 import shutil
 import tempfile
 import unicodedata
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, fields, is_dataclass
 from datetime import date, datetime
 from enum import Enum
@@ -22,22 +22,45 @@ from pathlib import Path
 from typing import Any
 
 from atelier.appointments import add_status_tiebreak, group
+from atelier.directory import Directory
+from atelier.enrich.facts import fill_facts
+from atelier.fields import FieldList, load_fields
 from atelier.labname import clean_lab_name
 from atelier.me.evidence import add_lab_fit, add_tiebreak
 from atelier.models import (
     LAB_FROM_RESEARCH,
-    LAB_FROM_SEARCH,
+    LAB_NAMED_ON_PAGE,
+    LAB_UNCONFIRMED,
+    LAB_VERIFIED,
     Coverage,
     Enrichment,
     Opportunity,
     canonical_url,
 )
 from atelier.netguard import public_url
+from atelier.people_dedupe import namesakes
 from atelier.reach import ReachConfig, annotate
+from atelier.research_contract import SCHEMA
 from atelier.search_index import build_blob
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
-STATIC_FILES = ("index.html", "theme.js", "smart.js", "ds.js", "app.js", "style.css")
+# The page's scripts in load order, after ``data.js`` (``theme.js`` runs in the head). Everything the
+# Research page adds is a file of its own (``docs/DESIGN.md`` 53); ``app.js`` comes last and calls them.
+SCRIPTS = (
+    "smart.js",
+    "ds.js",
+    "when.js",
+    "starred.js",
+    "calendar.js",
+    "research-state.js",
+    "labmarks.js",
+    "research.js",
+    "labpanel.js",
+    "compare.js",
+    "todo.js",
+    "app.js",
+)
+STATIC_FILES = ("index.html", "theme.js", *SCRIPTS, "style.css")
 DATA_JS_PREFIX = "window.ATELIER_DATA = "
 
 _WHITESPACE_CONTROLS = {"\n", "\r", "\t", "\x0b", "\x0c"}
@@ -110,6 +133,7 @@ def _item_json(item: Opportunity) -> dict[str, Any]:
         and found.lab_url
         and found.lab_status is not None
         and _unconfirmed(item)
+        and not _given_elsewhere(item, found.lab_url)
         and public_url(found.lab_url)
     ):
         out["link_status"].setdefault(found.lab_url, found.lab_status)
@@ -118,26 +142,43 @@ def _item_json(item: Opportunity) -> dict[str, Any]:
 
 
 def _unconfirmed(item: Opportunity) -> bool:
-    """The contacts' lab link was found only by web search, or only by lab-site research that
-    no crawl of that link has verified (the site naming the person as its lead)."""
+    """The contacts' lab link was found only by web search or by a lab's name on their page, or
+    only by lab-site research that no crawl of that link has verified (the site naming the
+    person as its lead)."""
     found = item.contacts
-    if found is None or found.lab_status not in (LAB_FROM_SEARCH, LAB_FROM_RESEARCH):
+    if found is None or found.lab_status not in (*LAB_UNCONFIRMED, LAB_FROM_RESEARCH):
         return False
-    crawl = item.lab_crawl
-    confirmed = (
+    return not (
         found.lab_status == LAB_FROM_RESEARCH
         and found.lab_url is not None
-        and crawl is not None
-        and crawl.lab_check == "verified"
-        and canonical_url(crawl.lab_url) == canonical_url(found.lab_url)
+        and _crawl_verified(item, found.lab_url)
     )
-    return not confirmed
+
+
+def _crawl_verified(item: Opportunity, link: str) -> bool:
+    """A crawl of ``link`` found the person named there as its lead."""
+    crawl = item.lab_crawl
+    return (
+        crawl is not None
+        and crawl.lab_check == "verified"
+        and canonical_url(crawl.lab_url) == canonical_url(link)
+    )
+
+
+def _given_elsewhere(item: Opportunity, link: str) -> bool:
+    """An unconfirmed ``link`` that needs no warning: a crawl of it verified it, or the AI
+    profile gives the same one as theirs."""
+    own = item.profile.lab_url if item.profile is not None else None
+    return _crawl_verified(item, link) or (
+        own is not None and canonical_url(own) == canonical_url(link)
+    )
 
 
 def lab_url(item: Opportunity) -> str | None:
     """The person's lab link for the page: one printed on their own pages (or researched and
-    verified by a crawl), else the AI profile's, else one found only by web search or
-    unverified research (its ``link_status`` then says so)."""
+    verified by a crawl), else the AI profile's, else one found only by web search, by a lab's
+    name on their page or by unverified research (its ``link_status`` then says so, unless a
+    crawl of it verified it)."""
     found = item.contacts
     own = found.lab_url if found is not None and not _unconfirmed(item) else None
     profile = item.profile.lab_url if item.profile is not None else None
@@ -152,9 +193,14 @@ def lab_url(item: Opportunity) -> str | None:
 
 def lab_name(item: Opportunity) -> str | None:
     """The lab's clean name, only when it was read from the very link the page shows (a name
-    taken from a different link would name someone else's lab)."""
+    taken from a different link would name someone else's lab); one verified by hand always,
+    as written, and never one their page only names (``LAB_NAMED_ON_PAGE``)."""
     found = item.contacts
+    if found is not None and found.lab_name_status == LAB_VERIFIED:
+        return found.lab_name
     if found is None or not found.lab_url or found.lab_url != lab_url(item):
+        return None
+    if found.lab_status == LAB_NAMED_ON_PAGE:
         return None
     return clean_lab_name(found.lab_name)
 
@@ -180,17 +226,21 @@ def _text(value: object) -> int:
     return len(value) if isinstance(value, str) else 0
 
 
-def _evidence_weight(entry: dict[str, Any]) -> tuple[int, int, int]:
-    """How concrete a rating's evidence is: a real fit before an "insufficient" answer, then
-    signals backed by a quote, then words of why."""
+def _evidence_weight(entry: dict[str, Any]) -> tuple[int, int, str, int]:
+    """How concrete a rating's evidence is: a real fit before an "insufficient" answer, then signals
+    backed by a quote, then the later day (today's rubric and model). Ratings alike in all of that
+    differ only in which of the person's work each copy listed, so the higher fit stands: it saw the
+    work that fits, and a fold never lowers anybody (DESIGN 54; a longer sentence decided before, and
+    took a professor from 5 to 4)."""
     signals = entry.get("signals")
     backed = (
         sum(1 for s in signals.values() if isinstance(s, dict) and _text(s.get("evidence")))
         if isinstance(signals, dict)
         else 0
     )
-    scored = 1 if isinstance(entry.get("fit"), int) else 0
-    return scored, backed, _text(entry.get("why")) + _text(entry.get("ai_evidence"))
+    fit = entry.get("fit")
+    known = fit if isinstance(fit, int) else -1
+    return int(known >= 0), backed, str(entry.get("rated") or "")[:10], known
 
 
 def _rating_weight(entry: dict[str, Any]) -> tuple[int, int]:
@@ -200,7 +250,7 @@ def _rating_weight(entry: dict[str, Any]) -> tuple[int, int]:
 def best_copy(
     item: dict[str, Any],
     table: dict[str, dict[str, Any]],
-    weight: Callable[[dict[str, Any]], tuple[int, ...]],
+    weight: Callable[[dict[str, Any]], tuple[Any, ...]],
 ) -> dict[str, Any] | None:
     """The entry in ``table`` for the item: of the entries under its own id, its merged ids
     (duplicate records folded into it, ``people_dedupe``) and former ids, the best-evidenced
@@ -208,6 +258,43 @@ def best_copy(
     ids = [item["id"], *(item.get("merged_ids") or ()), *(item.get("former_ids") or ())]
     found = [table[i] for i in ids if isinstance(i, str) and i in table]
     return max(found, key=weight) if found else None
+
+
+_AI_ROLES = {"builds_ai": "builds", "studies_ai": "studies", "uses_ai": "uses", "none": "none"}
+
+
+def _ai_use(evidence: dict[str, Any] | None) -> dict[str, Any] | None:
+    """What somebody's work has to do with AI, a fact about them and not about you: "builds", "studies",
+    "uses" or "none", with the words it rests on and the model that judged it. None: not judged, or
+    the judge could not tell."""
+    role = _AI_ROLES.get(str((evidence or {}).get("ai_role")))
+    if evidence is None or role is None:
+        return None
+    judge = evidence.get("model") or "a model"
+    return {"role": role, "evidence": evidence.get("ai_evidence") or None, "judged_by": judge}
+
+
+def _research(payload: dict[str, Any], directory: Directory, fields: FieldList) -> None:
+    """The labs, the fields and the facts of the Research page (``atelier.research_contract``).
+    ``art_profile``, only on the art professors read: what they make, works with links, what is on
+    now and what they teach."""
+    payload.update(
+        research_schema=SCHEMA,
+        home=fields.home,
+        partners=list(fields.partners),
+        fields=[
+            {"id": f.id, "name": f.name, "short": f.short, "said": f.said} for f in fields.fields
+        ],
+        field_aliases={name: list(ids) for name, ids in fields.old.items()},
+        labs=[dict(lab) for lab in directory.labs],
+        lab_coverage=directory.coverage,
+    )
+    for item in payload["items"]:
+        facts = directory.people.get(item["id"])
+        if facts is not None:
+            item.update(facts, ai_use=_ai_use(item["evidence"]))
+        if item["id"] in directory.art:
+            item["art_profile"] = directory.art[item["id"]]
 
 
 def build_payload(
@@ -224,8 +311,11 @@ def build_payload(
     evidence: dict[str, dict[str, Any]] | None = None,
     orphans: dict[str, dict[str, Any]] | None = None,
     reach: tuple[list[dict[str, Any]], ReachConfig] | None = None,
+    directory: Directory | None = None,
+    listing_urls: Iterable[str] = (),
 ) -> dict[str, Any]:
-    """Every program carries its ``kind`` (``{verb, noun}``, ``atelier.kind``) and
+    """With ``directory`` (``atelier.directory.research``, made from these very ``items``) the payload
+    also holds what the Research page reads; without it the page draws the People table. Every program carries its ``kind`` (``{verb, noun}``, ``atelier.kind``) and
     ``date_role``; with ``reach`` (the imported rows and the config, ``atelier.reach``) a
     program with something to say also carries ``reach``, and rows that join nothing are
     warnings. ``evidence``: ``{item id: {fit, why, signals}}`` (``export_evidence``); every item carries
@@ -234,7 +324,8 @@ def build_payload(
     Coverage tab apart from failures and warnings and never counted as issues. ``fit``: the
     You page's interests and exclusions (``atelier.fit.config_json``), left out when None.
     ``orphans``: what the Status page can say about saved records that match no item
-    (``atelier.orphans.orphan_notes``), left out when empty."""
+    (``atelier.orphans.orphan_notes``), left out when empty. ``listing_urls``: the configured
+    listing pages, which prove nobody one person (``people_dedupe.namesakes``)."""
     payload: dict[str, Any] = {
         "coverage": [
             _coverage_json(c) for c in sorted(coverage, key=lambda c: (c.unit, c.url, c.status))
@@ -245,7 +336,13 @@ def build_payload(
         "needs_check": [{"name": name, "url": url} for name, url in needs_check],
         "warnings": list(warnings),
     }
+    # People's = (DESIGN 50): the rows the dedupe would fold on "you said so", read here by
+    # the same name rules, so the page needs no copy of them. Every People row carries the key
+    # (an empty list: none), so the page tells this data from data written before it.
+    near = namesakes(items, listing_urls=listing_urls)
     for item in payload["items"]:
+        if item.get("type") == "lab":
+            item["namesakes"] = near.get(item["id"], [])
         item["rating"] = best_copy(item, ratings or {}, _rating_weight)
         item["evidence"] = best_copy(item, evidence or {}, _evidence_weight)
     rows, config = reach if reach is not None else (None, None)
@@ -261,6 +358,10 @@ def build_payload(
     add_tiebreak(payload["items"])
     add_status_tiebreak(payload["items"])
     add_lab_fit(payload["items"])
+    if directory is not None:
+        _research(payload, directory, load_fields())
+    # Last of what writes people and labs (``labs`` must be in): their dated work, and the days.
+    fill_facts(payload, now.date())
     if fit is not None:
         payload["fit"] = fit
     if orphans:
@@ -303,6 +404,8 @@ def write_site(
     evidence: dict[str, dict[str, Any]] | None = None,
     orphans: dict[str, dict[str, Any]] | None = None,
     reach: tuple[list[dict[str, Any]], ReachConfig] | None = None,
+    directory: Directory | None = None,
+    listing_urls: Iterable[str] = (),
 ) -> Path:
     """Write ``data.json`` and ``data.js`` into ``out_dir`` (copying the static UI there when
     it is not the repo's ``site/``) and return the path of ``index.html``.
@@ -338,6 +441,8 @@ def write_site(
         evidence=evidence,
         orphans=orphans,
         reach=reach,
+        directory=directory,
+        listing_urls=listing_urls,
     )
     _atomic_write(
         out_dir / "data.json",

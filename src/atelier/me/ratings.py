@@ -8,7 +8,7 @@ A busy lock is retried a few times, then ``Busy`` is raised and the caller keeps
 
 import re
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Collection, Iterable
 from contextlib import AbstractContextManager
 from pathlib import Path
 from typing import Any
@@ -163,6 +163,12 @@ def _closeness_ok(value: object) -> bool:
     )
 
 
+def _was_ok(entry: dict[str, Any]) -> bool:
+    """``was`` (the fit before the last move) is absent, null or 1 to 5."""
+    was = entry.get("was")
+    return was is None or (isinstance(was, int) and not isinstance(was, bool) and 1 <= was <= 5)
+
+
 def _valid_evidence(entry: object) -> bool:
     if not (
         isinstance(entry, dict)
@@ -178,6 +184,7 @@ def _valid_evidence(entry: object) -> bool:
         and isinstance(entry.get("thread"), str | None)
         and _closeness_ok(entry.get("closeness"))
         and isinstance(entry.get("role_unbacked", False), bool)
+        and _was_ok(entry)
     ):
         return False
     sigs = entry["signals"]
@@ -224,6 +231,43 @@ def _normalised(raw: dict[str, Any] | None) -> dict[str, Any]:
             if isinstance(at, str)
         },
     }
+
+
+def _with_was(old: dict[str, Any], results: dict[str, Rating], field: str) -> dict[str, Rating]:
+    """``results`` with ``was`` on every rating whose ``field`` differs from the one it replaces
+    (the older value, None for "not enough public info"). A first rating has none, and a rating
+    that stayed the same loses the mark of an earlier move."""
+    out: dict[str, Rating] = {}
+    for pid, entry in results.items():
+        before = old.get(pid)
+        moved = before is not None and before.get(field) != entry.get(field)
+        kept = {k: v for k, v in entry.items() if k != "was"}
+        out[pid] = {**kept, "was": before.get(field)} if before and moved else kept
+    return out
+
+
+MOVED_MAX = 200
+
+
+def moved(store: dict[str, Any], ids: Collection[str]) -> dict[str, Any] | None:
+    """Who the last rating run that moved anyone moved, for "what moved" on You: ``{at, count,
+    people: [{id, was, now, why}]}`` of 1 to 5 fits, biggest moves first, only people in
+    ``ids``. None when nothing has moved since moves are recorded."""
+    found = [
+        (str(e.get("rated") or ""), pid, e)
+        for pid, e in store["evidence"].items()
+        if "was" in e and pid in ids
+    ]
+    if not found:
+        return None
+    day = max(at for at, _, _ in found)[:10]
+    rows = [
+        {"id": pid, "was": e["was"], "now": e["fit"], "why": e["why"]}
+        for at, pid, e in found
+        if at[:10] == day
+    ]
+    rows.sort(key=lambda r: (-abs((r["now"] or 0) - (r["was"] or 0)), -(r["now"] or 0), r["id"]))
+    return {"at": max(at for at, _, _ in found), "count": len(rows), "people": rows[:MOVED_MAX]}
 
 
 class RatingStore:
@@ -281,10 +325,10 @@ class RatingStore:
     def save_evidence(self, results: dict[str, Rating], *, model: str, rubric_key: str) -> None:
         """Merge evidence ratings (``{fit, why, signals, key, model, rated}``) into the file,
         under the run lock, leaving the older 0-3 ratings alone. A saved rating clears its
-        person's ``tried`` date."""
+        person's ``tried`` date and, when the fit changed, keeps the older one as ``was``."""
 
         def change(disk: dict[str, Any]) -> None:
-            disk["evidence"].update(results)
+            disk["evidence"].update(_with_was(disk["evidence"], results, "fit"))
             disk["evidence_key"] = rubric_key
             for pid in results:
                 disk["tried"].pop(pid, None)
@@ -312,7 +356,7 @@ def _shown_insufficient(e: dict[str, Any]) -> bool:
 
 def export_evidence(path: Path) -> dict[str, dict[str, Any]]:
     """What the site data carries: ``{person id: {fit, insufficient, why, signals, ai_role,
-    ai_evidence, fields, thread, closeness}}``; ``fit`` is null and ``insufficient`` true when
+    ai_evidence, fields, thread, closeness, model, rated}}``; ``fit`` is null and ``insufficient`` true when
     there was not enough public information; ``thread`` and ``closeness`` are null for a rating
     made before they existed; a role the text did not back (``role_unbacked``) and a
     "studies_ai" role whose evidence does not make AI the object of study are exported as
@@ -330,6 +374,8 @@ def export_evidence(path: Path) -> dict[str, dict[str, Any]]:
             "fields": e["fields"],
             "thread": e.get("thread"),
             "closeness": e.get("closeness"),
+            "model": e.get("model"),
+            "rated": e.get("rated"),
         }
         for pid, e in _normalised(read_json(path))["evidence"].items()
     }

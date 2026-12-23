@@ -1,0 +1,33 @@
+# Named views of Research, for the page and for `atlr export --view NAME`. A neutral example: copy
+# it to local/views.toml (gitignored) and edit the copy. The built-in views are always there:
+# "Labs by field", "Everything by field" and "Everyone A–Z".
+#
+#   name   what it is called; every name once
+#   see    labs (default), people, everything; "starred" works on the page only
+#   group  field (default), org, dept, none
+#   sort   fit (default), name, undergrads, recent
+#   rows   at most this many labs and this many people in each group; left out: all of them
+#   where  filters, all of which must hold:
+#            field         one id or a list, from fields.toml (also those who work on it from elsewhere)
+#            org           "UChicago", "TTIC", "Argonne", "Fermilab", "MBL", "NORC"
+#            ai            a role: how they work with AI, as judged by a model
+#            undergrads    "open", "has", "had", "no", "–" (read, and silent)
+#            art_software  true, or one kind, such as "makes art with software"
+
+[[view]]
+name = "Labs by department"
+group = "dept"
+
+[[view]]
+name = "Art and software"
+see = "everything"
+where = { art_software = true }
+
+[[view]]
+name = "Neuroscience labs that take undergraduates"
+where = { field = "neuro", undergrads = ["open", "has"] }
+
+[[view]]
+name = "What came out lately"
+group = "none"
+sort = "recent"

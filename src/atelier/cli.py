@@ -9,6 +9,9 @@ check coverage, and install the background jobs.
     atelier serve [--port N] [--no-ai] [--claude PATH]
     atelier calendar (--write PATH [--port N] | --gcal-plan | --gcal-record APPLIED.json)
     atelier profile [--budget N]
+    atelier facts [--budget N]
+    atelier export [--format csv|json] [--out DIR] [--view NAME] [--interests FILE]
+                   [--with-contacts] [--with-mine]
     atelier labcrawl [--budget N] [--workers N] [--max-age DAYS] [--force] [--no-ai]
     atelier labcrawl --import FILE [FILE...]
     atelier dismiss [--undo] ID
@@ -74,6 +77,8 @@ from atelier.datadir import demo_notice, resolve_data
 from atelier.enrich.thin import enrich_thin
 from atelier.enrich.thin import load_cache as load_thin
 from atelier.enrich.thin import save_cache as save_thin
+from atelier.export import EXPORT_FOLDER, FORMS, export, saved_marks
+from atelier.fields import load_fields
 from atelier.gcal_plan import build_plan, read_ledger, record_applied
 from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
@@ -106,7 +111,9 @@ from atelier.pipeline import (
     regenerate_site,
     run_confirm,
     run_contacts,
+    run_facts,
     run_full,
+    run_import_directory,
     run_import_labs,
     run_import_research,
     run_labcrawl,
@@ -120,6 +127,7 @@ from atelier.reach_import import GAZETTEER, Gazetteer, import_file
 from atelier.refresh_health import (
     REFRESH_FILE,
     RunTracker,
+    last_good_start,
     notify_once,
     osascript_notify,
     summarize,
@@ -136,6 +144,8 @@ from atelier.server import (
 from atelier.smart_filters import EXPAND_TIMEOUT, SmartFilters
 from atelier.state import atomic_write_bytes, load_dismissed, load_state, save_dismissed, save_state
 from atelier.tls import ssl_context
+from atelier.views import FILE_NAME as VIEWS_FILE
+from atelier.views import load_views
 from atelier.web_fallback import WEB_TIMEOUT, WEB_TOOLS
 
 _ID = re.compile(r"[0-9a-f]{16}")
@@ -585,6 +595,63 @@ def cmd_contacts(args: argparse.Namespace, hooks: Hooks) -> int:
     return 0
 
 
+def cmd_facts(args: argparse.Namespace, hooks: Hooks) -> int:
+    """Look up dated recent work, citations and grants for the saved people (those you marked
+    first), then rewrite the site."""
+    paths = _paths(args)
+    try:
+        with run_lock(paths.lock):
+            if not paths.state.exists():
+                return _err("no results yet; run `atelier run` first")
+            env = _env(args, hooks)
+            env.note = lambda line: print(line, flush=True)
+            try:
+                index = run_facts(paths, env, budget=args.budget)
+            finally:
+                env.client.close()
+                env.openalex.close()
+    except LockBusy as exc:
+        return _err(f"skipped: {exc}")
+    except ValueError as exc:
+        return _err(str(exc))
+    print(f"site written: {index}")
+    return 0
+
+
+def cmd_export(args: argparse.Namespace, hooks: Hooks) -> int:
+    """Write the facts of the last build for another project (``atelier.export``): no rating,
+    star or note unless asked for."""
+    del hooks
+    paths = _paths(args)
+    warnings: list[str] = []
+    try:
+        payload = json.loads((paths.site / "data.json").read_text(encoding="utf-8"))
+        views = load_views(paths.profile.with_name(VIEWS_FILE), load_fields(), warnings=warnings)
+        payload["views"] = views
+        if args.with_mine:
+            payload["marks"] = saved_marks(paths.tracking)
+        files = export(
+            payload,
+            Path(args.out) if args.out else Path(args.root) / EXPORT_FOLDER,
+            form=args.format,
+            view=args.view,
+            interests=Path(args.interests) if args.interests else None,
+            with_contacts=args.with_contacts,
+            with_mine=args.with_mine,
+        )
+    except FileNotFoundError as exc:
+        return _err(
+            f"{exc.filename} is missing" + ("" if args.interests else "; run `atelier run`")
+        )
+    except (OSError, ValueError) as exc:
+        return _err(str(exc))
+    for warning in warnings:
+        print(f"atelier: warning: {warning}", file=sys.stderr)
+    for file in files:
+        print(file)
+    return 0
+
+
 def cmd_dismiss(args: argparse.Namespace, hooks: Hooks) -> int:
     del hooks
     if not _ID.fullmatch(args.id):
@@ -646,7 +713,7 @@ def cmd_reach_import(args: argparse.Namespace, hooks: Hooks) -> int:
     src = Path(args.source)
     gaz_path = Path(args.gazetteer) if args.gazetteer else paths.profile.with_name(GAZETTEER)
     out = Path(args.out) if args.out else paths.reach_rows
-    if not _git_ignores(out, paths.sources.parent):
+    if not _git_ignores(out, Path(args.root)):
         return _err(
             f"reach import: {out} is inside this git checkout and not ignored by git; the "
             "readings are private, so add its folder to .gitignore (or pass --out elsewhere)"
@@ -662,6 +729,33 @@ def cmd_reach_import(args: argparse.Namespace, hooks: Hooks) -> int:
         f"{counts['unlocated']} places not found"
     )
     print("the next refresh (atlr run --light) puts them on the site")
+    return 0
+
+
+def cmd_directory_import(args: argparse.Namespace, hooks: Hooks) -> int:
+    """``atlr directory import SURVEY``: fold the survey of every department into the private
+    ``directory.json`` and rewrite the site (``atelier.directory_import``)."""
+    paths = _paths(args)
+    if not _git_ignores(paths.directory, Path(args.root)):
+        return _err(f"directory import: {paths.directory} is private and not ignored by git")
+    try:
+        with run_lock(paths.lock, holder="directory import"):
+            if not paths.state.exists():
+                return _err("no results yet; run `atelier run` first")
+            env = _env(args, hooks)
+            try:
+                index, report, found = run_import_directory(
+                    paths, env, Path(args.survey), [Path(f) for f in args.art]
+                )
+            finally:
+                env.client.close()
+                env.openalex.close()
+    except LockBusy as exc:
+        return _err(f"skipped: {exc}")
+    except (ValueError, OSError, KeyError, TypeError) as exc:
+        return _err(f"directory import: {type(exc).__name__}: {exc}")
+    print("\n".join(report.summary(len(found.labs), len(found.people))))
+    print(f"site written: {index}")
     return 0
 
 
@@ -850,7 +944,11 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
             store,
             port=args.port,
             status_path=paths.tracking.parent / "status.json",
-            inbox=Inbox(paths.inbox, ingest=_inbox_ingest(paths)),
+            inbox=Inbox(
+                paths.inbox,
+                ingest=_inbox_ingest(paths),
+                refreshed=lambda: last_good_start(paths.tracking.parent / REFRESH_FILE),
+            ),
             kits_dir=paths.tracking.parent / "applications",
             smart=smart,
             me=build_service(paths, _me_runner_for(args, hooks), models=args.models),
@@ -1241,6 +1339,25 @@ def build_parser() -> argparse.ArgumentParser:
     contacts.add_argument("--budget", type=int, help="people read this time")
     contacts.set_defaults(func=cmd_contacts)
 
+    facts = sub.add_parser(
+        "facts", help="look up dated recent work, citations and grants, then rewrite the site"
+    )
+    facts.add_argument(
+        "--budget", type=_non_negative, help="people looked up (default: everybody who is due)"
+    )
+    facts.set_defaults(func=cmd_facts)
+
+    out = sub.add_parser("export", help="write the facts for another project, without your ratings")
+    out.add_argument("--format", choices=FORMS, default="csv", help="default: %(default)s")
+    out.add_argument("--out", help=f"folder (default: ROOT/{EXPORT_FOLDER})")
+    out.add_argument("--view", help="only what this view lists (local/views.toml or a built-in)")
+    out.add_argument(
+        "--interests", metavar="FILE", help="add interest_match from this fit.toml, by word rules"
+    )
+    out.add_argument("--with-contacts", action="store_true", help="also contacts.csv")
+    out.add_argument("--with-mine", action="store_true", help="also mine.csv: stars, notes, fit")
+    out.set_defaults(func=cmd_export)
+
     dismiss = sub.add_parser("dismiss", help="hide an item from now on (local/dismissed.json)")
     dismiss.add_argument("id", help="the item id shown in the site's details")
     dismiss.add_argument("--undo", action="store_true", help="bring a dismissed item back")
@@ -1257,6 +1374,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     reach_import.add_argument("--out", help="default: private-data/reach.jsonl")
     reach_import.set_defaults(func=cmd_reach_import)
+
+    survey = sub.add_parser(
+        "directory", help="every lab and person of the university, with sources"
+    )
+    survey_sub = survey.add_subparsers(dest="directory_command", required=True)
+    survey_import = survey_sub.add_parser(
+        "import", help="fold a survey of the departments into private-data/directory.json"
+    )
+    survey_import.add_argument("survey", help="the folder with the survey's JSON files")
+    survey_import.add_argument(
+        "--art", nargs="*", default=[], metavar="FILE", help="profiles of art professors (JSON)"
+    )
+    survey_import.set_defaults(func=cmd_directory_import, no_tools=True)
 
     check = sub.add_parser("check", help="verify every known.toml entry was found")
     check.add_argument("--known", help="known list (default: DATA/known.toml)")

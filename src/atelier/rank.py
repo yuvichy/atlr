@@ -83,7 +83,7 @@ def _keyword_score(item: Opportunity, profile: Profile) -> Opportunity:
         item,
         score=fit.no_match_score,
         maybe=False,
-        why_match="No match with your interests",
+        why_match="",  # D180: what did not match is never said, so there is nothing to say
     )
 
 

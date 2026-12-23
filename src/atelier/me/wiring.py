@@ -125,5 +125,6 @@ def build_service(
             paths.me.parent / "rating-tiers.md",  # tier examples and other private guidance
         ),
         areas_path=paths.me.parent / FILE_NAME,
+        summary_path=paths.me / "summaries" / "interests.md",
         models=models,
     )

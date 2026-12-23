@@ -1,10 +1,12 @@
 """What an application asks for, for the page's "copy for Docs" (P17; ``GET /api/apply``).
 
-Joins three private files under ``local/writing/`` by item id, read on every request and never
+Joins the private files under ``local/writing/`` by item id, read on every request and never
 written under ``site/`` (they hold verbatim prompts and Drive ids):
 
 * the requirements reading (``application-requirements-all.json``, else the ``.jsonl``):
   ``{id, first_year_ok, materials, prompts: [{text, limit}], recommenders, url, note}``;
+* what the program says about AI-written answers (``questions-audit.json``): ``{id, ai_rule,
+  ai_rule_source}``, in its own words, or marked "(paraphrase)";
 * the prompt matches (``prompt-matches.jsonl``): ``{opportunity_id, prompt, matches: [{piece,
   title, why_lines}]}``;
 * the writing catalogue (``catalog.json``) with each piece's ``authorship``, and the Drive
@@ -12,9 +14,10 @@ written under ``site/`` (they hold verbatim prompts and Drive ids):
 
 Each prompt gets at most three of your past pieces, deduplicated, titles and links only: only
 pieces marked ``authorship: user``, plus ``uncertain`` ones marked as such. The matched lines
-(``why_lines``) are never sent. A prompt that starts with "[" is the program page's paraphrase,
-not the form's own wording (``paraphrase``). When the requirements reading and the listing
-disagree outright on first-years ("yes" against "no"), both are named.
+(``why_lines``) are never sent. ``paraphrase`` is set when the reader's note, in the text or the
+limit, says that these are not the form's own words, and ``question`` is the text without that
+note (``as_asked``). When the requirements reading and the listing disagree outright on
+first-years ("yes" against "no"), both are named.
 """
 
 import json
@@ -26,6 +29,36 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 MAX_PIECES = 3
 FIRST_YEAR = ("yes", "no", "unclear")
+
+# How a reader says that a question is not in the form's own words ("paraphrased from the page",
+# "exact form wording not visible", "no verbatim prompt"). In a question's own sentence the word
+# "paraphrase" can be the task itself ("do not paraphrase"), so there only the plain statements
+# count; in brackets and in a limit it is a note, unless it is told as a "do" or a "do not".
+_WORDING = r"(?:prompt|question|wording|text)s?"
+_UNSEEN = (
+    rf"(?:\bno (?:exact|verbatim) {_WORDING}\b"
+    rf"|(?:\b(?:exact|verbatim)(?: \w+){{0,2}}|\bform['’]s) {_WORDING}"
+    r"(?:(?: \w+){0,3}? (?:is|are|was|were)(?:n['’]t| (?:not|only|behind|hidden))"
+    r"| (?:not|only|behind|hidden))\b"
+    r"|\bnot the form['’]s (?:own |exact )?(?:words|wording)\b)"
+)
+_NOTE = re.compile(
+    r"(?<!not )(?<!n't )(?<!n’t )(?<!never )(?<!to )(?<!or )(?<!please )(?<!may )(?<!can )"
+    rf"\bparaphras(?!e (?:the|this|your|an?|any|it)\b)|{_UNSEEN}"
+    r"|^\[\s*not visible\b",
+    re.IGNORECASE,
+)
+_BRACKETS = re.compile(r"\[[^\[\]]*\]|\((?:[^()]|\([^()]*\))*\)")
+_PREFIX = re.compile(
+    r"^\s*paraphrase(?:d\b| from\b| of\b|(?=:))[^:?.]{0,80}:\s*(?=\S)", re.IGNORECASE
+)
+_SENTENCE = re.compile(r"(?<=[.!?)])\s+[^.!?]+(?:[.!]|$)")
+_UNSEEN_SENTENCE = re.compile(_UNSEEN, re.IGNORECASE)
+_FROM_PAGE = re.compile(
+    rf"\bparaphrased? (?:\w+ )?from the (?:\w+ ){{0,2}}(?:page|site|website|form|call|description)\b"
+    rf"|{_UNSEEN}(?![^.!]*\?)",
+    re.IGNORECASE,
+)
 _MIME_URLS = {
     "application/vnd.google-apps.document": "https://docs.google.com/document/d/{}/edit",
     "application/vnd.google-apps.presentation": "https://docs.google.com/presentation/d/{}/edit",
@@ -49,6 +82,29 @@ def _requirements(writing: Path) -> list[dict[str, Any]]:
         rows = json.loads(full.read_text(encoding="utf-8"))
         return [r for r in rows if isinstance(r, dict)] if isinstance(rows, list) else []
     return _jsonl(writing / "application-requirements.jsonl")
+
+
+_PARAPHRASED = re.compile(r"\s*\(paraphrase\)\s*$", re.IGNORECASE)
+
+
+def _ai_rules(writing: Path) -> dict[str, dict[str, Any]]:
+    """``{item id: {text, url, paraphrase}}``: each program's own rule on AI-written answers."""
+    path = writing / "questions-audit.json"
+    rows = json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+    out: dict[str, dict[str, Any]] = {}
+    for row in rows if isinstance(rows, list) else ():
+        rule = row.get("ai_rule") if isinstance(row, dict) else None
+        if not isinstance(rule, str) or not rule.strip() or not isinstance(row.get("id"), str):
+            continue
+        url = row.get("ai_rule_source")
+        out[row["id"]] = {
+            "text": _PARAPHRASED.sub("", rule).strip(),
+            "url": url
+            if isinstance(url, str) and url.startswith(("https://", "http://"))
+            else None,
+            "paraphrase": _PARAPHRASED.search(rule) is not None,
+        }
+    return out
 
 
 def front_matter(path: Path) -> dict[str, str]:
@@ -112,6 +168,23 @@ def _piece_link(writing: Path, piece: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
+def as_asked(text: str, limit: object) -> tuple[str, bool]:
+    """The question without the reader's note on it, and whether a note, in the text or in the
+    limit, says that these are not the form's own words. A condition in brackets ("[Optional]")
+    is no such note."""
+    question = _BRACKETS.sub(lambda m: "" if _NOTE.search(m[0]) else m[0], text)
+    question = _PREFIX.sub("", question)
+    question = _SENTENCE.sub(lambda m: "" if _UNSEEN_SENTENCE.search(m[0]) else m[0], question)
+    noted = question != text or bool(_FROM_PAGE.search(text))
+    if noted:
+        question = re.sub(r"\s+([.,;:])", r"\1", question).strip()
+        question = re.sub(r"([.?!])\.$", r"\1", question)
+    if not re.search(r"\w", question):
+        question = text
+    in_limit = isinstance(limit, str) and bool(_NOTE.search(limit))
+    return question, noted or in_limit
+
+
 def past_pieces(
     writing: Path, matches: Iterable[Mapping[str, Any]], catalog: Mapping[str, dict[str, Any]]
 ) -> list[dict[str, Any]]:
@@ -134,7 +207,8 @@ def past_pieces(
 
 def load_details(writing: Path, listing: Mapping[str, str | None]) -> dict[str, dict[str, Any]]:
     """``{item id: {first_year_ok, first_year_listed, materials, recommenders, prompts: [{text,
-    limit, paraphrase, pieces: [{title, url[, uncertain]}]}], url, note}}``. ``listing`` maps an
+    question, limit, paraphrase, pieces: [{title, url[, uncertain]}]}], url, note, ai_rule: {text,
+    url, paraphrase} or None}}``. ``listing`` maps an
     item id to its listed ``first_year``; ``first_year_listed`` is set only when it contradicts
     the reading. Missing files give an empty answer."""
     catalog = _pieces(writing)
@@ -145,20 +219,23 @@ def load_details(writing: Path, listing: Mapping[str, str | None]) -> dict[str, 
             x for x in m.get("matches") or () if isinstance(x, dict)
         )
     out: dict[str, dict[str, Any]] = {}
-    for req in _requirements(writing):
-        item_id = req.get("id")
-        if not isinstance(item_id, str):
-            continue
+    rules = _ai_rules(writing)
+    read = [r for r in _requirements(writing) if isinstance(r.get("id"), str)]
+    known = {r["id"] for r in read}
+    for req in [*read, *({"id": i} for i in rules if i not in known)]:
+        item_id = req["id"]
         prompts = []
         for p in req.get("prompts") or ():
             if not isinstance(p, dict) or not isinstance(p.get("text"), str):
                 continue
             text = p["text"]
+            question, paraphrase = as_asked(text, p.get("limit"))
             prompts.append(
                 {
                     "text": text,
+                    "question": question,
                     "limit": p.get("limit"),
-                    "paraphrase": text.lstrip().startswith("["),
+                    "paraphrase": paraphrase,
                     "pieces": past_pieces(writing, by_prompt.get((item_id, text), ()), catalog),
                 }
             )
@@ -175,6 +252,7 @@ def load_details(writing: Path, listing: Mapping[str, str | None]) -> dict[str, 
             "prompts": prompts,
             "url": req.get("url") if isinstance(req.get("url"), str) else None,
             "note": req.get("note") if isinstance(req.get("note"), str) else None,
+            "ai_rule": rules.get(item_id),
         }
     return out
 

@@ -69,10 +69,12 @@ class Grant:
 
 @dataclass(frozen=True)
 class DatedWork:
-    """One publication with its OpenAlex publication date."""
+    """One publication with its OpenAlex publication date and its page (the DOI, else the OpenAlex
+    record; None in records saved before links were kept)."""
 
     title: str
     date: date
+    url: str | None = None
 
 
 @dataclass(frozen=True)
@@ -304,7 +306,11 @@ class Enrichment:
     was not asked; yearly counts only count whole calendar years inside the window, so it can
     undercount) and ``recent_works_dated`` the newest works with their dates. ``large_collab``:
     the OpenAlex profile publishes like a large collaboration (very many works a year, e.g.
-    detector author lists), so its h-index and citations say little about the person."""
+    detector author lists), so its h-index and citations say little about the person.
+
+    ``works_checked``, ``grants_checked_on`` and ``citations_checked`` are the days the person was
+    looked up (``enrich.facts``, ``enrich.grants``, ``collectors.openalex``). None: nobody has
+    looked, so an empty list says nothing."""
 
     title: str | None = None
     h_index: int | None = None
@@ -324,9 +330,16 @@ class Enrichment:
     works_24mo: int | None = None
     recent_works_dated: tuple[DatedWork, ...] = ()
     large_collab: bool = False
+    works_checked: date | None = None
+    grants_checked_on: date | None = None
+    citations_checked: date | None = None
 
 
 MAX_DATED_WORKS = 5
+
+
+def _latest(*days: date | None) -> date | None:
+    return max((d for d in days if d is not None), default=None)
 
 
 def _newer_grant(a: Grant, b: Grant) -> Grant:
@@ -337,32 +350,36 @@ def merge_extras(a: Enrichment | None, b: Enrichment | None) -> Enrichment | Non
     """Two copies' enrichment as one, for merges of the same person (people audit: an
     OpenAlex copy and a directory or RePORTER copy must not lose each other's freshness or
     grants). Field-wise: the newest ``last_work_date`` and ``last_work_year``, the larger
-    ``works_24mo``, ``recent_works_dated`` united by title (each at its newest date, newest
-    first, at most ``MAX_DATED_WORKS``), ``grants`` united by (source, title) keeping the
-    latest fiscal year, ``grants_checked``/``large_collab`` if either. Every other field is
+    ``works_24mo``, ``recent_works_dated`` united by title (each at its newest date, with a link
+    if either has one, newest first, at most ``MAX_DATED_WORKS``), ``grants`` united by (source, title) keeping the
+    latest fiscal year, ``grants_checked``/``large_collab`` if either, the later day of each
+    check. Every other field is
     ``a``'s. Either side None gives the other unchanged."""
     if a is None or b is None:
         return a if b is None else b
-    dated: dict[str, date] = {}
+    dated: dict[str, DatedWork] = {}
     for w in (*a.recent_works_dated, *b.recent_works_dated):
-        dated[w.title] = max(w.date, dated.get(w.title, w.date))
-    works = sorted(dated.items(), key=lambda tw: tw[1], reverse=True)[:MAX_DATED_WORKS]
+        old = dated.get(w.title, w)
+        dated[w.title] = DatedWork(w.title, max(w.date, old.date), old.url or w.url)
+    works = sorted(dated.values(), key=lambda w: w.date, reverse=True)[:MAX_DATED_WORKS]
     grants: dict[tuple[str, str], Grant] = {}
     for g in (*a.grants, *b.grants):
         key = (g.source, g.title)
         grants[key] = _newer_grant(grants[key], g) if key in grants else g
-    days = [d for d in (a.last_work_date, b.last_work_date) if d is not None]
     years = [y for y in (a.last_work_year, b.last_work_year) if y is not None]
     counts = [n for n in (a.works_24mo, b.works_24mo) if n is not None]
     return replace(
         a,
-        last_work_date=max(days, default=None),
+        last_work_date=_latest(a.last_work_date, b.last_work_date),
         last_work_year=max(years, default=None),
         works_24mo=max(counts, default=None),
-        recent_works_dated=tuple(DatedWork(t, d) for t, d in works),
+        recent_works_dated=tuple(works),
         grants=tuple(grants.values()),
         grants_checked=a.grants_checked or b.grants_checked,
         large_collab=a.large_collab or b.large_collab,
+        works_checked=_latest(a.works_checked, b.works_checked),
+        grants_checked_on=_latest(a.grants_checked_on, b.grants_checked_on),
+        citations_checked=_latest(a.citations_checked, b.citations_checked),
     )
 
 
@@ -372,6 +389,12 @@ def merge_extras(a: Enrichment | None, b: Enrichment | None) -> Enrichment | Non
 LAB_FROM_PAGE = "on profile page"
 LAB_FROM_SEARCH = "unverified (found by search)"
 LAB_FROM_RESEARCH = "from lab-site research"
+# ... or a link on their profile page whose text is a lab's own name, with nothing that says the
+# lab is theirs ("Lantern Lab"): usually their lab, sometimes a former or a collaborator's one.
+LAB_NAMED_ON_PAGE = "unconfirmed (named on profile page)"
+LAB_UNCONFIRMED = (LAB_FROM_SEARCH, LAB_NAMED_ON_PAGE)  # shown with a warning, evidence of nothing
+# ... or from the user's own list of who leads which lab (``atelier.enrich.labs_file``).
+LAB_VERIFIED = "verified by hand"
 
 
 @dataclass(frozen=True)
@@ -385,7 +408,9 @@ class Contacts:
     their academic title as printed there (the lab check reads it as ``labcrawl.Person.role``;
     a trainee title only when written right after their name), ``research_text`` whether the page describes
     their research ("research interests", "her lab studies"), ``checked`` the day it was read,
-    ``lab_name`` the lab's name as its page titles it (never guessed; see ``atelier.labname``).
+    ``lab_name`` the lab's name as its page titles it (never guessed; see ``atelier.labname``),
+    or, with ``lab_name_status`` ``LAB_VERIFIED``, as the hand-verified list gives it (then
+    ``lab_status`` is ``LAB_VERIFIED`` too when the list gives the lab's site).
     ``undergrads`` (one of ``LAB_SIGNALS``) and ``undergrad_quote`` come only from lab-site
     research (``atelier.enrich.lab_research``): what the lab's site was found to say about
     undergraduates, a fallback the page shows when neither the crawl nor the profile says.
@@ -407,6 +432,7 @@ class Contacts:
     undergrad_quote: str | None = None
     research_lab_url: str | None = None
     research_email: str | None = None
+    lab_name_status: str | None = None
 
 
 @dataclass(frozen=True)

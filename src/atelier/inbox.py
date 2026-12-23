@@ -1,4 +1,4 @@
-"""Uploads from the site's "Add from Handshake" area into ``local/inbox``.
+"""Uploads from the Status page's "Add saved pages or screenshots" into ``local/inbox``.
 
 * Saved pages (``.html``/``.htm`` from "Webpage, Complete", ``.mhtml``/``.mht`` from "Webpage,
   Single File") are written to ``local/inbox/`` where ``atelier ingest`` reads them; the server
@@ -94,17 +94,20 @@ def _kind(name: str) -> tuple[str, str]:
 
 class Inbox:
     """``directory`` is ``local/inbox``; ``ingest`` runs ``atelier ingest`` on it and returns
-    its summary (None: uploads are only stored)."""
+    its summary (None: uploads are only stored); ``refreshed`` says when the last good refresh
+    began (None: never), so only pages added after it are said to wait."""
 
     def __init__(
         self,
         directory: Path,
         *,
         ingest: IngestRun | None = None,
+        refreshed: Callable[[], datetime | None] = lambda: None,
         clock: Callable[[], datetime] = datetime.now,
     ) -> None:
         self.directory = directory
         self.ingest = ingest
+        self.refreshed = refreshed
         self.clock = clock
         self.token = secrets.token_urlsafe(32)
 
@@ -230,9 +233,15 @@ class Inbox:
 
     # -- reading --
 
+    def _waiting(self, path: Path, since: datetime | None) -> bool:
+        """True when the file came in after ``since``. The change time counts, not the
+        modification time: an upload carries the page's own save date, which can be days old."""
+        return since is None or path.stat().st_ctime > since.timestamp()
+
     def listing(self) -> dict[str, Any]:
-        """What the page shows: the screenshots still to read, how many saved pages wait in
-        the inbox, the size limit, the allowed types and the upload token."""
+        """What the page shows: the screenshots still to read, how many saved pages wait for the
+        next refresh (files stay in the inbox after it, so the older ones do not count), the
+        size limit, the allowed types and the upload token."""
         shots = self.directory / SCREENSHOTS
         pending = []
         if shots.is_dir() and not shots.is_symlink():
@@ -242,10 +251,13 @@ class Inbox:
                     pending.append({"name": p.name, "size": info.st_size, "added": info.st_mtime})
         pages = 0
         if self.directory.is_dir() and not self.directory.is_symlink():
+            since = self.refreshed()
             pages = sum(
                 1
                 for p in self.directory.iterdir()
-                if p.is_file() and p.suffix.lower() in (".html", ".mhtml")
+                if p.is_file()
+                and p.suffix.lower() in (".html", ".mhtml")
+                and self._waiting(p, since)
             )
         return {
             "token": self.token,

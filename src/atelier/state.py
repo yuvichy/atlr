@@ -194,6 +194,7 @@ def _dated_work(raw: object) -> DatedWork:
     return DatedWork(
         title=_text(obj["title"], "dated work title"),
         date=date.fromisoformat(_text(obj["date"], "dated work date")),
+        url=_opt_text(obj.get("url"), "dated work url"),
     )
 
 
@@ -394,6 +395,9 @@ def extras_from_json(raw: object) -> Enrichment | None:
             for w in _list(obj.get("recent_works_dated", []), "extras recent_works_dated")
         ),
         large_collab=_flag(obj.get("large_collab", False), "extras large_collab"),
+        works_checked=_opt_date(obj.get("works_checked"), "extras works_checked"),
+        grants_checked_on=_opt_date(obj.get("grants_checked_on"), "extras grants_checked_on"),
+        citations_checked=_opt_date(obj.get("citations_checked"), "extras citations_checked"),
     )
 
 
@@ -410,6 +414,7 @@ _CONTACT_TEXT_FIELDS = (
     "page_url",
     "title",
     "lab_name",
+    "lab_name_status",
     "undergrads",
     "undergrad_quote",
     "research_lab_url",

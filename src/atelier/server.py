@@ -91,9 +91,11 @@ from atelier.me.materials import MAX_BYTES as ME_MAX_UPLOAD
 from atelier.me.materials import MaterialError, MissingMaterial, UnsupportedMaterial
 from atelier.me.service import MeService
 from atelier.refresh_health import REFRESH_FILE, summarize
+from atelier.site import SCRIPTS
 from atelier.smart_filters import MAX_INTEREST, MAX_TERM_CHARS, MAX_TERMS, Busy, RateLimited
 from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.status import empty_status, load_status
+from atelier.writing import library, piece_text
 
 if TYPE_CHECKING:  # pragma: no cover - types only
     from atelier.meaning_search import MeaningSearch
@@ -131,6 +133,7 @@ RECORD_KEYS = frozenset(
         "done_at",
         "due",
         "moved_from",
+        "same",
         "mine",
         "mine_fit",
         "mine_why",
@@ -165,9 +168,7 @@ STATIC = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/index.html": ("index.html", "text/html; charset=utf-8"),
     "/theme.js": ("theme.js", "text/javascript; charset=utf-8"),
-    "/smart.js": ("smart.js", "text/javascript; charset=utf-8"),
-    "/ds.js": ("ds.js", "text/javascript; charset=utf-8"),
-    "/app.js": ("app.js", "text/javascript; charset=utf-8"),
+    **{f"/{name}": (name, "text/javascript; charset=utf-8") for name in SCRIPTS},
     "/style.css": ("style.css", "text/css; charset=utf-8"),
     "/data.js": ("data.js", "text/javascript; charset=utf-8"),
     "/data.json": ("data.json", "application/json; charset=utf-8"),
@@ -185,6 +186,7 @@ API_INBOX = "/api/inbox"
 API_KIT = "/api/kit"
 API_KITS = "/api/kits"
 API_APPLY = "/api/apply"
+API_WRITING = "/api/writing"
 API_EXPAND = "/api/expand"
 API_EXPAND_SEARCH = "/api/expand-search"
 API_SMART = "/api/smart_filters"
@@ -350,6 +352,14 @@ def _record(
             raise ValueError("moved_from is not a short list")
         for old in moved:
             _key(old, "moved_from id")
+    if "same" in raw:
+        # Re-QA (DESIGN 50): the rows you said are one person (People's =, this row's
+        # own id with them), for the dedupe
+        same = raw["same"]
+        if not isinstance(same, list) or len(same) > LIMITS["moved"]:
+            raise ValueError("same is not a short list")
+        for other in same:
+            _key(other, "same id")
     if "dates" in raw:
         dates = raw["dates"]
         if not isinstance(dates, dict):
@@ -810,6 +820,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == API_APPLY:
             self._get_apply()
             return
+        if path == API_WRITING:
+            self._get_writing()
+            return
         if path == API_INBOX:
             if self.server.inbox is None:
                 self._send(HTTPStatus.NOT_FOUND, b"not found\n")
@@ -1075,7 +1088,8 @@ class _Handler(BaseHTTPRequestHandler):
         if not self._same_origin(required=False):
             self._send(HTTPStatus.FORBIDDEN, b"forbidden origin\n")
             return
-        self._json(HTTPStatus.OK, {**read_document(path), "token": self.server.weights_token})
+        doc = read_document(path, path.with_name("fit-profile.md"))
+        self._json(HTTPStatus.OK, {**doc, "token": self.server.weights_token})
 
     def _post_weights(self) -> None:
         """``POST /api/interest-weights`` with ``{"areas": [{"name", "weight", "description"}, ...],
@@ -1181,6 +1195,32 @@ class _Handler(BaseHTTPRequestHandler):
             return
         self._json(HTTPStatus.OK, {"apply": details})
 
+    def _get_writing(self) -> None:
+        """``GET /api/writing``: your past pieces (``atelier.writing``); with ``?id=`` the text of
+        one. Read-only, 404 without the folder, and the same Host and Origin checks as
+        ``/api/apply``: a page on another origin cannot read it."""
+        writing = self.server.writing_dir
+        if writing is None:
+            self._send(HTTPStatus.NOT_FOUND, b"not found\n")
+            return
+        if not self._same_origin(required=False):
+            self._send(HTTPStatus.FORBIDDEN, b"forbidden origin\n")
+            return
+        asked = parse_qs(urlsplit(self.path).query, keep_blank_values=True).get("id", [])
+        try:
+            if not asked:
+                self._json(HTTPStatus.OK, {"pieces": library(writing)})
+                return
+            text = piece_text(writing, asked[0])
+        except (OSError, ValueError) as exc:
+            print(f"atlr serve: past writing unavailable: {exc}", file=sys.stderr)
+            self._send(HTTPStatus.INTERNAL_SERVER_ERROR, b"past writing unavailable\n")
+            return
+        if text is None:
+            self._json(HTTPStatus.NOT_FOUND, {"error": "no such piece, or its text is not saved"})
+            return
+        self._json(HTTPStatus.OK, {"id": asked[0], "text": text})
+
     def do_PUT(self) -> None:
         if not self._guard():
             return
@@ -1276,6 +1316,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == ME_MATERIALS:
             self._post_material(me)
             return
+        if path == f"{API_ME}/about":
+            self._post_about(me)
+            return
         if path not in (f"{API_ME}/suggest", f"{API_ME}/rate", f"{API_ME}/suggestions/apply"):
             self._send(HTTPStatus.NOT_FOUND, b"not found\n")
             return
@@ -1306,6 +1349,18 @@ class _Handler(BaseHTTPRequestHandler):
             else me.start_rate()
         )
         self._json(HTTPStatus.ACCEPTED, {"running": True, "started": started})
+
+    def _post_about(self, me: MeService) -> None:
+        """``POST /api/me/about`` with ``{"key": "..."}``: the summary the page showed is right."""
+        data = self._me_body(ME_MAX_BODY, self.server.expand_deadline, "application/json")
+        if data is None:
+            return
+        try:
+            body = parse_json(data)
+            key = body.get("key") if isinstance(body, dict) else None
+            self._json(HTTPStatus.OK, {"about": me.confirm(str(key))})
+        except (ValueError, UnicodeDecodeError) as exc:  # MeError is a ValueError
+            self._json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
 
     def _post_material(self, me: MeService) -> None:
         """One file as the raw body (``application/octet-stream``) with ``X-Atelier-Filename``

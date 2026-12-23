@@ -136,29 +136,33 @@ def thread_weights(config: FitConfig) -> dict[str, float]:
 STRONG = ("tag", "one_liner", "title", "department")
 
 
-def _unsupported_search_tags(item: Opportunity, blob: dict[str, str], need: int) -> set[str]:
-    """Tags only an OpenAlex topic search put on ``item`` that fewer than ``need`` other
+def _unsupported_search_tags(
+    sources: Iterable[str], description: str | None, blob: dict[str, str], need: int
+) -> set[str]:
+    """Tags only an OpenAlex topic search put on an item that fewer than ``need`` other
     places (the blob without its tags, plus the description) mention."""
     prefix = len(SEARCH_PREFIX)
-    searched = {normalize(s[prefix:]) for s in item.sources if s.startswith(SEARCH_PREFIX)}
+    searched = {normalize(s[prefix:]) for s in sources if s.startswith(SEARCH_PREFIX)}
     tags = [t for t in blob.get("tag", "").split(SEP) if t in searched]
     if need <= 0 or not tags:
         return set()
-    others = [normalize(item.description or "")]
+    others = [normalize(description or "")]
     others += [seg for k, v in blob.items() if k != "tag" for seg in v.split(SEP)]
     return {t for t in tags if sum(_has(t, f" {seg} ") for seg in others) < need}
 
 
-def _texts(item: Opportunity, need: int = 0) -> tuple[str, str]:
+def _texts(
+    blob: Mapping[str, str], sources: Iterable[str], description: str | None, need: int
+) -> tuple[str, str]:
     """The normalised text rules match, padded: ``(strong, all)``. Strong is what the item says
     it is about (topic tags, one-liner, title, department, description); the rest adds the
     summary, lab page and paper titles, which mention many topics in passing, and the tags only
     a search put there (see ``_unsupported_search_tags``)."""
-    blob = dict(build_blob(item))
-    weak_tags = _unsupported_search_tags(item, blob, need)
+    blob = dict(blob)
+    weak_tags = _unsupported_search_tags(sources, description, blob, need)
     if weak_tags:
         blob["tag"] = SEP.join(t for t in blob["tag"].split(SEP) if t not in weak_tags)
-    strong = [blob[k] for k in STRONG if blob.get(k)] + [normalize(item.description or "")]
+    strong = [blob[k] for k in STRONG if blob.get(k)] + [normalize(description or "")]
     rest = [v for k, v in blob.items() if k not in STRONG]
     rest += sorted(weak_tags)
     pad = SEP.join
@@ -187,9 +191,16 @@ def _first_interest(config: FitConfig, text: str) -> tuple[str, str] | None:
 
 def tier_of(item: Opportunity, config: FitConfig) -> tuple[str, str] | None:
     """``(tier, one-sentence reason)``; None when the rules are switched off."""
+    return tier_of_blob(build_blob(item), item.sources, item.description, config)
+
+
+def tier_of_blob(
+    blob: Mapping[str, str], sources: Iterable[str], description: str | None, config: FitConfig
+) -> tuple[str, str] | None:
+    """``tier_of`` for something already written to the site (its ``search_blob``)."""
     if not config.enabled:
         return None
-    strong, everything = _texts(item, config.search_tag_support)
+    strong, everything = _texts(blob, sources, description, config.search_tag_support)
     specific = replace(
         config, interests=tuple(i for i in config.interests if not _broad(i, config))
     )

@@ -10,7 +10,10 @@ output, becomes a failed source and a warning while the run continues to save th
 write the site):
 
 1. collect: the opt-in browser step (``fetch = "browser"`` sources rendered in Chrome, handed
-   to the steps below through ``BrowserPages``), faculty directories (``collect_faculty``), OpenAlex labs (``collect_labs``), link
+   to the steps below through ``BrowserPages``), faculty directories (``collect_faculty``),
+   recent work and citations for last run's people (``enrich.facts``: the ones you marked first,
+   before anything else spends OpenAlex's day; kept on them by ``keep_facts``),
+   OpenAlex labs (``collect_labs``), link
    publications, contacts for OpenAlex-only people (``enrich_contacts``), public pages
    (``collect_public``), the listserv inbox (``read_inbox`` + ``extract_from_page``), AI
    extraction of hint-less pages and AI discovery (with the CCRF pages as places), then the
@@ -51,8 +54,9 @@ write the site):
    advanced only when the sweep substantially succeeded (``_sweep_succeeded``: at least one
    faculty directory read), so an offline run leaves the next full run due.
 
-The light refresh re-reads only the public program pages (``collect_public``: no OpenAlex, no
-directories, no AI), the local catalogue (edits show at once; no page check) and the UChicago
+The light refresh re-reads only the public program pages (``collect_public``: no topic sweep, no
+directories, no AI), looks up recent work for the people who are due and, every two weeks, grants
+(``_facts_step``), reads the local catalogue (edits show at once; no page check) and the UChicago
 events calendar with the campus and club events (talks replaced by a successful read,
 ``merge_talks``; campus events per source read, ``merge_events``), updates the deadlines of items it finds again, adds new ones, recomputes
 placeholders and status (after ``tidy`` over the combined list), runs the link check (so links are re-checked about weekly between
@@ -68,7 +72,7 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable, Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
@@ -79,6 +83,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from atelier import directory
 from atelier.catalogue import (
     DEFAULT_OPP_TYPES,
     Catalogue,
@@ -185,9 +190,11 @@ from atelier.confirm import (
     merge_readings,
     save_readings,
 )
-from atelier.datadir import resolve_data
+from atelier.datadir import DEMO_DIR, PRIVATE_DIR, resolve_data
 from atelier.dedupe import fold_cycles, fold_into_catalogue
-from atelier.enrich import lab_research, labcrawl
+from atelier.directory_import import FIXES, SurveyReport, collect, read_fixes
+from atelier.enrich import facts as person_facts
+from atelier.enrich import lab_research, labcrawl, labs_file
 from atelier.enrich.connections import apply_connections, link_talks
 from atelier.enrich.contacts import (
     CONTACTS_FILE,
@@ -198,7 +205,7 @@ from atelier.enrich.contacts import (
 )
 from atelier.enrich.digest import LABEL as DIGEST_LABEL
 from atelier.enrich.digest import digest_people
-from atelier.enrich.grants import collect_grants
+from atelier.enrich.grants import collect_grants, grants_due
 from atelier.enrich.one_liner import DEFAULT_BUDGET as ONE_LINER_BUDGET
 from atelier.enrich.one_liner import LABEL as ONE_LINER_LABEL
 from atelier.enrich.one_liner import write_one_liners
@@ -214,11 +221,13 @@ from atelier.faculty_check import (
     save_unmatched,
     tracked_ids,
 )
+from atelier.fields import load_fields
 from atelier.fit import FitConfig, config_json, load_fit
 from atelier.fit import annotate as annotate_fit
 from atelier.links import LinkCache, apply_links, check_links, load_links, save_links
 from atelier.me.ratings import export_evidence, export_ratings
 from atelier.models import (
+    LAB_VERIFIED,
     Coverage,
     LabProfile,
     Opportunity,
@@ -238,6 +247,7 @@ from atelier.people_dedupe import (
     Merge,
     PeopleReport,
     dedupe_people,
+    said_same,
     save_report,
     split_conflicts,
 )
@@ -310,6 +320,11 @@ def _stale_link_summary(warning: str) -> bool:
     return warning.startswith("Link check: ")
 
 
+FACTS_STEP = "recent work and grants (starred people first)"
+# People looked up per run (``enrich.facts``): four a second, about $0.20 and $0.06 of OpenAlex's
+# free $1 a day, so the topic sweep and the contacts step after it still have theirs.
+FACTS_BUDGET_FULL = 1000
+FACTS_BUDGET_LIGHT = 300
 FULL_STEPS = (
     "collect: browser pages",
     "collect: faculty directories",
@@ -350,6 +365,7 @@ LIGHT_STEPS = (
     "light: opportunity catalogue",
     "light: UChicago talks and campus events",
     "light: update deadlines",
+    FACTS_STEP,
     "placeholders",
     "rank",
     "status",
@@ -397,6 +413,7 @@ class Paths:
     me: Path
     events: Path
     events_example: Path
+    private: Path  # the folder of the files that never belong in this repository
 
     @property
     def labcrawl(self) -> Path:
@@ -410,10 +427,26 @@ class Paths:
         return self.profile.with_name(lab_research.FILE_NAME)
 
     @property
+    def labs(self) -> Path:
+        """The labs verified by hand (``atelier.enrich.labs_file``): private data."""
+        return self.private / labs_file.FILE_NAME
+
+    @property
+    def directory(self) -> Path:
+        """Every lab and person of the university with sources (``atlr directory import``):
+        private data."""
+        return self.private / directory.FILE_NAME
+
+    @property
+    def lab_ids(self) -> Path:
+        """The labs of the last build, so that a renamed one keeps its marks."""
+        return self.state.with_name("labs.json")
+
+    @property
     def reach_rows(self) -> Path:
-        """The imported getting-there readings (``atlr reach import``): private data, kept in
-        ``private-data/`` beside the code (gitignored), never in ``site/``."""
-        return self.sources.parent / "private-data" / "reach.jsonl"
+        """The imported getting-there readings (``atlr reach import``): private data,
+        never in ``site/``."""
+        return self.private / "reach.jsonl"
 
     @property
     def reach_config(self) -> Path:
@@ -429,7 +462,9 @@ class Paths:
     def under(cls, root: Path, data: Path | None = None) -> "Paths":
         """The standard layout: personal files in ``local/``, generated data in ``data/``, and
         the data files (registry, catalogue, acceptance list) in ``data`` (default: the folder
-        ``atelier.datadir.resolve_data`` picks: private data, else the demo)."""
+        ``atelier.datadir.resolve_data`` picks: private data, else the demo). The private files
+        live with them, or in ``private-data/`` beside the code when that folder is the code's own
+        root or its demo."""
         data = resolve_data(root).path if data is None else data
         return cls(
             sources=data / "sources.toml",
@@ -462,6 +497,7 @@ class Paths:
             me=root / "local" / "me",
             events=root / "local" / "events.toml",
             events_example=root / "events.example.toml",
+            private=root / PRIVATE_DIR if data in (root, root / DEMO_DIR) else data,
         )
 
 
@@ -483,6 +519,8 @@ class Env:
     delay: float = DEFAULT_DELAY
     sleep: Callable[[float], None] = time.sleep
     log: Callable[[str], None] = print
+    note: Callable[[str], None] = lambda _line: None
+    """A line about how a step went that is no warning (``atlr facts`` prints it)."""
     openalex_keyed: bool = False
     setup_warnings: list[str] = field(default_factory=list)
     browser: BrowserStep | None = None
@@ -993,6 +1031,7 @@ class _Run:
     people_groups: dict[str, list[Opportunity]] = field(default_factory=dict)  # survivor: originals
     people_apart: set[str] = field(default_factory=set)  # ids of merges ``split_conflicts`` undid
     dismissed: set[str] = field(default_factory=set)  # ids the user dismissed (local/dismissed)
+    said: tuple[tuple[str, str], ...] | None = None  # pairs the user said are one person
 
     def step(self, name: str) -> None:
         self.env.log(name)
@@ -1146,6 +1185,10 @@ def _collect_people(run: _Run, previous: list[Opportunity]) -> None:
             run.unavailable.add(row.unit)
 
     run.step(FULL_STEPS[2])
+    # Before the topic sweep: that sweep and the searches after it can use up OpenAlex's day.
+    known = _look_up_facts(
+        run.paths, env, previous, run.failed, run.warnings, budget=FACTS_BUDGET_FULL
+    )
     topics = run.profile.openalex_topics
     oa_failed: list[str] = []
     no_labs: list[Opportunity] = []
@@ -1200,7 +1243,7 @@ def _collect_people(run: _Run, previous: list[Opportunity]) -> None:
         run.failed,
         run.warnings,
     )
-    run.items = linked + only
+    run.items = person_facts.keep_facts(linked + only, known, today)
 
 
 def _collect_public(run: _Run) -> list[Source]:
@@ -1683,6 +1726,9 @@ def _fold_people(
     run; merges ``split_conflicts`` undid (``run.people_apart``) are never redone."""
     known = {i for p in previous for i in (p.id, *p.former_ids)}
     listings = _listing_urls(run.sources)
+    if run.said is None:
+        run.said = said_same(run.paths.tracking, run.warnings)
+    together = run.said
     before = {i.id: i for i in items}
     empty = PeopleReport((), ())
     (out, report), _ = _guard(
@@ -1693,6 +1739,7 @@ def _fold_people(
             listing_urls=listings,
             apart=run.people_apart,
             dismissed=run.dismissed,
+            together=together,
         ),
         (items, empty),
         run.failed,
@@ -2115,7 +2162,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     )
     items = _tidy(items, today, listing, run.failed, run.warnings)
     items, cache = follow_former_ids(items, cache)
-    items = _researched(paths, items, today, run.warnings)
+    items = _researched(paths, items, today, run.warnings, previous=previous)
     items = labcrawl.attach(
         items, labcrawl.load_cache(paths.labcrawl, warnings=run.warnings, today=today)
     )
@@ -2166,6 +2213,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         paths, _site_items(paths, items, today, run.failed, run.warnings), run.failed, run.warnings
     )
     site_items = _recommended(paths, site_items, today, run.failed, run.warnings)
+    site_items, found = _laid_over(paths, site_items, run.failed, run.warnings)
     index = write_site(
         site_items,
         fit=fit,
@@ -2176,8 +2224,10 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         out_dir=paths.site,
         now=env.now,
         health=feed_health(paths),
-        orphans=_orphan_notes(paths, site_items),
+        orphans=_orphan_notes(paths, site_items, found),
         reach=_reach(paths, run.failed, run.warnings),
+        directory=found,
+        listing_urls=_listing_urls(sources),
     )
     mark_seen(paths.inbox, run.seen)
     save_last_run(
@@ -2227,7 +2277,16 @@ def regenerate_site(
         link_warnings,
     )
     site_items = _recommended(paths, site_items, today, all_failed, link_warnings)
+    site_items, found = _laid_over(paths, site_items, all_failed, link_warnings)
     reach = _reach(paths, all_failed, link_warnings)
+    # what the next refresh reads as listing pages, for People's = (``namesakes``)
+    listings, _ = _guard(
+        "Listing pages",
+        lambda: _listing_urls(load_sources(paths.sources) if paths.sources.exists() else ()),
+        frozenset[str](),
+        all_failed,
+        link_warnings,
+    )
     index = write_site(
         site_items,
         fit=fit,
@@ -2240,26 +2299,197 @@ def regenerate_site(
         health=feed_health(paths),
         ratings=export_ratings(paths.me / "ratings.json"),
         evidence=export_evidence(paths.me / "ratings.json"),
-        orphans=_orphan_notes(paths, site_items),
+        orphans=_orphan_notes(paths, site_items, found),
         reach=reach,
+        directory=found,
+        listing_urls=listings,
     )
     return index, last
 
 
-def _orphan_notes(paths: Paths, items: list[Opportunity]) -> dict[str, dict[str, Any]]:
+def _laid_over(
+    paths: Paths, items: list[Opportunity], failed: list[str], warnings: list[str]
+) -> tuple[list[Opportunity], directory.Directory | None]:
+    """The people as the page lists them, with the directory laid over them (``directory.research``):
+    records that are labs leave the list, and every lab stands on its own. A directory that cannot be
+    used is the failed step "Research directory"; the labs atlr knows without it are shown."""
+    # what is wrong with labs.toml, ``_researched`` has said
+    labs = labs_file.load_labs(paths.labs, items, warnings=[]) or {}
+    try:
+        fields = load_fields()
+    except (OSError, ValueError) as exc:
+        _add(failed, "Research directory")
+        warnings.append(f"Research directory: {exc}")
+        return items, None
+    previous = directory.load_previous(paths.lab_ids)
+    for path in (paths.directory, paths.directory.with_suffix(".none")):
+        try:
+            out, found = directory.research(
+                path, items, labs, fields, previous=previous, warnings=warnings
+            )
+        except directory.DirectoryError as exc:
+            _add(failed, "Research directory")
+            warnings.append(f"Research directory: {exc}")
+            continue
+        if path == paths.directory:  # a build without it must not forget the ids of its labs
+            atomic_write_json(paths.lab_ids, {"version": 1, "labs": list(found.labs)})
+        return out, found
+    return items, None  # the People table, as before labs were records
+
+
+def _orphan_notes(
+    paths: Paths, items: list[Opportunity], found: directory.Directory | None = None
+) -> dict[str, dict[str, Any]]:
     """What the Status page can say about saved records that match no item (the last-known
     name and one-liner, and a move it may offer: ``atelier.orphans.orphan_notes``)."""
-    return orphan_notes(
+    notes = orphan_notes(
         paths.tracking,
         items,
         paths.tracking.with_name("backups"),
         paths.profiles,
         paths.people_dedupe,
     )
+    # a mark on a lab stands under the lab's own id, or one it had before
+    labs = {i for lab in found.labs for i in (lab["id"], *lab["former_ids"])} if found else set()
+    return {key: note for key, note in notes.items() if key not in labs}
+
+
+def _fold_people_light(
+    items: list[Opportunity],
+    previous: list[Opportunity],
+    sources: Iterable[Source],
+    dismissed: set[str],
+    failed: list[str],
+    warnings: list[str],
+    together: Iterable[tuple[str, str]] = (),
+) -> list[Opportunity]:
+    """``dedupe_people`` over the people a light refresh reuses from the last full run, so a fix
+    to the dedupe reaches the site at the next refresh, not the next full sweep (combined QA:
+    one professor was two People rows that the current rules fold), and so do the rows you
+    said are one person (``together``, re-QA). The full run's report and its undone merges stay
+    as they were: no email is read here, so nothing new contradicts."""
+    known = {i for p in previous for i in (p.id, *p.former_ids)}
+    (out, _), _ = _guard(
+        "People dedupe (light)",
+        lambda: dedupe_people(
+            items,
+            previous_ids=known,
+            listing_urls=_listing_urls(sources),
+            dismissed=dismissed,
+            together=together,
+        ),
+        (items, PeopleReport((), ())),
+        failed,
+        warnings,
+    )
+    return out
+
+
+def _look_up_facts(
+    paths: Paths,
+    env: Env,
+    items: list[Opportunity],
+    failed: list[str],
+    warnings: list[str],
+    *,
+    budget: int | None,
+    save: Callable[[list[Opportunity]], None] = lambda _items: None,
+) -> list[Opportunity]:
+    """Dated works and citations for the people who are due: those you marked, then the best
+    rated, then lab leaders, then the rest (``enrich.facts``)."""
+    labs = labs_file.load_labs(paths.labs, items, warnings=[]) or {}
+    leaders = {i for i, rows in labs.items() if any(r.role == labs_file.LEADER for r in rows)}
+    # the directory names many more than labs.toml: the labs of the last build
+    leaders |= {i for lab in directory.load_previous(paths.lab_ids) for i in lab["leaders"]}
+    order = person_facts.lookup_order(
+        items,
+        marked=tracked_ids(paths.tracking, []) or (),
+        fits={i: e["fit"] for i, e in export_evidence(paths.me / "ratings.json").items()},
+        leaders=leaders,
+    )
+
+    def look() -> list[Opportunity]:
+        found, report = person_facts.look_up_works(
+            env.openalex,
+            items,
+            env.today,
+            order=order,
+            budget=budget,
+            save=save,
+            warnings=warnings,
+        )
+        env.note(report.line())
+        return found
+
+    out, _ = _guard("Recent work", look, items, failed, warnings)
+    return out
+
+
+def _facts_step(
+    paths: Paths,
+    env: Env,
+    profile: Profile,
+    items: list[Opportunity],
+    failed: list[str],
+    warnings: list[str],
+    *,
+    budget: int | None = FACTS_BUDGET_LIGHT,
+    save: Callable[[list[Opportunity]], None] = lambda _items: None,
+) -> list[Opportunity]:
+    """Recent work and grants on saved people, then what follows from them: who is still
+    publishing, and prestige. Grants are read again after ``grants.RECHECK_DAYS``."""
+    items = _look_up_facts(paths, env, items, failed, warnings, budget=budget, save=save)
+    if grants_due(items, env.today):
+        looked = items
+        items, _ = _guard(
+            "NSF/NIH grants",
+            lambda: collect_grants(
+                env.client, looked, env.today, warnings=warnings, sleep=env.sleep
+            ),
+            looked,
+            failed,
+            warnings,
+        )
+    cache = load_contacts(paths.contacts, today=env.today, warnings=warnings)
+    return apply_prestige(mark_research(items, cache, profile.researchers, env.today))
+
+
+def _stale_facts(warning: str) -> bool:
+    """A saved line of an earlier lookup; the next one says how it went itself."""
+    return warning.startswith(("Recent work", "grants: ", "NSF grants: ", "NIH grants: "))
+
+
+def run_facts(paths: Paths, env: Env, *, budget: int | None = None) -> Path:
+    """``atlr facts``: recent work, citations and grants for the saved people, saved after each
+    round, then the site again. ``budget`` None: everybody who is due."""
+    warnings: list[str] = []
+    failed: list[str] = []
+    profile = load_profile(paths.profile)
+    items = load_state(paths.state, today=env.today, warnings=warnings)
+    env.log(FACTS_STEP)
+    items = _facts_step(
+        paths,
+        env,
+        profile,
+        items,
+        failed,
+        warnings,
+        budget=budget,
+        save=lambda so_far: save_state(paths.state, so_far),
+    )
+    items = rank(items, profile)
+    env.log("save state")
+    save_state(paths.state, items)
+    env.log("write site")
+    index, _ = regenerate_site(
+        paths, items, warnings, today=env.today, now=env.now, failed=failed, drop=_stale_facts
+    )
+    return index
 
 
 def run_light(paths: Paths, env: Env) -> Path:
-    """Re-check the public program pages, update deadlines, regenerate the site."""
+    """Re-check the public program pages, update deadlines, look up recent work and grants for the
+    people who are due, regenerate the site."""
     today = env.today
     warnings: list[str] = list(env.setup_warnings)
     failed: list[str] = []
@@ -2323,6 +2553,8 @@ def run_light(paths: Paths, env: Env) -> Path:
         items.append(item)
     items += [replace(f, new=True) for f in found.values()]
     items = _tidy(items, today, _listing_urls(sources), failed, warnings)
+    together = said_same(paths.tracking, warnings)
+    items = _fold_people_light(items, previous, sources, dismissed, failed, warnings, together)
     if talks is not None:
         items = merge_talks(items, talks, dismissed=dismissed)
     if events is not None:
@@ -2336,28 +2568,31 @@ def run_light(paths: Paths, env: Env) -> Path:
     )
 
     env.log(LIGHT_STEPS[4])
+    items = _facts_step(paths, env, profile, items, failed, warnings)
+
+    env.log(LIGHT_STEPS[5])
     items = apply_placeholders(items, today)
     # saved titles an older contacts parser read (page menus) must not rank anyone
     items = distrust_old_titles(
         items, load_contacts(paths.contacts, today=today, warnings=warnings)
     )
-    env.log(LIGHT_STEPS[5])
-    items = rank(items, profile)
     env.log(LIGHT_STEPS[6])
-    items = link_talks(prune_events(prune_talks(apply_status(items, today), today), today))
+    items = rank(items, profile)
     env.log(LIGHT_STEPS[7])
-    _check_links(paths, env, items, failed, warnings)
+    items = link_talks(prune_events(prune_talks(apply_status(items, today), today), today))
     env.log(LIGHT_STEPS[8])
+    _check_links(paths, env, items, failed, warnings)
+    env.log(LIGHT_STEPS[9])
     save_state(paths.state, items)
     if hidden:
         _save_hidden(paths, hidden, items, today, warnings, failed)
-    env.log(LIGHT_STEPS[9])
+    env.log(LIGHT_STEPS[10])
     saved: list[str] = []
     last = load_last_run(paths.last_run, today=today, warnings=saved)
     when = f"last full sweep {last.full.isoformat()}" if last and last.full else "no full run yet"
     warnings.append(
         f"Light refresh on {today.isoformat()}: program-page deadlines re-checked ({when}); "
-        "faculty, OpenAlex and AI results are from the last full run"
+        "faculty lists and AI results are from the last full run"
     )
     index, last_run = regenerate_site(
         paths,
@@ -2366,7 +2601,7 @@ def run_light(paths: Paths, env: Env) -> Path:
         today=today,
         now=env.now,
         failed=failed,
-        drop=_stale_link_summary,
+        drop=lambda w: _stale_link_summary(w) or _stale_facts(w),
     )
     save_last_run(paths.last_run, replace(last_run, light=today))
     return index
@@ -2611,16 +2846,44 @@ def run_labcrawl(
     items = labcrawl.attach(items, cache)
     env.log(f"save state ({done} labs read)")
     save_state(paths.state, items)
-    index, _ = regenerate_site(paths, items, warnings, today=today, now=env.now)
+    index, _ = regenerate_site(paths, items, warnings, today=today, now=env.now, drop=_stale_labs)
     return index
 
 
 def _researched(
-    paths: Paths, items: list[Opportunity], today: date, warnings: list[str]
+    paths: Paths,
+    items: list[Opportunity],
+    today: date,
+    warnings: list[str],
+    *,
+    previous: Sequence[Opportunity] = (),
 ) -> list[Opportunity]:
-    """``items`` with the hand-researched lab sites laid over their contacts."""
+    """``items`` with the hand-researched lab sites laid over their contacts, then the labs
+    verified by hand (``labs.toml``), which win. A broken ``labs.toml`` changes nothing: a
+    command that rebuilt the contacts gives the people saved before it as ``previous``, and
+    their verified labs are kept."""
     found = lab_research.load_research(paths.lab_research, today=today, warnings=warnings)
-    return lab_research.apply_research(items, found)
+    labs = labs_file.load_labs(paths.labs, items, warnings=warnings)
+    if labs is None:
+        out = labs_file.keep_labs(lab_research.apply_research(items, found), previous)
+    else:
+        out = lab_research.apply_research(labs_file.clear_labs(items), found)
+        out = labs_file.apply_labs(out, labs)
+    # a crawl of the link they had before a row came or went is another site's
+    return [
+        _drop_stale_crawl(new) if _hand_linked(old) or _hand_linked(new) else new
+        for old, new in zip(items, out, strict=True)
+    ]
+
+
+def _hand_linked(item: Opportunity) -> bool:
+    return item.contacts is not None and item.contacts.lab_status == LAB_VERIFIED
+
+
+def _stale_labs(warning: str) -> bool:
+    """A saved run's warning about ``labs.toml``: every command that reads the file again says
+    what is wrong with it now."""
+    return warning.startswith(labs_file.FILE_NAME)
 
 
 def _drop_stale_crawl(item: Opportunity) -> Opportunity:
@@ -2653,13 +2916,63 @@ def run_import_labs(
     stored = lab_research.load_research(paths.lab_research, today=today, warnings=warnings)
     merged = lab_research.merge(stored, found)
     lab_research.save_research(paths.lab_research, merged)
-    items = [_drop_stale_crawl(i) for i in lab_research.apply_research(items, merged)]
+    items = [_drop_stale_crawl(i) for i in _researched(paths, items, today, warnings)]
     items = labcrawl.attach(
         items, labcrawl.load_cache(paths.labcrawl, warnings=warnings, today=today)
     )
     save_state(paths.state, items)
-    index, _ = regenerate_site(paths, items, warnings, today=today, now=env.now)
+    index, _ = regenerate_site(paths, items, warnings, today=today, now=env.now, drop=_stale_labs)
     return index, report
+
+
+def _not_less(path: Path, raw: Mapping[str, Any]) -> None:
+    """Stop an import that would leave the directory much emptier than it is: its files were read in
+    part, or are not the ones that made it."""
+    if not raw["labs"]:
+        raise ValueError("no lab was read from the survey; the directory stays as it is")
+    try:
+        old = json.loads(path.read_text(encoding="utf-8"))
+        had = {k: len(old[k]) for k in ("labs", "people")}
+    except (OSError, ValueError, KeyError, TypeError):
+        return
+    for what, n in had.items():
+        if 4 * len(raw[what]) < 3 * n:
+            raise ValueError(
+                f"the survey gives {len(raw[what])} {what} and {path.name} has {n}; it stays as it is"
+                " (move it away first when fewer is right)"
+            )
+
+
+def run_import_directory(
+    paths: Paths, env: Env, survey: Path, art: Sequence[Path]
+) -> tuple[Path, SurveyReport, directory.Directory]:
+    """``atlr directory import``: the survey's parts folded into ``private-data/directory.json``, with the
+    corrections of ``directory-fixes.toml`` beside it, then the site rewritten. The new file is tried
+    against the saved people first; one that cannot be used (two labs with one id) raises ValueError
+    and leaves the old file in place. The caller holds the run lock."""
+    parts = [survey] if survey.is_file() else sorted(survey.glob("*.json"))
+    if not parts:
+        raise ValueError(f"{survey}: no .json files")
+    fields = load_fields()
+    fixes = read_fixes(paths.directory.with_name(FIXES))
+    raw, report = collect(parts, art, fields, fixes)
+    _not_less(paths.directory, raw)
+    warnings: list[str] = []
+    today = env.today
+    items = load_state(paths.state, today=today, warnings=warnings)
+    labs = labs_file.load_labs(paths.labs, items, warnings=warnings) or {}
+    paths.directory.parent.mkdir(parents=True, exist_ok=True)
+    trial = paths.directory.with_suffix(".new")
+    try:
+        atomic_write_json(trial, raw)
+        _, found = directory.research(trial, items, labs, fields, warnings=warnings)
+        left = directory.filler_left(found)
+        report.notes.append(f"lines on their work that keep a filler opening: {left}")
+        os.replace(trial, paths.directory)
+    finally:
+        trial.unlink(missing_ok=True)
+    index, _ = regenerate_site(paths, items, warnings, today=today, now=env.now, drop=_stale_labs)
+    return index, report, found
 
 
 def _curated_pages(paths: Paths, warnings: list[str]) -> dict[str, tuple[str, ...]]:
@@ -2790,7 +3103,9 @@ def run_import_research(
 
 
 def _stale_contacts(warning: str) -> bool:
-    return warning.startswith(("Contacts:", "Research activity:", "Researchers only:"))
+    return _stale_labs(warning) or warning.startswith(
+        ("Contacts:", "Research activity:", "Researchers only:")
+    )
 
 
 def run_contacts(paths: Paths, env: Env, *, budget: int | None = None) -> Path:
@@ -2804,8 +3119,9 @@ def run_contacts(paths: Paths, env: Env, *, budget: int | None = None) -> Path:
     items = load_state(paths.state, today=env.today, warnings=warnings)
     fetcher = Fetcher(env.client, env.delay, sleep=env.sleep)
     env.log(FULL_STEPS[24])
+    saved = items
     items = _contacts_step(paths, env, fetcher, config, items, warnings, openalex_ok=True)
-    items = _researched(paths, items, env.today, warnings)
+    items = _researched(paths, items, env.today, warnings, previous=saved)
     env.log("save state")
     save_state(paths.state, items)
     env.log("write site")

@@ -1,8 +1,8 @@
 """Smart filters: expand an interest ("AI") into related concepts, for the site's topic lenses.
 
-A lens must not miss what it stands for: an "AI" lens that matched only whole words in area tags missed machine learning, neural networks,
-interpretability and so on. Now ``SmartFilters.expand`` asks the local ``claude`` runner once
-per interest for 10-30 related concepts and phrasings; the site matches those concepts over each
+A lens must not miss what it stands for: an "AI" lens that matched only whole words in area tags
+missed machine learning, neural networks, interpretability and so on. Now ``SmartFilters.expand``
+asks the local ``claude`` runner once per interest for 10-30 related concepts and phrasings; the site matches those concepts over each
 item's ``search_blob`` (``atelier.search_index``) and the user can see and edit the list.
 
 Rules:

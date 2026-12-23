@@ -3,6 +3,9 @@ one-line why, from the user's approved profile and ``fit.toml`` interests (never
 resume), by a pool of parallel ``claude`` calls over chunks of ``CHUNK`` people.
 
 * Ratings only order and annotate; nobody is hidden.
+* A program is asked about in the same call for its facts (``atelier.program_facts``), which
+  decide what Opportunities shows by default (``atelier.worth``). A program whose facts are
+  missing or out of date is due even when its rating is not.
 * A person is rated again only when their data or the profile changed (``person_key``), or
   their rating was written by another model.
 * A named model rates everyone (the default, ``local/models.toml`` ``rate``: the top model).
@@ -18,10 +21,11 @@ resume), by a pool of parallel ``claude`` calls over chunks of ``CHUNK`` people.
 
 import hashlib
 import json
-from collections.abc import Callable, Iterator, Sequence
+import threading
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from atelier.collectors.discovery import (
@@ -35,9 +39,20 @@ from atelier.me.ratings import Busy, Rating, RatingStore
 from atelier.me.text import redact, squash
 from atelier.model_config import canonical_model, check_rate_pair
 from atelier.models import Opportunity, OppType
+from atelier.program_facts import (
+    clean_record,
+    due,
+    facts_schema,
+    interests_key,
+    make_entry,
+    merge,
+    text_key,
+)
+from atelier.series import series_id, series_name
 
 RATE_VERSION = 1  # bump when the prompt or scale changes: everyone is rated again
 CHUNK = 10
+PROGRAM_CHUNK = 5  # programs per call: their facts make a long answer
 MAX_WHY = 100
 MAX_MISSES = 2
 MIN_HIGH = 3
@@ -58,9 +73,18 @@ It must contain no URLs, email addresses or phone numbers. Do not search the web
 SCHEMA = """Return ONLY a JSON array, with no prose before or after it: one object per entry in
 the data block, {"id": "<the entry's id, unchanged>", "score": 0 | 1 | 2 | 3, "why": "<text>"}."""
 
+FACTS = """Every entry here is an opportunity, so each object also has a key "facts": what the entry
+says about the program, as this JSON Schema describes it (leave its "id" out). Use only the entry's
+own text, with source "record"; "knowledge" is allowed only for "organizer" and "unusual". What the
+text does not say is null. Never guess, and never take a program's fame from its title."""
+
 
 class RateError(ValueError):
     """A chunk could not be rated; the message says why."""
+
+
+class NotAsked(RateError):
+    """The run had stopped before this chunk's turn."""
 
 
 @dataclass(frozen=True)
@@ -70,11 +94,22 @@ class Person:
     id: str
     data: dict[str, Any]
     kind: str = "lab"
+    aliases: tuple[str, ...] = ()  # ids folded into this one, or that it had before
+    repeats: bool = False  # an event that can have other dates (``atelier.series``)
+
+
+@dataclass(frozen=True)
+class Answer:
+    """What one call said: ``{id: (score, why)}`` and, for programs, ``{id: facts record}``."""
+
+    scores: dict[str, tuple[int, str]]
+    facts: dict[str, dict[str, Any]] = field(default_factory=dict)
 
 
 @dataclass
 class Report:
     rated: int = 0
+    sent: int = 0  # how many a model was asked about, answered or not
     failed_chunks: int = 0
     unsaved: int = 0
     model: str | None = None
@@ -104,6 +139,8 @@ def _opportunity_of(item: Opportunity) -> Person:
             "deadline": item.deadline.isoformat() if item.deadline else "",
         },
         "opp",
+        (*item.merged_ids, *item.former_ids),
+        series_id(item) is not None,
     )
 
 
@@ -166,9 +203,43 @@ def profile_key(profile: str | None, fit: FitConfig) -> str:
     return hashlib.sha256(body.encode()).hexdigest()[:16]
 
 
+def judged_text(person: Person) -> dict[str, Any]:
+    """What a judgment depends on: the text that was sent. Of an event that can repeat, without its
+    dates and the id, which is that of its last date: it is not judged again because a date passed
+    or a new one came."""
+    if not person.repeats:
+        return person.data
+    undated = {k: series_name(person.data[k]) for k in ("title", "description")}
+    return {**person.data, **undated, "id": "", "deadline": ""}
+
+
+def _saved(table: Mapping[str, dict[str, Any]], person: Person) -> dict[str, Any] | None:
+    """The entry of ``person`` in ``table``, under its id or one that is folded into it."""
+    return next((table[i] for i in (person.id, *person.aliases) if i in table), None)
+
+
 def person_key(person: Person, pkey: str) -> str:
-    body = json.dumps([person.data, pkey], sort_keys=True, ensure_ascii=False)
+    body = json.dumps([judged_text(person), pkey], sort_keys=True, ensure_ascii=False)
     return hashlib.sha256(body.encode()).hexdigest()[:16]
+
+
+def programs_due(
+    people: Sequence[Person], saved: dict[str, Any], fit: FitConfig, today: date
+) -> list[Person]:
+    """The programs among ``people`` whose facts must be asked for (``program_facts.due``);
+    ``saved`` is ``RatingStore.load()``."""
+    labels = interests_key(i.label for i in fit.interests)
+    return [
+        p
+        for p in people
+        if p.kind == "opp"
+        and due(
+            _saved(saved["facts"], p),
+            key=text_key(judged_text(p)),
+            interests=labels,
+            today=today,
+        )
+    ]
 
 
 def calibration_sample(pool: Sequence[Person], n: int) -> list[Person]:
@@ -194,11 +265,14 @@ def build_prompt(
         if examples
         else ""
     )
+    programs = any(p.kind == "opp" for p in chunk)
+    schema = json.dumps(facts_schema({i.label: () for i in fit.interests}), ensure_ascii=False)
+    asked = f"{SCHEMA}\n\n{FACTS}\n{schema}" if programs else SCHEMA
     return (
         f"{RULES}\n\nWhat the student is drawn to:\n{about}\n\n"
         f"Their interests (label: terms):\n{interests or '(none)'}\n"
         f"Topics they want to avoid: {', '.join(fit.exclusions) or '(none)'}\n\n"
-        f"{corrected}{SCHEMA}\n\n{_untrusted_block(data)}"
+        f"{corrected}{asked}\n\n{_untrusted_block(data)}"
     )
 
 
@@ -226,28 +300,47 @@ def parse_ratings(output: str, wanted: set[str]) -> dict[str, tuple[int, str]]:
     return found
 
 
+def parse_facts(output: str, wanted: set[str]) -> dict[str, dict[str, Any]]:
+    """``{id: facts record}`` for the programs in ``wanted`` the answer names, each checked; one
+    whose answer holds no usable facts has a record of unknowns, so it is not asked for again
+    until its text changes."""
+    found: dict[str, dict[str, Any]] = {}
+    for entry in _parse_json_list(output) or []:
+        pid = entry.get("id") if isinstance(entry, dict) else None
+        if isinstance(entry, dict) and isinstance(pid, str) and pid in wanted:
+            found.setdefault(pid, clean_record(entry.get("facts")))
+    return found
+
+
 def rate_chunk(
     runner: Runner,
     profile: str | None,
     fit: FitConfig,
     chunk: Sequence[Person],
     examples: str = "",
-) -> dict[str, tuple[int, str]]:
+) -> Answer:
     try:
         output = runner(build_prompt(profile, fit, chunk, examples))
     except RunnerError as exc:
         raise RateError(str(exc)) from None
-    return parse_ratings(output, {p.id for p in chunk})
+    wanted = {p.id for p in chunk}
+    if not any(
+        isinstance(e, dict) and e.get("id") in wanted for e in _parse_json_list(output) or ()
+    ):
+        # a list inside an answer that was cut off reads as the answer: it names nobody
+        raise RateError("the answer was cut off, or names nothing it was asked about")
+    scores = parse_ratings(output, wanted)
+    return Answer(scores, parse_facts(output, {p.id for p in chunk if p.kind == "opp"}))
 
 
 # -- the pool -----------------------------------------------------------------------------------
 
-Outcome = dict[str, tuple[int, str]] | RateError
+Outcome = Answer | RateError
 
 
 def _pool(
     tasks: Sequence[tuple[str, Sequence[Person]]],
-    work: Callable[[str, Sequence[Person]], dict[str, tuple[int, str]]],
+    work: Callable[[str, Sequence[Person]], Answer],
     workers: int,
 ) -> Iterator[tuple[str, Sequence[Person], Outcome]]:
     def one(model: str, chunk: Sequence[Person]) -> Outcome:
@@ -264,7 +357,12 @@ def _pool(
 
 
 def _chunks(people: Sequence[Person]) -> list[Sequence[Person]]:
-    return [people[i : i + CHUNK] for i in range(0, len(people), CHUNK)]
+    """People and programs in calls of their own: only programs are asked for facts."""
+    out: list[Sequence[Person]] = []
+    for size, programs in ((CHUNK, False), (PROGRAM_CHUNK, True)):
+        some = [p for p in people if (p.kind == "opp") is programs]
+        out += [some[i : i + size] for i in range(0, len(some), size)]
+    return out
 
 
 def run_rating(
@@ -283,9 +381,11 @@ def run_rating(
     now: datetime,
     log: Callable[[str], None],
     examples: str = "",
+    stop_after: int | None = None,
 ) -> Report:
     """Rate the people whose rating is missing or out of date (at most ``limit``), ``workers``
-    chunks at a time, saving after every chunk. ``mode``: a model alias or id, or ``auto``
+    chunks at a time, saving after every chunk. With ``stop_after`` no further chunk is sent after
+    that many failed answers in a row, or once a rating cannot be saved. ``mode``: a model alias or id, or ``auto``
     (``candidate`` calibrated against ``reference``)."""
     if mode == "auto":
         check_rate_pair(reference, candidate)
@@ -303,13 +403,14 @@ def run_rating(
         models.add(canonical_model(str(calibration["chosen"])))
 
     def same_input(p: Person) -> bool:
-        return bool(saved["ratings"].get(p.id, {}).get("key") == person_key(p, pkey))
+        return (_saved(saved["ratings"], p) or {}).get("key") == person_key(p, pkey)
 
     def by_model(p: Person) -> bool:
-        return canonical_model(str(saved["ratings"][p.id].get("model"))) in models
+        return canonical_model(str((_saved(saved["ratings"], p) or {}).get("model"))) in models
 
-    todo = [p for p in people if not (same_input(p) and by_model(p))]
-    redo = sum(1 for p in todo if same_input(p))
+    ask = {p.id for p in programs_due(people, saved, fit, now.date())}
+    todo = [p for p in people if p.id in ask or not (same_input(p) and by_model(p))]
+    redo = sum(1 for p in todo if same_input(p) and not by_model(p))
     if redo:
         log(f"{redo} ratings were written by another model; rating them again")
     if limit is not None:
@@ -321,16 +422,38 @@ def run_rating(
         return report
     runners: dict[str, Runner] = {}
     pending: dict[str, Rating] = {}
+    facts: dict[str, dict[str, Any]] = {}
 
     def runner(model: str) -> Runner:
         if model not in runners:  # one per model, so a wrapper's failure count is shared
             runners[model] = make_runner(model)
         return runners[model]
 
-    def work(model: str, chunk: Sequence[Person]) -> dict[str, tuple[int, str]]:
-        return rate_chunk(runner(model), profile, fit, chunk, examples)
+    guard = threading.Lock()  # the workers count failures together
+    failed_in_a_row = 0
+    stopped = False
 
-    def commit(model: str, chunk: Sequence[Person], got: dict[str, tuple[int, str]]) -> None:
+    def work(model: str, chunk: Sequence[Person]) -> Answer:
+        nonlocal failed_in_a_row, stopped
+        with guard:
+            if stopped:
+                raise NotAsked
+            report.sent += len(chunk)
+        try:
+            got = rate_chunk(runner(model), profile, fit, chunk, examples)
+        except RateError:
+            with guard:
+                failed_in_a_row += 1
+                if stop_after is not None and failed_in_a_row >= stop_after and not stopped:
+                    stopped = True
+                    log(f"stopped after {stop_after} failed answers in a row")
+            raise
+        with guard:
+            failed_in_a_row = 0
+        return got
+
+    def commit(model: str, chunk: Sequence[Person], got: Answer) -> None:
+        nonlocal stopped
         by_id = {p.id: p for p in chunk}
         pending.update(
             {
@@ -342,20 +465,40 @@ def run_rating(
                     "kind": by_id[pid].kind,
                     "rated": now.isoformat(),
                 }
-                for pid, (score, why) in got.items()
+                for pid, (score, why) in got.scores.items()
+            }
+        )
+        facts.update(
+            {
+                pid: merge(
+                    _saved(saved["facts"], by_id[pid]),  # under an event's earlier last date too
+                    make_entry(
+                        record,
+                        key=text_key(judged_text(by_id[pid])),
+                        interests=interests_key(i.label for i in fit.interests),
+                        on=now.date(),
+                        by="rating",
+                        model=model,
+                    ),
+                )
+                for pid, record in got.facts.items()
             }
         )
         try:
-            store.save(pending, model=model, profile_key=pkey)
+            store.save(pending, model=model, profile_key=pkey, facts=facts)
         except Busy:
             log(f"results are held until the run lock is free ({len(pending)} waiting)")
+            stopped = stop_after is not None
             return
         report.rated += len(pending)
         pending.clear()
+        facts.clear()
 
     def run_all(model: str, batch: Sequence[Person], total: int) -> None:
         done = 0
         for _, chunk, outcome in _pool([(model, c) for c in _chunks(batch)], work, workers):
+            if isinstance(outcome, NotAsked):
+                continue
             if isinstance(outcome, RateError):
                 report.failed_chunks += 1
                 log(f"a chunk of {len(chunk)} failed: {outcome}")
@@ -378,7 +521,7 @@ def run_rating(
     run_all(model, todo, len(todo))
     if pending:
         try:
-            store.save(pending, model=model, profile_key=pkey)
+            store.save(pending, model=model, profile_key=pkey, facts=facts)
             report.rated += len(pending)
         except Busy:
             report.unsaved = len(pending)
@@ -402,8 +545,8 @@ def _calibrate(
     pair: tuple[str, str],
     todo: list[Person],
     n: int,
-    work: Callable[[str, Sequence[Person]], dict[str, tuple[int, str]]],
-    commit: Callable[[str, Sequence[Person], dict[str, tuple[int, str]]], None],
+    work: Callable[[str, Sequence[Person]], Answer],
+    commit: Callable[[str, Sequence[Person], Answer], None],
     workers: int,
     store: RatingStore,
     pkey: str,
@@ -424,7 +567,7 @@ def _calibrate(
             report.failed_chunks += 1
             log(f"calibration: a {model} chunk of {len(chunk)} failed: {outcome}")
             continue
-        results[model].update(outcome)
+        results[model].update(outcome.scores)
         if model == ref:
             commit(ref, chunk, outcome)
     both = results[cand].keys() & results[ref].keys()

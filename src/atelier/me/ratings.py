@@ -1,19 +1,25 @@
 """``local/me/ratings.json``: one rating (0 to 3, a short why) per person, keyed by the content
-the rating was made from, so a rerun only rates what changed.
+the rating was made from, so a rerun only rates what changed. The facts about each program
+(``atelier.program_facts``) stand beside its rating, under ``facts``.
 
 Saves go through ``RatingStore.save``: under the run lock (injected, so this module does not
 depend on the pipeline), the file is read fresh and only the given people's entries are
 replaced, so a second rating process or an interrupted run never loses the other's results.
-A busy lock is retried a few times, then ``Busy`` is raised and the caller keeps the results."""
+A busy lock is retried a few times, then ``Busy`` is raised and the caller keeps the results.
+A file that is there and cannot be read is never written over: it is moved aside and ``Damaged``
+says so."""
 
+import contextlib
 import re
 import time
-from collections.abc import Callable, Collection, Iterable
+from collections.abc import Callable, Collection, Iterable, Mapping
 from contextlib import AbstractContextManager
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-from atelier.me.files import VERSION, read_json, write_json
+from atelier.me.files import VERSION, read_json, set_aside, write_json
+from atelier.program_facts import merge, valid_entry
 
 Rating = dict[str, Any]
 _KEEP: Any = object()
@@ -138,6 +144,35 @@ class Busy(Exception):
     """The run lock is held by another command."""
 
 
+class Damaged(ValueError):
+    """The ratings file was there and could not be read. Nothing was written over it."""
+
+
+SECTIONS = ("ratings", "evidence", "facts", "tried")
+
+
+def _is_damaged(path: Path) -> bool:
+    raw = read_json(path)
+    if raw is None:
+        return path.exists()
+    return any(not isinstance(raw.get(name) or {}, dict) for name in SECTIONS)
+
+
+def keep_damaged(path: Path, now: datetime) -> str | None:
+    """Move a ratings file that cannot be read aside, under a name with the time, and return what
+    to tell the user; None when there is no file or it can be read. Call it under the run lock."""
+    if not _is_damaged(path):
+        return None
+    try:
+        where = f"it is kept as {set_aside(path, now).name}"
+    except OSError as exc:
+        where = f"it could not be moved aside ({type(exc).__name__})"
+    return (
+        f"Ratings: {path.name} could not be read; {where}. Nothing was rated or written. Put a "
+        "good copy in its place, or the ratings start again from none."
+    )
+
+
 def _valid(entry: object) -> bool:
     return (
         isinstance(entry, dict)
@@ -207,6 +242,7 @@ def _normalised(raw: dict[str, Any] | None) -> dict[str, Any]:
     ratings = raw.get("ratings")
     evidence = raw.get("evidence")
     tried = raw.get("tried")  # {person id: when a re-rate last failed or was rejected}
+    facts = raw.get("facts")
     return {
         "evidence": {
             str(pid): entry
@@ -224,6 +260,11 @@ def _normalised(raw: dict[str, Any] | None) -> dict[str, Any]:
             str(pid): entry
             for pid, entry in (ratings.items() if isinstance(ratings, dict) else [])
             if _valid(entry)
+        },
+        "facts": {
+            str(pid): entry
+            for pid, entry in (facts.items() if isinstance(facts, dict) else [])
+            if valid_entry(entry)
         },
         "tried": {
             str(pid): at
@@ -278,28 +319,49 @@ class RatingStore:
         *,
         sleep: Callable[[float], None] = time.sleep,
         attempts: int = 5,
+        clock: Callable[[], datetime] = datetime.now,
     ) -> None:
         self.path = path
         self.lock = lock
         self.sleep = sleep
         self.attempts = attempts
+        self.clock = clock
 
     def load(self) -> dict[str, Any]:
         return _normalised(read_json(self.path))
 
-    def _change(self, change: Callable[[dict[str, Any]], None]) -> None:
-        """Apply ``change`` to the file's contents under the run lock, retrying while busy."""
+    def locked(self, work: Callable[[], None]) -> None:
+        """Do ``work`` under the run lock, retrying while another command holds it."""
         for attempt in range(self.attempts):
             try:
                 with self.lock():
-                    disk = self.load()
-                    change(disk)
-                    write_json(self.path, disk)
+                    work()
                 return
             except Busy:
                 if attempt == self.attempts - 1:
                     raise
                 self.sleep(1.0)
+
+    def _keep(self) -> None:
+        said = keep_damaged(self.path, self.clock())
+        if said is not None:
+            raise Damaged(said)
+
+    def check(self) -> None:
+        """Before anything is asked of a model: raise ``Damaged`` when the file cannot be read."""
+        if _is_damaged(self.path):
+            self.locked(self._keep)
+
+    def _change(self, change: Callable[[dict[str, Any]], None]) -> None:
+        """Apply ``change`` to the file's contents under the run lock, retrying while busy."""
+
+        def work() -> None:
+            self._keep()
+            disk = self.load()
+            change(disk)
+            write_json(self.path, disk)
+
+        self.locked(work)
 
     def save(
         self,
@@ -308,9 +370,12 @@ class RatingStore:
         model: str,
         profile_key: str,
         calibration: dict[str, Any] | None = _KEEP,
+        facts: Mapping[str, dict[str, Any]] | None = None,
     ) -> None:
         """Merge ``results`` (person id -> rating) into the file. ``calibration`` replaces the
-        saved one when given; otherwise it is kept only while ``profile_key`` is unchanged."""
+        saved one when given; otherwise it is kept only while ``profile_key`` is unchanged.
+        ``facts`` (program id -> entry) are what the same answers said about programs; what was
+        read on a program's pages stands (``program_facts.merge``)."""
 
         def change(disk: dict[str, Any]) -> None:
             if calibration is not _KEEP:
@@ -318,9 +383,15 @@ class RatingStore:
             elif disk["profile_key"] != profile_key:
                 disk["calibration"] = None
             disk["ratings"].update(results)
+            for pid, entry in (facts or {}).items():
+                disk["facts"][pid] = merge(disk["facts"].get(pid), entry)
             disk["model"], disk["profile_key"] = model, profile_key
 
         self._change(change)
+
+    def save_facts(self, entries: Mapping[str, dict[str, Any]]) -> None:
+        """Put judged facts (program id -> entry) in the file, over what was there."""
+        self._change(lambda disk: disk["facts"].update(entries))
 
     def save_evidence(self, results: dict[str, Rating], *, model: str, rubric_key: str) -> None:
         """Merge evidence ratings (``{fit, why, signals, key, model, rated}``) into the file,
@@ -344,6 +415,48 @@ class RatingStore:
             disk["tried"].update(dict.fromkeys(wanted, at))
 
         self._change(change)
+
+
+class DayCount:
+    """How many programs the refreshes of one day asked a model about, at most ``limit``: a small
+    file beside the ratings. They are counted before they are asked, under the run lock, so two
+    refreshes, or one that is killed, never ask for more. A file that cannot be read counts as a
+    day that is used up."""
+
+    def __init__(self, path: Path, store: RatingStore, limit: int) -> None:
+        self.path = path
+        self.store = store
+        self.limit = limit
+
+    def _asked(self, day: date) -> int:
+        raw = read_json(self.path)
+        if raw is None:
+            return self.limit if self.path.exists() else 0
+        asked = raw.get("asked")
+        return asked if raw.get("day") == str(day) and isinstance(asked, int) else 0
+
+    def _add(self, n: int, day: date) -> int:
+        added = 0
+
+        def work() -> None:
+            nonlocal added
+            before = self._asked(day)
+            after = max(0, min(before + n, max(before, self.limit)))
+            added = after - before
+            write_json(self.path, {"version": VERSION, "day": str(day), "asked": after})
+
+        self.store.locked(work)
+        return added
+
+    def take(self, n: int, day: date) -> int:
+        """How many of ``n`` programs may be asked about now; they count as asked. Raises ``Busy``
+        while another command holds the run lock."""
+        return self._add(n, day)
+
+    def give_back(self, n: int, day: date) -> None:
+        """``n`` of them were not asked about after all."""
+        with contextlib.suppress(Busy):  # they stay counted: too few asked, never too many
+            self._add(-n, day)
 
 
 def _shown_insufficient(e: dict[str, Any]) -> bool:
@@ -379,6 +492,12 @@ def export_evidence(path: Path) -> dict[str, dict[str, Any]]:
         }
         for pid, e in _normalised(read_json(path))["evidence"].items()
     }
+
+
+def export_facts(path: Path) -> dict[str, dict[str, Any]]:
+    """What the site build judges programs by: ``{program id: entry}`` (``program_facts``)."""
+    found: dict[str, dict[str, Any]] = _normalised(read_json(path))["facts"]
+    return found
 
 
 def export_ratings(path: Path) -> dict[str, dict[str, Any]]:

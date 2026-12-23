@@ -19,12 +19,14 @@ from atelier.me.service import MeService, RunnerFor
 from atelier.model_config import Models
 from atelier.models import Opportunity, OppType, Status
 from atelier.pipeline import LockBusy, Paths, regenerate_site, run_lock
+from atelier.series import fold_series
 from atelier.state import load_dismissed, load_state
 
 
 def rateable(paths: Paths, today: date) -> list[Person]:
     """Everything the site shows that is worth rating: people with a research signal and every
-    opportunity still open, minus what the user dismissed."""
+    opportunity still open (an event that repeats once: ``atelier.series``), minus what the user
+    dismissed."""
     dismissed = load_dismissed(paths.dismissed, today=today, warnings=[])
     items = [
         i
@@ -33,7 +35,7 @@ def rateable(paths: Paths, today: date) -> list[Person]:
         and i.status is Status.ACTIVE
         and not (i.type is OppType.LAB and i.research_active is False)
     ]
-    return sort_people(items)
+    return sort_people(fold_series(items, today))
 
 
 def _candidates(paths: Paths, today: date) -> list[Opportunity]:

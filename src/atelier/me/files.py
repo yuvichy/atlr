@@ -4,6 +4,7 @@ atomically, and a versioned reader that treats anything damaged as absent."""
 import json
 import os
 import stat
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,19 @@ def read_json(path: Path) -> dict[str, Any] | None:
     if not isinstance(raw, dict) or raw.get("version") != VERSION:
         return None
     return raw
+
+
+def set_aside(path: Path, now: datetime) -> Path:
+    """Move ``path`` to ``<name>.corrupt-<date>-<time>`` beside it (numbered when that is taken)
+    and return where it is now."""
+    stem = f"{path.name}.corrupt-{now:%Y-%m-%d-%H%M%S}"
+    kept = path.with_name(stem)
+    n = 0
+    while kept.exists():
+        n += 1
+        kept = path.with_name(f"{stem}.{n}")
+    os.replace(path, kept)
+    return kept
 
 
 def write_json(path: Path, payload: dict[str, Any]) -> None:

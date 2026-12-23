@@ -5,9 +5,10 @@ rate, regenerating the site, the run lock) is injected, so this module is testab
 and never imports the server."""
 
 import contextlib
+import json
 import secrets
 import threading
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from contextlib import AbstractContextManager
 from datetime import datetime
 from pathlib import Path
@@ -34,9 +35,11 @@ from atelier.me.evidence import (
     select_people,
 )
 from atelier.me.fitedit import Edit, apply_edits
+from atelier.me.learn import FILE_NAME as LEARNED_FILE
+from atelier.me.learn import learn_order, note_unmatched, statements, unmatched
 from atelier.me.materials import Materials
-from atelier.me.rate import Person, approved_profile, run_rating
-from atelier.me.ratings import RatingStore, moved
+from atelier.me.rate import Person, approved_profile, judged_text, programs_due, run_rating
+from atelier.me.ratings import Busy, DayCount, RatingStore, moved
 from atelier.me.suggest import (
     SuggestError,
     Suggestions,
@@ -46,9 +49,12 @@ from atelier.me.suggest import (
     suggest,
 )
 from atelier.model_config import Models
+from atelier.program_facts import clean_record, interests_key, make_entry, text_key
 
 DEFAULT_WORKERS = 8
 DEFAULT_CALIBRATE = 40
+DAY_LIMIT = 200  # programs the refreshes of one day may ask about
+STOP_AFTER = 3  # failed answers in a row, after which a refresh asks no more
 RunnerFor = Callable[[str], Runner | None]
 
 
@@ -95,7 +101,7 @@ class MeService:
         self.calibrate = calibrate
         self.corrections = corrections
         self.materials = Materials(root, clock=clock)
-        self.store = RatingStore(root / "ratings.json", lock)
+        self.store = RatingStore(root / "ratings.json", lock, clock=clock)
         self.token = secrets.token_urlsafe(32)
         self._lock = threading.Lock()
         self._fit_lock = threading.Lock()
@@ -264,18 +270,38 @@ class MeService:
         calibrate: int | None = None,
         limit: int | None = None,
         log: Callable[[str], None] | None = None,
+        new_programs: bool = False,
     ) -> str:
         """Rate here and now (the CLI; the site uses ``start_rate``); a one-line result.
         ``mode``: a model, ``auto`` (calibrate ``rate_candidate`` against ``rate``), or None
-        for the configured ``rate`` model."""
+        for the configured ``rate`` model. ``new_programs`` is what a refresh does: only the
+        programs whose facts are missing or out of date, at most ``limit`` a day however many
+        refreshes there are, and no further call after ``STOP_AFTER`` failed ones in a row.
+        Nothing is asked while the ratings file cannot be read, or, for a refresh, while another
+        command holds the run lock."""
         fit = load_fit(self.fit_path)
+        self.store.check()
+        people = list(self.people())
+        count: DayCount | None = None
+        today = self.clock().date()
+        workers = workers or self.workers
+        if new_programs:
+            people = programs_due(people, self.store.load(), fit, today)
+            if not people:
+                return "no new programs"
         self._runner(self.models.rate)
+        if new_programs:
+            count = DayCount(self.root / "asked-today.json", self.store, limit or DAY_LIMIT)
+            limit = count.take(len(people), today)
+            if not limit:
+                return f"{count.limit} programs were asked about today, as many as a day allows"
+            workers = min(workers, STOP_AFTER)  # so few calls are under way when it stops
         profile = approved_profile(load_suggestions(self._suggestions_path))
         examples = examples_block(
             self.corrections(), {p.id: p for p in self.people()}, self.store.load()["ratings"]
         )
         report = run_rating(
-            list(self.people()),
+            people,
             fit,
             profile,
             self._runner,
@@ -283,17 +309,20 @@ class MeService:
             mode=mode or self.models.rate,
             reference=self.models.rate,
             candidate=self.models.rate_candidate,
-            workers=workers or self.workers,
+            workers=workers,
             calibrate=calibrate or self.calibrate,
             limit=limit,
             now=self.clock(),
             log=log or self._progress,
             examples=examples,
+            stop_after=STOP_AFTER if new_programs else None,
         )
+        if count is not None and limit is not None:
+            count.give_back(limit - report.sent, today)
         if report.model is None:
             return "everything is up to date"
         with contextlib.suppress(
-            OSError, ValueError
+            Busy, OSError, ValueError
         ):  # ratings are saved; the next refresh carries them
             self.refresh()
         text = f"rated {report.rated} with {report.model}"
@@ -302,6 +331,90 @@ class MeService:
         if report.unsaved:
             text += f"; {report.unsaved} could not be saved"
         return text
+
+    def learned_words(self) -> dict[str, Any]:
+        """What was learned from your marks, in words: ``{"said": {order id: [statement]}}``, and the
+        labs you named that there are none of (``unmatched``)."""
+        path = self.root / LEARNED_FILE
+        return {"said": statements(path), "unmatched": unmatched(path)}
+
+    def learn_now(self, data: Path, state: Mapping[str, Any]) -> str:
+        """Learn the order of labs of equal fit from your marks (``atelier.me.learn``): what a
+        refresh does last. ``data`` is the page's data as it was just written, ``state`` your
+        marks (``atelier.server.readable_state``). A one-line result."""
+        payload = json.loads(data.read_text(encoding="utf-8"))
+        model = self.models.rate
+        areas = load_areas(self.areas_path) if self.areas_path else None
+        about = [
+            approved_profile(load_suggestions(self._suggestions_path)),
+            areas_text(areas) if areas else None,
+        ]
+        fit = load_fit(self.fit_path)
+        path = self.root / LEARNED_FILE
+        noted = note_unmatched(path, payload=payload, state=state, fit=fit, store=self.store)
+        found = learn_order(
+            path,
+            payload=payload,
+            state=state,
+            fit=fit,
+            about="\n\n".join(a for a in about if a),
+            make_runner=lambda: self._runner(model),
+            model=model,
+            store=self.store,
+            now=self.clock().astimezone(),
+        )
+        if found.changed or noted:
+            with contextlib.suppress(Busy, OSError, ValueError):  # the next refresh carries it
+                self.refresh()
+        return found.text
+
+    def import_facts(self, files: Sequence[Path], log: Callable[[str], None]) -> str:
+        """Save the judged facts in ``files`` (each a JSON list of records as
+        ``program_facts.facts_schema`` describes them, or ``{"programs": [...]}``) for the
+        programs that exist now, and write the site; a one-line result. A record replaces the
+        facts its program had; one with no usable fact changes nothing. ``log`` gets a line for
+        every record or fact that was not used."""
+        self.store.check()
+        fit = load_fit(self.fit_path)
+        labels = interests_key(i.label for i in fit.interests)
+        programs = [p for p in self.people() if p.kind == "opp"]
+        by_id = {a: p for p in programs for a in p.aliases}
+        by_id.update({p.id: p for p in programs})
+        entries: dict[str, dict[str, Any]] = {}
+        gone = 0
+        for path in files:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+            records = raw.get("programs") if isinstance(raw, dict) else raw
+            if not isinstance(records, list):
+                raise MeError(f"{path.name}: expected a JSON list of records")
+            for n, record in enumerate(records, 1):
+                pid = record.get("id") if isinstance(record, dict) else None
+                person = by_id.get(pid) if isinstance(pid, str) else None
+                if person is None:
+                    gone += 1
+                    log(f"{path.name} record {n}: no open program has the id {pid!r}")
+                    continue
+                problems: list[str] = []
+                facts = clean_record(record, problems)
+                for problem in problems:
+                    log(f"{path.name} {pid}: {problem}")
+                if any(v is not None for v in facts.values()):
+                    entries[person.id] = make_entry(
+                        facts,
+                        key=text_key(judged_text(person)),
+                        interests=labels,
+                        on=self.clock().date(),
+                        by="pages",
+                    )
+        self.store.save_facts(entries)
+        with contextlib.suppress(Busy, OSError, ValueError):  # the next refresh carries them
+            self.refresh()
+        judged = self.store.load()["facts"]
+        left = sum(1 for p in programs if p.id not in judged)
+        return (
+            f"facts of {len(entries)} programs saved; {gone} records match no open program; "
+            f"{left} programs have none yet"
+        )
 
     def evidence_now(
         self,
@@ -315,6 +428,7 @@ class MeService:
         """Evidence-rate (fit 1-5, a concrete why, three signals) the people who have a profile
         summary, here and now (the CLI); a one-line result. The private rubric files are read
         here and go only to the claude CLI."""
+        self.store.check()
         model = model or self.models.evidence
         fit = load_fit(self.fit_path)
         runner = self._runner(model)

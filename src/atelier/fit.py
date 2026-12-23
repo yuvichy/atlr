@@ -3,6 +3,9 @@
 The user's interests and exclusions live in ``local/fit.toml``, a copy of ``fit.example.toml``
 (and, on the You page, in their saved state, which overrides the file in the browser with the
 same rules); nothing is hardcoded.
+The same file holds the rules for what Opportunities shows by default (``[worth]``,
+``atelier.worth``); without them nothing is hidden. ``[learn]`` says whether the refresh learns the
+order of labs of equal fit from your marks (``atelier.me.learn``); without it, it does not.
 Tiers are rule-based (``RULE``) until a later AI pass, and they never hide anything:
 
 * ``core``: an interest matches what the item says it is about (topic tags, one-liner, title,
@@ -25,16 +28,19 @@ Matching uses the search index's normalisation and plural forms, over the item's
 import re
 import tomllib
 from collections.abc import Iterable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any
 
 from atelier.models import Opportunity
 from atelier.search_index import SEP, build_blob, normalize, unique_terms, variants
+from atelier.worth import WorthConfig, parse_worth
 
 # The page's limits (LENS_LIMITS in server.py): a longer file would make the page refuse it.
 MAX_INTERESTS, MAX_LABEL, MAX_TERMS, MAX_TERM, MAX_EXCLUSIONS = 30, 40, 40, 60, 40
 MAX_SUPPORT = 20
+MAX_AFTER = 1000
+MAX_LAB_NAME = 200
 SEARCH_PREFIX = "OpenAlex: "
 RULE = "rule-based"
 TIERS = ("core", "maybe", "off-topic")
@@ -47,6 +53,16 @@ class Interest:
 
 
 @dataclass(frozen=True)
+class LearnConfig:
+    """``[learn]``: whether the refresh learns the order of equal labs from your marks
+    (``atelier.me.learn``), after how many new marks, and the labs you said you would write to."""
+
+    on: bool = False
+    after: int = 5
+    liked: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
 class FitConfig:
     enabled: bool = True
     interests: tuple[Interest, ...] = ()
@@ -56,6 +72,30 @@ class FitConfig:
     # ``[fit.threads]``: (interest label, weight 0-1) in file order; empty means "the interests'
     # own order" (see ``thread_weights``)
     threads: tuple[tuple[str, float], ...] = ()
+    # ``[worth]``: what is worth your time (``atelier.worth``)
+    worth: WorthConfig = field(default_factory=WorthConfig)
+    # ``[learn]``: learning from your marks (``atelier.me.learn``)
+    learn: LearnConfig = field(default_factory=LearnConfig)
+
+
+def _learn(table: object) -> LearnConfig:
+    if not isinstance(table, dict):
+        raise ValueError("learn must be a table")  # noqa: TRY004
+    unknown = sorted(table.keys() - {"on", "after", "liked"})
+    if unknown:
+        raise ValueError(f"learn: unknown settings: {', '.join(unknown)}")
+    on, after = table.get("on", LearnConfig.on), table.get("after", LearnConfig.after)
+    if not isinstance(on, bool):
+        raise ValueError("learn: on must be true or false")  # noqa: TRY004
+    if isinstance(after, bool) or not isinstance(after, int) or not 1 <= after <= MAX_AFTER:
+        raise ValueError(f"learn: after must be a whole number from 1 to {MAX_AFTER}")
+    liked = table.get("liked", [])
+    if not isinstance(liked, list) or not all(
+        isinstance(name, str) and len(name) <= MAX_LAB_NAME for name in liked
+    ):
+        raise ValueError("learn: liked must be a list of lab names")
+    names = dict.fromkeys(name.strip() for name in liked)
+    return LearnConfig(on, after, tuple(name for name in names if name))
 
 
 def _strings(value: object, what: str) -> tuple[str, ...]:
@@ -106,7 +146,9 @@ def load_fit(path: Path) -> FitConfig:
     if isinstance(support, bool) or not isinstance(support, int) or not 0 <= support <= MAX_SUPPORT:
         raise ValueError(f"fit: search_tag_support must be a whole number from 0 to {MAX_SUPPORT}")
     threads = _threads(fit.get("threads", {}), [i.label for i in interests])
-    return FitConfig(enabled, tuple(interests), exclusions, broad, support, threads)
+    worth = parse_worth(raw.get("worth", {}))
+    learn = _learn(raw.get("learn", {}))
+    return FitConfig(enabled, tuple(interests), exclusions, broad, support, threads, worth, learn)
 
 
 def _threads(table: object, labels: list[str]) -> tuple[tuple[str, float], ...]:

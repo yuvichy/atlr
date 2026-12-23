@@ -1,0 +1,775 @@
+# The invented labs and people of the public demo page. No name here belongs to anybody.
+#
+# [[lab]]     name, field and also (ids of fields.toml), dept, line (at most 60 characters: the list),
+#             about (the details), undergrads (open, has, had or no) with the page's words in quote,
+#             join, page (a shorter word for its address), leads and people (name, role, fit 1 to 5,
+#             why, line), recent (ago: days before the build), org when it is not at the home university
+# [[person]]  somebody who leads no lab
+
+# ---- AI and machine learning ----
+
+[[lab]]
+name = "Lantern Language Lab"
+field = "ai"
+also = ["soc"]
+dept = "Computer Science"
+line = "Language models that say what would change their mind"
+about = "We build language models that can say which fact would change their answer, and we test whether that is true."
+undergrads = "open"
+quote = "Undergraduates write code and papers with us from their first term."
+join = "Write to us with the paper of ours you liked least."
+leads = [{ name = "Wren Halloway", fit = 4, line = "How people and language models argue", why = "Builds tests of whether a language model changes its mind for a good reason." }]
+people = [
+  { name = "Tamsin Orrell", fit = 4, line = "Finding the training example behind an answer", why = "Traces an answer back to the text it was learned from." },
+  { name = "Nils Harrowgate", fit = 3, line = "Debates between two copies of one model", why = "Runs debates between models, and counts who was right." },
+  { name = "Percival Stroud", role = "alumni", fit = 2, line = "Paper batteries", why = "Moved on to batteries." },
+]
+recent = [{ ago = 49, what = "A paper on arguing with evidence" }, { ago = 205, what = "A new grant for tests of honesty" }]
+
+[[lab]]
+name = "Plumb Line Reasoning Lab"
+field = "ai"
+also = ["math"]
+dept = "Computer Science"
+line = "Models that show each step, and can be checked"
+about = "A right answer for a wrong reason counts as wrong here. We write checkers that read a model's steps one by one."
+undergrads = "open"
+quote = "Our checker was begun by two sophomores."
+join = "Send a problem that a model solves for the wrong reason."
+leads = [{ name = "Marguerite Sloane", fit = 4, line = "Checking the steps of an answer, not the answer", why = "Checks the reasoning of a model step by step, which is what you want to work on." }]
+people = [
+  { name = "Osric Bellamy", fit = 4, line = "Small proofs written by large models", why = "Turns the steps of a model into proofs a program can check." },
+  { name = "Verity Osgood", fit = 3, line = "Where long answers go wrong", why = "Finds the first wrong step in a long answer." },
+]
+recent = [{ ago = 21, what = "The checker is public" }, { ago = 130, what = "A workshop paper on first wrong steps" }]
+
+[[lab]]
+name = "Perceptual Tides Group"
+field = "ai"
+also = ["neuro"]
+org = "Lakeshore Institute"
+line = "Vision models tested against human eyes"
+about = "The same picture is shown to a model and to a person, and we study the ones they disagree on."
+undergrads = "open"
+quote = "Undergraduates run the reading room where people look at pictures."
+leads = [{ name = "Perpetua Lunn", fit = 5, line = "What vision models see that people miss", why = "Compares what models and people see, between AI and neuroscience." }]
+recent = [{ ago = 74, what = "Ten thousand pictures that fool only models" }]
+
+[[lab]]
+name = "Second Opinion Lab"
+field = "ai"
+also = ["med"]
+dept = "Statistics"
+line = "Models that know when to ask somebody else"
+about = "We train models to hand a case over when they are likely to be wrong, first with nurses who read X-rays at night."
+undergrads = "has"
+quote = "Three undergraduates are in the group this year."
+join = "Read our night shift paper, then write to Zipporah."
+leads = [{ name = "Zipporah Kane", fit = 4, line = "Doubt that a model can put a number on", why = "Measures how sure a model is, and when it should not answer." }]
+people = [{ name = "Lucian Abernathy", fit = 3, line = "Handing over between people and models", why = "Studies the moment a model gives a case away." }]
+recent = [{ ago = 33, what = "The night shift paper" }]
+
+[[lab]]
+name = "Harbor Vision Group"
+field = "ai"
+also = ["math"]
+dept = "Computer Science"
+line = "Robots that see depth with one moving camera"
+about = "One cheap camera on a boat, a bike or a robot, and a map of everything around it a second later."
+undergrads = "has"
+quote = "Undergraduates build and drive our camera carts."
+leads = [
+  { name = "Ilse Varnhagen", fit = 4, line = "Depth and motion from one moving camera", why = "Gives a robot a sense of depth from one camera." },
+  { name = "Tobiah Quist", dept = "Statistics", fit = 3, line = "Statistics for data that arrives late or not at all", why = "Statistics that a robot can use while it moves." },
+]
+people = [{ name = "Bertram Oakes", role = "affiliate", dept = "Statistics", fit = 3, line = "Probability on very large networks", why = "Probability, with some use in learning." }]
+recent = [{ ago = 60, what = "A map of the whole harbor, made in one afternoon from a rowing boat with one camera" }]
+
+[[lab]]
+name = "Solheim Learning Lab"
+field = "ai"
+org = "Lakeshore Institute"
+line = "When a learned model should be trusted, and when not"
+about = "Guarantees for models that were trained on one city and used in another."
+leads = [{ name = "Ingrid Solheim", fit = 4, line = "Guarantees for models far from home", why = "Proves when a model still holds on data it never saw." }]
+recent = [{ ago = 112, what = "Lecture notes on moving models" }]
+
+[[lab]]
+name = "Footnote Group"
+field = "ai"
+also = ["hist"]
+dept = "Computer Science"
+line = "Answers that name their source"
+about = "Every sentence a model writes should point to a page, and the page should say so. We measure how often it does."
+undergrads = "open"
+quote = "We take undergraduates who like libraries."
+leads = [{ name = "Isaura Pemberwick", fit = 4, line = "Quotes that a model cannot make up", why = "Makes a model quote its sources, and checks the quotes." }]
+people = [{ name = "Emeric Dallow", fit = 3, line = "Old catalogues as training data", why = "Reads library catalogues with small models." }]
+
+[[lab]]
+name = "Small Hours Learning Group"
+field = "ai"
+also = ["cs"]
+dept = "Computer Science"
+line = "Models small enough to train overnight on one machine"
+about = "If it needs more than one computer and one night, we do not train it."
+undergrads = "had"
+quote = "Past students wrote most of our training code."
+leads = [{ name = "Caspian Rowe", fit = 3, line = "Learning with little data and one computer", why = "Small models you can train yourself, a little off your interests." }]
+
+[[lab]]
+name = "Weathervane Forecasting Lab"
+field = "ai"
+also = ["earth"]
+dept = "Statistics"
+line = "Learned forecasts that say how wrong they may be"
+about = "Forecasts for storms and power use, each with an honest range around it."
+undergrads = "has"
+quote = "Two seniors run our daily forecast."
+leads = [{ name = "Aurelio Castellan", fit = 3, line = "The range around a forecast", why = "Forecasting with learned models; the subject is weather." }]
+
+# ---- Computer science and software ----
+
+[[lab]]
+name = "Copper Robotics Lab"
+field = "cs"
+also = ["eng"]
+dept = "Computer Science"
+line = "Robot hands that learn to fold, pour and tie"
+about = "Robot hands that learn a new task from five examples. We publish the ones that failed too. This year they fold a shirt, pour tea and tie a shoe. The code and the videos are open."
+undergrads = "open"
+quote = "Every robot here has an undergraduate who knows it best."
+join = "Come to the open lab on Thursdays and break something."
+leads = [{ name = "Marisol Tenley", fit = 5, line = "Robot hands that learn from a few examples", why = "Trains robot hands on very little data and publishes the failures too." }]
+people = [
+  { name = "Henrietta Blenk", fit = 4, line = "Knots, and hands that can tie them", why = "Teaches a robot to tie knots by watching people." },
+  { name = "Alaric Poole", role = "staff", fit = 2, line = "Keeps the robots running", why = "Runs the workshop." },
+]
+recent = [{ ago = 12, what = "A robot that folds a paper boat" }, { ago = 158, what = "Five hundred failed grasps, published" }]
+
+[[lab]]
+name = "Prairie Computing Team"
+field = "cs"
+also = ["phys"]
+org = "Tarn Hill"
+line = "Programs that keep running on failing machines"
+about = "A large machine breaks somewhere every hour. Our programs notice, move over and go on."
+undergrads = "has"
+quote = "Summer students get their own rack."
+leads = [{ name = "Rufus Calloway", fit = 4, line = "Software for machines that break", why = "Keeps long training runs alive on machines that break." }]
+
+[[lab]]
+name = "Quiet Systems Lab"
+full = "Quiet Systems Laboratory"
+field = "cs"
+dept = "Computer Science"
+line = "Robots that keep going when a part of them fails"
+about = "An operating system small enough to read in a weekend and hard to crash. It has run one robot since May."
+undergrads = "open"
+quote = "The whole system was written with undergraduates."
+leads = [{ name = "Evander Moss", fit = 3, line = "Small operating systems", why = "Good systems work, not about learning." }]
+people = [{ name = "Sunniva Garrick", fit = 2, line = "Drivers that cannot crash", why = "Systems work, far from your interests." }]
+recent = [{ ago = 88, what = "The system boots on a watch" }]
+
+[[lab]]
+name = "Northlight Data Group"
+field = "cs"
+also = ["ai"]
+dept = "Computer Science"
+line = "Databases that explain their answers"
+about = "Ask why a row is in the result, and the database tells you."
+undergrads = "has"
+quote = "Undergraduates maintain our test queries."
+leads = [{ name = "Dorrit Vance-Holloway", fit = 3, line = "Why a row is in the answer", why = "Explanations for databases, close to explanations for models." }]
+
+[[lab]]
+name = "Slow Interfaces Lab"
+field = "cs"
+also = ["neuro", "art"]
+dept = "Computer Science"
+line = "Tools that leave you time to think"
+about = "Most tools want to be fast. We build some that wait, and study what people do with the pause."
+undergrads = "open"
+quote = "Undergraduates design and run our studies."
+leads = [{ name = "Odile Farrant", fit = 3, line = "What people do while a tool waits", why = "How people think with tools, near neuroscience." }]
+
+[[lab]]
+name = "Lost Packet Lab"
+field = "cs"
+dept = "Computer Science"
+line = "Networks for places with bad weather"
+about = "Radio links between farms, ships and mountain huts that hold through a storm."
+undergrads = "had"
+quote = "Two former students now run the hut network."
+leads = [{ name = "Barnaby Ellsworth", fit = 2, line = "Radio links that hold in a storm", why = "Networks; no link to your interests." }]
+
+# ---- Math and statistics ----
+
+[[lab]]
+name = "Late Data Lab"
+field = "math"
+also = ["ai"]
+dept = "Statistics"
+line = "Statistics for data that arrives late or not at all"
+about = "What can be said today about numbers that come in next month."
+undergrads = "has"
+quote = "We meet undergraduates every other week."
+leads = [{ name = "Seraphina Gault", fit = 4, line = "Estimates from half a data set", why = "Statistics you need to trust a model's test scores." }]
+
+[[lab]]
+name = "Long Walk Probability Group"
+field = "math"
+dept = "Mathematics"
+line = "Random walks that never come home"
+about = "Where a random walker ends up after a very long time, and on which maps it gets lost."
+leads = [{ name = "Leopold Thackerby", fit = 2, line = "Random walks on strange maps", why = "Pure probability." }]
+
+[[lab]]
+name = "Narrow Margin Optimization Lab"
+field = "math"
+also = ["econ"]
+dept = "Statistics"
+line = "The best choice when every choice is close"
+about = "Timetables, routes and budgets where the second best plan is almost as good, and much easier to live with."
+undergrads = "open"
+quote = "We give each undergraduate one timetable to fix."
+leads = [{ name = "Honora Whitlam", fit = 3, line = "Plans that are nearly best", why = "Optimization, useful for robots that plan." }]
+
+[[lab]]
+name = "Loose Ends Topology Group"
+field = "math"
+dept = "Mathematics"
+line = "Knots in four dimensions"
+about = "Knots that cannot be tied in our space, and what they say about it."
+undergrads = "no"
+quote = "We cannot take undergraduates at this time."
+leads = [{ name = "Anselma Rusk", fit = 1, line = "Knots in four dimensions", why = "Pure topology, far from your interests." }]
+
+# ---- Physics and astronomy ----
+
+[[lab]]
+name = "Cold Dark Group"
+field = "phys"
+also = ["eng"]
+dept = "Physics"
+line = "Dark matter with very cold detectors"
+about = "A detector the size of a coin, a mile under a hill, waiting for one flash."
+undergrads = "open"
+quote = "Undergraduates take shifts underground."
+leads = [{ name = "Theodora Winslow-Adu", fit = 4, line = "Detectors that wait for one flash", why = "Builds very sensitive detectors, close to quantum sensing." }]
+people = [{ name = "Ignace Fellowes", fit = 3, line = "Noise from the rock itself", why = "Finds what else could make the detector flash." }]
+recent = [{ ago = 41, what = "First month underground" }]
+
+[[lab]]
+name = "Faint Signals Collaboration"
+field = "phys"
+org = "Tarn Hill"
+line = "Signals so faint they look like noise"
+about = "Forty people, one antenna, and a list of everything that turned out to be a microwave oven."
+undergrads = "has"
+quote = "Four undergraduates spent last summer with us."
+leads = [{ name = "Nadezhda Pell", fit = 3, line = "Telling a signal from an oven", why = "Finds weak signals in noise, near quantum sensing." }]
+
+[[lab]]
+name = "Slow Neutron Lab"
+field = "phys"
+dept = "Physics"
+line = "Neutron lifetimes and the first minutes of the universe"
+about = "How long does a free neutron live? Two ways to measure it disagree, and we try to find out why."
+leads = [{ name = "Lazar Ondine", fit = 3, line = "The lifetime of the free neutron", why = "Careful measurement; a subject of its own." }]
+
+[[lab]]
+name = "Ringing Stars Lab"
+field = "phys"
+dept = "Astronomy"
+line = "What a star's vibrations say about its age"
+about = "Stars ring like bells. We listen and guess their age."
+undergrads = "has"
+quote = "Undergraduates name our stars."
+leads = [{ name = "Cosima Tarrant", fit = 2, line = "The sound of old stars", why = "Astronomy, with a little signal processing." }]
+
+# ---- Chemistry and materials ----
+
+[[lab]]
+name = "Kestrel Catalysis Lab"
+field = "chem"
+also = ["eng"]
+dept = "Chemistry"
+line = "A robot that tests catalysts all night"
+about = "Air in, fuel out, at room temperature, with a robot on the night shift. We are at one spoonful a day."
+undergrads = "has"
+quote = "Our undergraduates run the night reactor."
+leads = [{ name = "Yusra Kestrel", fit = 3, line = "Catalysts that work on plain air", why = "Chemistry; some robots do the mixing." }]
+
+[[lab]]
+name = "Paper Battery Lab"
+field = "chem"
+dept = "Chemistry"
+line = "Paper batteries for small robots"
+about = "A battery on a sheet of paper that runs a small robot for a month and then rots."
+undergrads = "open"
+quote = "First-years are welcome in the print room."
+leads = [{ name = "Rosamund Pike-Alder", fit = 2, line = "Batteries on a sheet of paper", why = "Materials; only touches sensors." }]
+
+[[lab]]
+name = "Soft Glass Lab"
+field = "chem"
+dept = "Chemistry"
+line = "Why glass is hard and honey is not"
+about = "Glass is a liquid that forgot to flow. We try to remind it."
+leads = [{ name = "Ottoline Crewe", fit = 1, line = "Glass that flows", why = "Far from your interests." }]
+
+# ---- Engineering and quantum ----
+
+[[lab]]
+name = "Sable Quantum Devices Group"
+field = "eng"
+also = ["phys"]
+dept = "Engineering"
+line = "Sensors made from single atoms in diamond"
+about = "One missing atom in a diamond is a compass. We hold it next to living cells."
+undergrads = "open"
+quote = "Undergraduates align the lasers, and are better at it than we are."
+join = "Email a page on something you built, and what broke."
+leads = [{ name = "Gideon Sable", fit = 5, line = "Sensors made from single atoms in diamond", why = "Single atoms as sensors, and undergraduates who run the experiment." }]
+people = [
+  { name = "Linnea Farrow", role = "staff", fit = 2, line = "Runs the clean room", why = "Runs the clean room." },
+  { name = "Crispin Hale-Osei", fit = 4, line = "Diamond sensors beside nerve cells", why = "Holds diamond sensors next to nerve cells: two of your interests at once." },
+]
+recent = [{ ago = 27, what = "A compass the size of an atom" }, { ago = 171, what = "Three new lasers" }]
+
+[[lab]]
+name = "Warm Qubit Lab"
+field = "eng"
+also = ["phys", "cs"]
+dept = "Engineering"
+line = "Quantum bits that do not need a refrigerator"
+about = "Most quantum computers live near absolute zero. Ours sits on a desk and makes more mistakes."
+undergrads = "has"
+quote = "Two undergraduates work on the desk machine."
+leads = [{ name = "Hesper Lindgate", fit = 4, line = "Quantum bits at room temperature", why = "Quantum devices you can touch, close to sensing." }]
+
+[[lab]]
+name = "Soft Hands Lab"
+field = "eng"
+also = ["med"]
+dept = "Engineering"
+line = "Rubber robots for people who need a hand"
+about = "Gloves that help you hold a cup, made with the people who wear them."
+undergrads = "open"
+quote = "Undergraduates sew, solder and test every glove."
+leads = [{ name = "Anselm Dray", fit = 4, line = "A glove that helps you hold a cup", why = "Soft robots, tried out with the people who use them." }]
+recent = [{ ago = 96, what = "Twelve gloves went home with people" }]
+
+[[lab]]
+name = "Long Fiber Network Lab"
+field = "eng"
+also = ["phys"]
+org = "Tarn Hill"
+line = "Quantum messages through forty miles of old cable"
+about = "Phone cable from the seventies, still in the ground, now carries single photons."
+leads = [{ name = "Winifred Asher-Bly", fit = 3, line = "Single photons in old cable", why = "Quantum networks, not sensing." }]
+
+[[lab]]
+name = "Tidewater Autonomy Center"
+field = "eng"
+also = ["cs", "earth"]
+dept = "Engineering"
+line = "Small boats that map rivers without satellites"
+about = "A dozen boats the size of a shoe box that find their own way down a river and draw it."
+undergrads = "open"
+quote = "Undergraduates pilot the boats every spring."
+leads = [
+  { name = "Jocasta Merrin", fit = 4, line = "Boats that find their own way", why = "Robots outdoors, where nothing is where the map says." },
+  { name = "Marisol Tenley" },
+]
+
+# ---- Earth, climate and environment ----
+
+[[lab]]
+name = "Lake Effect Lab"
+field = "earth"
+dept = "Earth Science"
+line = "Robot boats that follow lake snow"
+about = "Balloons, a robot boat and a lot of shoveling."
+undergrads = "open"
+quote = "Undergraduates launch the balloons."
+leads = [{ name = "Rowena Castellane", fit = 2, line = "Snow that a lake makes", why = "Weather; far from your interests." }]
+
+[[lab]]
+name = "Old Ice Lab"
+field = "earth"
+also = ["chem"]
+dept = "Earth Science"
+line = "Air from before there were people, trapped in ice"
+about = "We open bubbles that closed a million years ago and measure the air in them."
+undergrads = "has"
+quote = "One undergraduate goes on each trip."
+leads = [{ name = "Ignatius Fell", fit = 2, line = "Very old air", why = "Climate history, and a trip to the ice." }]
+
+[[lab]]
+name = "River Mud Lab"
+field = "earth"
+also = ["bio"]
+dept = "Earth Science"
+line = "What a river remembers in its mud"
+about = "A yard of mud is about a century. We read it slowly."
+undergrads = "had"
+quote = "Former students cored most of the river."
+leads = [{ name = "Philomena Drage", fit = 1, line = "A century in a yard of mud", why = "Far from your interests." }]
+
+# ---- Biology and genetics ----
+
+[[lab]]
+name = "Origami Protein Lab"
+field = "bio"
+also = ["ai"]
+dept = "Genetics"
+line = "Proteins folded on a computer, then in a tube"
+about = "A model draws a protein that never existed. We make it and see whether it folds."
+undergrads = "open"
+quote = "Half of our proteins were drawn by undergraduates."
+leads = [{ name = "Beatrice Holloran", fit = 4, line = "Proteins that never existed", why = "Uses learned models and tests every answer in a tube." }]
+people = [{ name = "Eamon Tregarth", fit = 3, line = "Why some designs fall apart", why = "Finds out why a drawn protein fails." }]
+recent = [{ ago = 18, what = "A protein that glows when it folds" }]
+
+[[lab]]
+name = "Cell Clock Lab"
+field = "bio"
+also = ["math"]
+dept = "Genetics"
+line = "Cells that keep time, fed by a robot"
+about = "Cells keep time without a brain. A robot feeds them, we slow their clocks down and watch."
+undergrads = "has"
+quote = "Undergraduates keep the night cultures."
+leads = [{ name = "Lavinia Trask", fit = 3, line = "Clocks inside cells", why = "Rhythm in cells, near rhythm in the brain." }]
+
+[[lab]]
+name = "Hedgerow Genomics Lab"
+field = "bio"
+dept = "Genetics"
+line = "Genes that plants share across a hedge"
+about = "Neighboring plants trade genes. We map who gave what to whom."
+leads = [{ name = "Augusta Fennimore-Tway", fit = 2, line = "Genes that cross a hedge", why = "Genetics; little in common with your interests." }]
+
+[[lab]]
+name = "Salt Marsh Lab"
+field = "bio"
+also = ["earth"]
+org = "Lakeshore Institute"
+line = "Life in salt marsh mud"
+about = "Everything that lives in one square yard of marsh, counted every week for nineteen years."
+undergrads = "open"
+quote = "Undergraduates have counted since the first week."
+leads = [{ name = "Cyprian Lowe", fit = 2, line = "One square yard of marsh", why = "Ecology, outdoors." }]
+
+[[lab]]
+name = "Sourdough Evolution Lab"
+field = "bio"
+dept = "Genetics"
+line = "Evolution you can watch in a jar"
+about = "Six hundred jars of yeast, fed every day since the lab began."
+undergrads = "has"
+quote = "The jars are fed by undergraduates."
+leads = [{ name = "Persis Langtry", fit = 2, line = "Yeast, six hundred jars of it", why = "Evolution in the lab." }]
+
+# ---- Neuroscience and mind ----
+
+[[lab]]
+name = "Tidepool Circuits Lab"
+page = "tide"
+field = "neuro"
+also = ["ai"]
+dept = "Neuroscience"
+line = "How small circuits in the brain keep a rhythm"
+about = "We record from a few hundred cells at a time and build the smallest model that keeps the same rhythm. Then we take one cell away and listen for what changes. Last spring it was a crab's stomach."
+undergrads = "open"
+quote = "Two join us every fall."
+join = "Tell us which of our models you would take apart first."
+leads = [{ name = "Junia Straker", fit = 5, line = "Small circuits in the brain that keep a rhythm", why = "Pairs recordings with small network models that students can write themselves." }]
+people = [
+  { name = "Callum Westerby", fit = 4, line = "Models of thirty cells", why = "Writes the small network models." },
+  { name = "Imogen Tack", fit = 3, line = "Recordings that last a week", why = "Records the cells the models copy." },
+]
+recent = [{ ago = 8, what = "Thirty cells that keep time" }, { ago = 143, what = "Recordings of a whole week, open to all" }]
+
+[[lab]]
+name = "Vale Memory Lab"
+field = "neuro"
+dept = "Neuroscience"
+line = "Why some memories survive the night"
+about = "People learn a list of places in the evening. In the morning half of it is gone, and we ask which half."
+undergrads = "has"
+quote = "Undergraduates run the evening sessions."
+leads = [{ name = "Emrys Vale", fit = 4, line = "Which memories survive the night", why = "Memory, with models of what is kept." }]
+
+[[lab]]
+name = "Tarn Sleep Lab"
+field = "neuro"
+also = ["med"]
+dept = "Neuroscience"
+line = "What the sleeping brain rehearses"
+about = "The brain repeats the day at night, faster and in pieces."
+undergrads = "had"
+quote = "Students have worked here in past summers."
+leads = [{ name = "Solveig Tarn", fit = 4, line = "The day, replayed at night", why = "Reads out what a sleeping brain repeats, with learned decoders." }]
+recent = [{ ago = 66, what = "The replay runs backwards too" }]
+
+[[lab]]
+name = "Brandt-Ilk Lab"
+field = "neuro"
+dept = "Neuroscience"
+line = "How the eye decides what to ignore"
+about = "Most of what you see never reaches you. We look for the place where it stops."
+leads = [{ name = "Hollis Brandt-Ilk", fit = 3, line = "What the eye throws away", why = "Vision, without the models." }]
+
+[[lab]]
+name = "Achterberg Lab"
+field = "neuro"
+dept = "Neuroscience"
+line = "Touch, and how it fades with age"
+about = "Why a coin feels different at eighty."
+undergrads = "no"
+quote = "The lab is full and takes no undergraduates this year."
+leads = [{ name = "Rosalind Achterberg", fit = 2, line = "Touch at eighty", why = "Clinical work on touch." }]
+
+[[lab]]
+name = "Finch-Adeyemi Lab"
+field = "neuro"
+also = ["bio"]
+dept = "Neuroscience"
+line = "Smell in moths"
+about = "A moth can smell one molecule in a field. We want to know how it is so sure."
+leads = [{ name = "Matteo Finch-Adeyemi", fit = 2, line = "Smell in moths", why = "Insects; a long way from models." }]
+
+# ---- Medicine and health ----
+
+[[lab]]
+name = "Tarwyk Lab"
+full = "Tarwyk Imaging Lab"
+field = "med"
+also = ["ai"]
+dept = "Medicine"
+line = "Reading scans with less radiation"
+about = "A tenth of the dose and the same picture, with a model that fills in only what it can defend."
+undergrads = "has"
+quote = "Two undergraduates label scans with us."
+leads = [{ name = "Delphine Tarwyk", fit = 4, line = "The same picture from a tenth of the dose", why = "Learned models in a clinic, with honest limits." }]
+recent = [{ ago = 54, what = "Two hospitals use the low dose" }]
+
+[[lab]]
+name = "Second Heartbeat Lab"
+field = "med"
+dept = "Medicine"
+line = "Heart rhythm in very long recordings"
+about = "A patch worn for three months finds what a visit of ten minutes does not."
+undergrads = "no"
+quote = "We are not able to supervise undergraduates."
+leads = [{ name = "Corwin Tarwyk", fit = 2, line = "Three months of one heart", why = "Signals from the heart, not from the brain." }]
+
+[[lab]]
+name = "Night Shift Health Lab"
+field = "med"
+also = ["soc"]
+dept = "Medicine"
+line = "What working at night does to a body"
+about = "We follow four hundred bakers, nurses and drivers for ten years."
+undergrads = "open"
+quote = "Undergraduates call our bakers every month."
+leads = [{ name = "Octavian Reeve", fit = 2, line = "Bakers, nurses and drivers", why = "Health of people who work at night." }]
+
+# ---- Economics, policy, society, education ----
+
+[[lab]]
+name = "Merriweather Auction Lab"
+field = "econ"
+also = ["cs"]
+dept = "Economics"
+line = "Auctions where nobody knows the rules"
+about = "Students bid against each other and against programs, and we change one rule at a time."
+undergrads = "open"
+quote = "Undergraduates write the auction programs."
+leads = [{ name = "Odalys Merriweather", fit = 3, line = "Bidding against a program", why = "People and programs in one market." }]
+
+[[lab]]
+name = "Queue Lab"
+field = "econ"
+dept = "Economics"
+line = "Why people wait in the longer line"
+about = "Two lines, one bakery, and nine years of video."
+undergrads = "had"
+quote = "Our first queue was filmed by a student."
+leads = [{ name = "Ambrose Tull", fit = 1, line = "The longer line", why = "Far from your interests." }]
+
+[[lab]]
+name = "Plain Rules Lab"
+field = "law"
+also = ["ai"]
+dept = "Public Policy"
+line = "Laws written so that a program can follow them"
+about = "We rewrite small laws as code, and find out what they never said."
+undergrads = "open"
+quote = "Undergraduates from any major rewrite laws with us."
+leads = [{ name = "Hester Quillfeather", fit = 3, line = "Small laws as code", why = "Rules for programs, near the study of AI." }]
+
+[[lab]]
+name = "Interdisciplinary Lab for Neighborhoods, Markets and Mutual Aid"
+field = "soc"
+also = ["econ"]
+dept = "Sociology"
+line = "How neighbors lend, trade and look after each other"
+about = "Who borrows a ladder from whom, on eleven streets."
+undergrads = "has"
+quote = "Undergraduates walk the eleven streets with us."
+leads = [{ name = "Cassius Wetherby-Okonjo", fit = 2, line = "Who borrows a ladder from whom", why = "Social science, with walks." }]
+
+[[lab]]
+name = "Doorstep Survey Lab"
+field = "soc"
+dept = "Sociology"
+line = "What people say at the door and not on the phone"
+about = "The same question, asked four ways."
+leads = [{ name = "Leocadia Birch-Amon", fit = 1, line = "One question, asked four ways", why = "Survey methods." }]
+
+[[lab]]
+name = "First Algebra Lab"
+field = "edu"
+also = ["neuro"]
+dept = "Education"
+line = "The week a child starts to think in letters"
+about = "Something happens between arithmetic and algebra. We sit in classrooms and wait for it."
+undergrads = "open"
+quote = "Undergraduates sit in the classrooms with us."
+leads = [{ name = "Philippa Dunmore", fit = 2, line = "From numbers to letters", why = "How children learn, near the study of mind." }]
+
+# ---- Art, film, history, philosophy ----
+
+[[lab]]
+name = "Paper Machines Studio"
+field = "art"
+also = ["cs"]
+dept = "Visual Arts"
+line = "Printing machines that draw what they hear"
+about = "Machines that listen to a room and draw it, slowly, on very long paper."
+undergrads = "open"
+quote = "Anyone who can hold a screwdriver can join."
+leads = [{ name = "Oriel Fenwick", fit = 4, line = "Machines that draw what they hear", why = "Robots that draw, built with students." }]
+recent = [{ ago = 36, what = "A drawing of one whole night" }]
+
+[[lab]]
+name = "Found Sound Studio"
+field = "film"
+also = ["art"]
+dept = "Film"
+line = "Films made from sound alone"
+about = "No picture, eighty minutes. People stay until the end."
+undergrads = "has"
+quote = "Undergraduates record with us at five in the morning."
+leads = [{ name = "Thaddeus Crane", fit = 2, line = "Films without a picture", why = "Sound and film." }]
+
+[[lab]]
+name = "Lost Letters Lab"
+field = "hist"
+also = ["ai"]
+dept = "History"
+line = "Reading letters that never arrived"
+about = "Eleven thousand letters from one lost ship, read by people first and by a model second."
+undergrads = "open"
+quote = "Undergraduates open and scan the letters."
+leads = [{ name = "Cornelius Adair", fit = 3, line = "Letters that never arrived", why = "Small models that read old handwriting." }]
+
+[[lab]]
+name = "Other Minds Workshop"
+field = "phil"
+also = ["ai", "neuro"]
+dept = "Philosophy"
+line = "How you would know that a machine understands"
+about = "Philosophers, two psychologists and one patient engineer, every Tuesday."
+undergrads = "open"
+quote = "Undergraduates are welcome every Tuesday."
+leads = [{ name = "Hildegard Rooke", fit = 4, line = "What it takes to understand", why = "Asks what it means for a model to understand." }]
+
+# ---- people who lead no lab ----
+
+[[person]]
+name = "Clementine Ashdown"
+dept = "Computer Science"
+field = "ai"
+fit = 5
+line = "Proofs that a language model can check for itself"
+why = "Works on proofs a model can check for itself, one step from what you want to do."
+
+[[person]]
+name = "Leopold Ansgarth-Rees"
+org = "Lakeshore Institute"
+field = "ai"
+fit = 4
+line = "What a model forgets when it learns"
+why = "Studies what training takes away from a model."
+
+[[person]]
+name = "Isolde Merrin"
+dept = "Visual Arts"
+field = "art"
+also = ["cs"]
+fit = 3
+line = "Drawing tools for people who cannot draw"
+why = "Tools for artists, with some learning in them."
+
+[[person]]
+name = "Kestutis Varga-Lund"
+dept = "Physics"
+field = "phys"
+also = ["eng"]
+fit = 4
+line = "Clocks that lose a second in a billion years"
+why = "Very exact clocks, a neighbor of quantum sensing."
+
+[[person]]
+name = "Greta Lindqvist-Shaw"
+dept = "History"
+field = "hist"
+fit = 1
+line = "Maps of towns that were never built"
+why = "Far from your interests."
+
+[[person]]
+name = "Fabian Thornebrook"
+dept = "Neuroscience"
+field = "neuro"
+fit = 4
+line = "How a brain corrects its own mistakes"
+why = "The signal a brain sends itself when it was wrong."
+
+[[person]]
+name = "Winona Castlemere"
+dept = "Statistics"
+field = "math"
+also = ["ai"]
+fit = 3
+line = "Fair coins, and how to be sure"
+why = "Tests, and how much they prove."
+
+[[person]]
+name = "Auberon Bellweather"
+dept = "Economics"
+field = "econ"
+fit = 2
+line = "Prices on islands"
+why = "Economics of small places."
+
+[[person]]
+name = "Hyacinth Morrow-Diaz"
+dept = "Engineering"
+field = "eng"
+fit = 4
+line = "Robots that repair other robots"
+why = "Robots that take each other apart, and back together."
+
+[[person]]
+name = "Benedetta Oriel-Stone"
+dept = "Medicine"
+field = "med"
+fit = 3
+line = "Speech after a stroke"
+why = "How speech comes back, between medicine and neuroscience."

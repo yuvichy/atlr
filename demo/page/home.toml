@@ -1,0 +1,160 @@
+# The invented university of the public demo page, its student, their rules and their first marks.
+# Nothing in this folder is real: scripts/demo_site.py builds the page from it (docs/demo.md).
+
+[home]
+name = "Merrow"                      # every lab with no `org` is here
+town = "Merrow"
+lat = 41.6
+lon = -91.5
+partners = ["Tarn Hill", "Lakeshore Institute"]
+lists = 38                           # faculty lists read
+interests = ["AI", "Robotics", "Neuroscience", "Quantum sensing"]
+
+# The short names of the departments, for a narrow column.
+[departments]
+"Computer Science" = "CS"
+"Earth Science" = "Earth"
+"Public Policy" = "Policy"
+"Statistics" = "Stats"
+
+# Departments whose own pages have a shorter address than their name.
+[pages]
+"Neuroscience" = "neuro"
+
+# The smart filters a first visit finds (the keys [ and ], e edits one): a name and the words it looks for.
+[[filter]]
+name = "Language"
+topics = ["language", "language models", "letters", "quotes", "reasoning"]
+
+[[filter]]
+name = "Robots"
+topics = ["robot", "robots", "robotics", "boats", "glove"]
+
+[[filter]]
+name = "Brains"
+topics = ["brain", "brains", "memory", "neuroscience", "nerve cells"]
+
+[[filter]]
+name = "Weather and ice"
+topics = ["weather", "snow", "storm", "ice", "climate"]
+
+# Which programs the list shows by default: the rules of atelier.worth, for this student.
+[worth]
+hide_if_only_well_known = true
+
+[worth.me]
+level = "undergraduate"
+countries = ["US"]
+schools = ["Merrow"]
+
+[worth.places]
+home = ["US"]
+near = ["Merrow"]
+cool = ["Alaska", "Hawaii"]
+
+[worth.numbers]
+essay_prize = 500
+big_event = 300
+hard_to_get_in = 10
+
+[worth.subjects]
+hidden = ["politics", "business"]
+technical = ["ai", "computing", "quantum", "engineering", "neuroscience", "physics"]
+
+# What a visitor finds marked already. `on`: a lab, a person or a program by name; `todo`: a line of the
+# student's own. `ago`: days before the build; `due`: days after it, or before it below 0; `done`: days
+# before the build that it was finished. As on the page, a star on a lab stands on its leader too: that is
+# who is on the Email list.
+[[mark]]
+on = "Lantern Language Lab"
+star = true
+ago = 12
+
+[[mark]]
+on = "Tidepool Circuits Lab"
+star = true
+ago = 8
+
+[[mark]]
+on = "Sable Quantum Devices Group"
+star = true
+ago = 2
+
+[[mark]]
+on = "Wren Halloway"
+star = true
+ago = 12
+
+[[mark]]
+on = "Junia Straker"
+star = true
+level = "emailed"
+ago = 8
+
+[[mark]]
+on = "Gideon Sable"
+star = true
+level = "replied"
+ago = 2
+
+[[mark]]
+on = "Lakeshore Winter Travel Grant"
+app = "planning"
+ago = 3
+
+[[mark]]
+on = "Neuroscience Summer Fellowship"
+app = "planning"
+ago = 5
+
+[[mark]]
+on = "Fenwick Summer Scholarship"
+star = true
+ago = 4
+
+[[mark]]
+on = "Summer Undergraduate Research in Quantum"
+star = true
+ago = 4
+
+[[mark]]
+on = "Commons Undergraduate Research Scholars"
+star = true
+ago = 1
+
+[[mark]]
+todo = "Ask Junia Straker for a letter"
+due = 5
+ago = 2
+
+[[mark]]
+todo = "Print the poster for Vienna"
+due = 13
+ago = 1
+
+[[mark]]
+todo = "Read the paper on tying shoes"
+due = 3
+ago = 7
+
+[[mark]]
+todo = "Return the rented camera"
+due = 6
+ago = 7
+
+[[mark]]
+todo = "Fix the gripper for the open lab"
+due = 22
+ago = 7
+
+[[mark]]
+todo = "Send the abstract for Vienna"
+due = -3
+done = 3
+ago = 7
+
+[[mark]]
+todo = "Order motors for the robot boat"
+due = -5
+done = 5
+ago = 7

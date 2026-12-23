@@ -1,0 +1,601 @@
+# The invented programs of the public demo page. No program, organizer or address here exists; the
+# towns do, so that "getting there" has something to say.
+#
+# name, by (who runs it), standing (famous, well_known, established, little_known: atelier.worth),
+# type (a key of TYPES in scripts/demo_site.py), line (what the list says), days (from the build to the
+# deadline; left out: not announced), time (with its offset; left out: the page names none),
+# open (1 to 5: how open it is to a first-year), subjects (atelier.program_facts), main and mention
+# (interests of home.toml), place, travel, housing, pay, prize, length (days), when (short, summer,
+# part_time), work (the technical work in it), rare (what is rare about it), years, levels, percent,
+# attending, materials, asks (what its form asks: text and limit), kit (a file of kits/, for one the student
+# is working on). Which of them stand under the line is never written here: the rules decide.
+
+# ---- worth it by the rules of home.toml ----
+
+[[program]]
+name = "Lakeshore Winter Travel Grant"
+kit = "lakeshore-winter-travel-grant.md"
+by = "Lakeshore Society"
+type = "conference_travel"
+days = 1
+time = "17:00:00-06:00"
+line = "Pays the whole trip to one winter conference"
+subjects = ["computing"]
+place = { city = "Lisbon", country = "PT", lat = 38.72, lon = -9.14 }
+travel = "full"
+housing = "full"
+length = 5
+open = 5
+materials = ["the abstract", "a budget"]
+asks = [
+  { text = "Tell us about something you built and what broke.", limit = "200 words" },
+  { text = "Who will you talk to at the conference, and about what?", limit = "150 words" },
+]
+
+[[program]]
+name = "Fenwick Summer Scholarship"
+by = "Fenwick Fund"
+type = "scholarship"
+days = 2
+time = "17:00:00-06:00"
+line = "A summer of your own research, with a mentor"
+subjects = ["ai"]
+main = ["AI"]
+pay = "$5,000"
+place = { city = "Merrow", country = "US", lat = 41.6, lon = -91.5 }
+length = 56
+when = "summer"
+open = 3
+materials = ["transcript", "one letter"]
+asks = [
+  { text = "Which lab would you like to join, and why?", limit = "300 words" },
+  { text = "What will you know in August that you do not know now?", limit = "200 words" },
+]
+
+[[program]]
+name = "Harlow Neural Data Fellowship"
+by = "Harlow Institute"
+type = "fellowship"
+days = 4
+line = "A year in one lab, paid by the hour"
+subjects = ["neuroscience"]
+main = ["Neuroscience"]
+pay = "$18 an hour"
+place = { city = "Merrow", country = "US", lat = 41.6, lon = -91.5 }
+when = "part_time"
+length = 270
+open = 2
+asks = [{ text = "Describe a data set you would like to have.", limit = "250 words" }]
+
+[[program]]
+name = "Tarwyk Undergraduate Robotics Award"
+by = "Tarwyk Foundation"
+type = "grant"
+days = 6
+time = "17:00:00-06:00"
+line = "Money for motors, sensors and mistakes"
+subjects = ["engineering"]
+main = ["Robotics"]
+open = 5
+quote = "Students in any year may apply."
+asks = [
+  { text = "What will you buy, and what will it do?", limit = "200 words" },
+  { text = "What will you do when it does not work?", limit = "100 words" },
+]
+
+[[program]]
+name = "Kelpline Robot Weekend"
+by = "Kelpline"
+type = "hackathon"
+days = 9
+line = "Four hundred students, one harbor, boats that steer themselves"
+subjects = ["engineering"]
+main = ["Robotics"]
+attending = 400
+prize = 10000
+place = { city = "Seattle", country = "US", lat = 47.61, lon = -122.33 }
+travel = "part"
+housing = "full"
+length = 3
+open = 5
+
+[[program]]
+name = "Blue Shed Instrument Grant"
+by = "The Blue Shed"
+type = "grant"
+days = 12
+time = "17:00:00-06:00"
+line = "Build one instrument that nobody sells"
+subjects = ["physics"]
+mention = ["Quantum sensing"]
+percent = 8
+work = "building your own instrument"
+open = 4
+
+[[program]]
+name = "Riverbend Detector Internship"
+by = "Riverbend Laboratory"
+standing = "well_known"
+type = "internship"
+days = 15
+line = "Ten weeks on a particle detector"
+subjects = ["physics"]
+work = "a particle detector, from the wires up"
+pay = "$7,500"
+place = { city = "Santa Fe", country = "US", lat = 35.69, lon = -105.94 }
+travel = "full"
+housing = "full"
+length = 70
+when = "summer"
+open = 4
+
+[[program]]
+name = "Shuttle Poster Travel Award"
+by = "Shuttle and Thread"
+type = "conference_travel"
+days = 17
+time = "17:00:00-06:00"
+line = "Three days in Vienna with your poster"
+subjects = ["biology"]
+place = { city = "Vienna", country = "AT", lat = 48.21, lon = 16.37 }
+travel = "full"
+housing = "full"
+length = 3
+open = 4
+
+[[program]]
+name = "Neuroscience Summer Fellowship"
+by = "Merrow Brain Institute"
+type = "fellowship"
+days = 18
+line = "Eight weeks in a lab that you choose"
+subjects = ["neuroscience"]
+main = ["Neuroscience"]
+pay = "$7,000"
+place = { city = "Merrow", country = "US", lat = 41.6, lon = -91.5 }
+length = 56
+when = "summer"
+open = 5
+quote = "First-years can apply."
+time = "17:00:00-06:00"
+kit = "neuroscience-summer-fellowship.md"
+materials = ["transcript", "one letter"]
+asks = [
+  { text = "Which lab would you like to join, and why that one?", limit = "250 words" },
+  { text = "Tell us about something you built and what broke.", limit = "300 words" },
+  { text = "What would you measure first, if you had one week and one instrument?", limit = "150 words" },
+]
+
+[[program]]
+name = "Glass Engine Interpretability Fellowship"
+by = "Glass Engine"
+standing = "well_known"
+type = "fellowship"
+days = 22
+time = "17:00:00-06:00"
+line = "Twelve weeks inside a language model, from home"
+subjects = ["ai_safety", "ai"]
+main = ["AI"]
+work = "taking a language model apart"
+pay = "$4,000"
+length = 84
+when = "part_time"
+open = 4
+asks = [{ text = "Pick one thing a language model does that surprises you. How would you find out why?", limit = "500 words" }]
+
+[[program]]
+name = "Quill and Compass Essay Prize"
+by = "Quill and Compass"
+type = "competition"
+form = "essay_contest"
+days = 26
+line = "Three thousand words on a machine you would not build"
+subjects = ["philosophy"]
+mention = ["AI"]
+prize = 2000
+open = 5
+
+[[program]]
+name = "Summer Undergraduate Research in Quantum"
+by = "Merrow School of Engineering"
+type = "research_program"
+days = 28
+line = "Build one sensor from start to finish"
+subjects = ["quantum"]
+main = ["Quantum sensing"]
+work = "a working sensor"
+pay = "$6,000"
+place = { city = "Merrow", country = "US", lat = 41.6, lon = -91.5 }
+length = 63
+when = "summer"
+open = 5
+quote = "We especially welcome first-year students."
+materials = ["transcript"]
+asks = [
+  { text = "What would you like to measure that nobody can measure yet?", limit = "300 words" },
+  { text = "Tell us about something you built.", limit = "200 words" },
+]
+
+[[program]]
+name = "Kyoto Circuits Summer School"
+by = "Kamo River Institute"
+type = "course"
+days = 33
+line = "Two weeks on small brains, with your own data"
+subjects = ["neuroscience"]
+main = ["Neuroscience"]
+place = { city = "Kyoto", country = "JP", lat = 35.01, lon = 135.77 }
+travel = "full"
+housing = "full"
+length = 14
+when = "summer"
+open = 3
+asks = [{ text = "Which data will you bring, and what do you hope to see in it?", limit = "200 words" }]
+
+[[program]]
+name = "Prairie Conference Travel Fund"
+by = "Prairie Fund"
+type = "conference_travel"
+days = 36
+time = "17:00:00-06:00"
+line = "Pays the trip when your paper is accepted"
+subjects = ["computing"]
+place = { city = "Montreal", country = "CA", lat = 45.5, lon = -73.57 }
+travel = "full"
+housing = "full"
+length = 4
+open = 5
+
+[[program]]
+name = "Commons Undergraduate Research Scholars"
+by = "Merrow College"
+standing = "well_known"
+type = "fellowship"
+days = 41
+time = "17:00:00-06:00"
+line = "A summer project with weekly seminars"
+subjects = ["other"]
+pay = "$6,000"
+place = { city = "Merrow", country = "US", lat = 41.6, lon = -91.5 }
+length = 63
+when = "summer"
+open = 5
+quote = "Open to every class year."
+asks = [
+  { text = "Describe your project to somebody who studies another field.", limit = "400 words" },
+  { text = "Who will help you when you are stuck?", limit = "100 words" },
+]
+
+[[program]]
+name = "Glacier Hut Ice Core Summer"
+by = "Glacier Hut"
+type = "research_program"
+days = 46
+line = "Drill ice, carry ice, measure ice"
+subjects = ["environment"]
+rare = "drilling ice cores on a glacier"
+pay = "$3,200"
+place = { city = "Tromsø", country = "NO", lat = 69.65, lon = 18.96 }
+travel = "full"
+housing = "full"
+length = 42
+when = "summer"
+open = 3
+
+[[program]]
+name = "Open Qubit Week"
+by = "Open Qubit"
+type = "bootcamp"
+days = 48
+line = "Five days with a quantum computer of your own"
+subjects = ["quantum"]
+mention = ["Quantum sensing"]
+place = { city = "Delft", country = "NL", lat = 52.01, lon = 4.36 }
+travel = "full"
+housing = "full"
+length = 6
+open = 4
+
+[[program]]
+name = "Lighthouse Weather Residency"
+by = "Outer Light Trust"
+type = "research_program"
+days = 52
+line = "Four weeks alone with a weather station"
+subjects = ["environment"]
+rare = "living in a lighthouse and keeping its records"
+pay = "$2,400"
+place = { city = "Hilo", region = "Hawaii", country = "US", lat = 19.71, lon = -155.08 }
+travel = "full"
+housing = "full"
+length = 28
+when = "summer"
+open = 4
+
+[[program]]
+name = "Long Table Math Retreat"
+by = "Long Table"
+type = "course"
+days = 57
+line = "One open problem, twelve people, no phones"
+subjects = ["math"]
+percent = 9
+place = { city = "Reykjavik", country = "IS", lat = 64.15, lon = -21.94 }
+travel = "full"
+housing = "full"
+length = 9
+open = 3
+
+[[program]]
+name = "Merrow Robotics Studio"
+by = "Merrow School of Engineering"
+type = "research_program"
+days = 64
+line = "A robot of your own by August"
+subjects = ["engineering"]
+main = ["Robotics"]
+work = "a robot of your own"
+pay = "$6,500"
+place = { city = "Merrow", country = "US", lat = 41.6, lon = -91.5 }
+length = 70
+when = "summer"
+open = 5
+
+[[program]]
+name = "Deep Cable Listening Internship"
+by = "Tarn Hill"
+standing = "well_known"
+type = "internship"
+days = 70
+line = "Hear earthquakes through a cable on the sea floor"
+subjects = ["physics"]
+rare = "using a sea cable as an ear"
+work = "signals from a sea cable"
+pay = "$8,000"
+place = { city = "Halifax", country = "CA", lat = 44.65, lon = -63.57 }
+travel = "full"
+housing = "full"
+length = 84
+when = "summer"
+open = 3
+
+[[program]]
+name = "Second Shore Exchange"
+by = "Second Shore"
+type = "research_program"
+days = 77
+line = "A term in a robotics lab on the other side of the world"
+subjects = ["engineering"]
+main = ["Robotics"]
+place = { city = "Wellington", country = "NZ", lat = -41.29, lon = 174.78 }
+travel = "full"
+housing = "part"
+length = 98
+when = "summer"
+open = 2
+
+[[program]]
+name = "Dry Sky Observatory Fellowship"
+by = "Dry Sky"
+type = "fellowship"
+days = 85
+line = "Six weeks of nights at a telescope"
+subjects = ["space"]
+rare = "running a telescope by yourself"
+pay = "$3,000"
+place = { city = "San Pedro de Atacama", country = "CL", lat = -22.91, lon = -68.2 }
+travel = "full"
+housing = "full"
+length = 42
+when = "summer"
+open = 3
+
+[[program]]
+name = "Prairie First-Year Research Program"
+by = "Prairie Fund"
+type = "research_program"
+line = "A first project, with no experience asked"
+subjects = ["ai", "neuroscience"]
+main = ["AI", "Neuroscience"]
+place = { city = "Merrow", country = "US", lat = 41.6, lon = -91.5 }
+length = 70
+when = "summer"
+open = 5
+quote = "For first-years only."
+
+[[program]]
+name = "Machine Reading Assistantship"
+by = "Lost Letters Lab"
+type = "research_program"
+line = "Teach a small model to read old handwriting"
+subjects = ["ai", "humanities"]
+main = ["AI"]
+work = "training small models"
+pay = "$17 an hour"
+place = { city = "Merrow", country = "US", lat = 41.6, lon = -91.5 }
+when = "part_time"
+open = 4
+
+# ---- under the line by the same rules ----
+
+[[program]]
+name = "Pocket App Jam"
+by = "Pocket Coders"
+standing = "little_known"
+type = "hackathon"
+days = 3
+line = "Build an app in one weekend"
+subjects = ["computing"]
+attending = 60
+length = 2
+open = 5
+
+[[program]]
+name = "Cloud Hours for Students"
+by = "Drift Cloud"
+type = "credits_tools"
+line = "A hundred dollars of computer time"
+subjects = ["computing"]
+open = 5
+
+[[program]]
+name = "Lakeshore City Essay Contest"
+by = "Lakeshore Society"
+type = "competition"
+form = "essay_contest"
+days = 8
+line = "A thousand words on the city"
+subjects = ["humanities"]
+prize = 100
+open = 5
+
+[[program]]
+name = "Oakline Case Competition"
+by = "Oakline Partners"
+type = "competition"
+days = 11
+line = "Fix a company in forty-eight hours"
+subjects = ["business"]
+place = { city = "Denver", country = "US", lat = 39.74, lon = -104.99 }
+travel = "no"
+length = 2
+open = 4
+
+[[program]]
+name = "Riverbend Campus Sales Internship"
+by = "Riverbend Media"
+type = "internship"
+days = 14
+line = "Sell subscriptions to other students"
+subjects = ["business"]
+when = "part_time"
+open = 5
+
+[[program]]
+name = "Fenwick Doctoral Fellowship"
+by = "Fenwick Fund"
+type = "fellowship"
+days = 21
+line = "Two years of writing time"
+subjects = ["humanities"]
+levels = ["phd"]
+pay = "$30,000"
+length = 730
+open = 1
+
+[[program]]
+name = "Statehouse Summer Fellows"
+by = "Statehouse Fellows"
+type = "fellowship"
+days = 24
+line = "Eight weeks in a senator's mail room"
+subjects = ["politics"]
+place = { city = "Springfield", country = "US", lat = 39.8, lon = -89.65 }
+length = 56
+when = "summer"
+open = 4
+
+[[program]]
+name = "Harbor Club Game Jam"
+by = "Harbor Club"
+standing = "little_known"
+type = "hackathon"
+days = 25
+line = "One theme, one night, one game"
+subjects = ["computing"]
+attending = 45
+length = 1
+open = 5
+
+[[program]]
+name = "Capstone Prize for Seniors"
+by = "Merrow College"
+type = "competition"
+days = 31
+line = "For the best final project of the year"
+subjects = ["engineering"]
+years = [4]
+prize = 1500
+open = 1
+
+[[program]]
+name = "Third-Year Industry Week"
+by = "Oakline Partners"
+type = "internship"
+days = 38
+line = "Five offices in five days"
+subjects = ["economics"]
+years = [2, 3]
+place = { city = "New York", country = "US", lat = 40.71, lon = -74.01 }
+travel = "part"
+length = 5
+open = 1
+
+[[program]]
+name = "Two Weeks of Good Work"
+by = "Good Work Abroad"
+type = "course"
+days = 40
+line = "Paint a school, and pay for the paint"
+subjects = ["development"]
+place = { city = "Lima", country = "PE", lat = -12.05, lon = -77.04 }
+travel = "no"
+length = 14
+open = 5
+
+[[program]]
+name = "Bellweather Postdoctoral Award"
+by = "Bellweather Trust"
+type = "fellowship"
+days = 50
+line = "Three years in any laboratory"
+subjects = ["biology"]
+levels = ["postdoc"]
+pay = "$58,000"
+length = 1095
+open = 1
+
+[[program]]
+name = "Regional Poster Contest"
+by = "Prairie Colleges League"
+type = "competition"
+days = 55
+line = "Bring a poster, leave with a ribbon"
+subjects = ["biology"]
+attending = 80
+place = { city = "Des Moines", country = "US", lat = 41.59, lon = -93.62 }
+length = 1
+open = 5
+
+[[program]]
+name = "Founders Pitch Night"
+by = "Merrow Startup Club"
+standing = "little_known"
+type = "competition"
+days = 62
+line = "Three minutes on a stage"
+subjects = ["business"]
+prize = 250
+place = { city = "Merrow", country = "US", lat = 41.6, lon = -91.5 }
+length = 1
+open = 5
+
+[[program]]
+name = "Paper Mill Summer Job"
+by = "Granger Paper"
+type = "internship"
+days = 68
+line = "Sort, stack and count"
+subjects = ["other"]
+place = { city = "Duluth", country = "US", lat = 46.79, lon = -92.1 }
+length = 84
+when = "summer"
+open = 5
+
+[[program]]
+name = "Reference Manager for Students"
+by = "Shelfmark"
+type = "credits_tools"
+line = "Free while you are enrolled"
+subjects = ["other"]
+open = 5

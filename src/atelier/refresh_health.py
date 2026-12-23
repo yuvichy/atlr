@@ -5,13 +5,16 @@ Shape (version 1)::
 
     {"version": 1,
      "last": {"started": ISO, "finished": ISO, "ok": true, "failed_step": "", "error": "",
-              "sources_failed": 0, "needs_human": 0} | null,
+              "sources_failed": 0, "needs_human": 0,
+              "problems": [{"id": "<entry id>", "reason": "<what is wrong with it>"}]} | null,
      "current": {"started": ISO, "step": "Collect"} | null,
      "notified": "<key of the last problem a notification was sent for>" | null}
 
 A run writes ``current`` when it takes the lock, moves ``step`` as the pipeline logs steps, and
 replaces it with ``last`` when it ends. A ``current`` that is older than ``RUNNING_HOURS`` and
-was never finished means the process died: that is a failed run ("interrupted"). The file is
+was never finished means the process died: that is a failed run ("interrupted"). ``problems`` is
+what the run could not use of a file you write (an entry of ``opportunities.toml``): the refresh
+itself went well, so ``ok`` stays true, but it is said until a run finds nothing wrong. The file is
 written atomically and read leniently (anything unreadable counts as "no record yet").
 """
 
@@ -19,11 +22,12 @@ import json
 import subprocess
 from collections.abc import Callable, Collection, Iterable, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from atelier.catalogue import Problem
 from atelier.models import Coverage
 from atelier.state import atomic_write_json
 
@@ -113,6 +117,7 @@ class RunTracker:
     step: str = ""
     sources_failed: int = 0
     needs_human: int = 0
+    problems: list[Problem] = field(default_factory=list)
 
     def set_step(self, step: str) -> None:
         self.step = step
@@ -153,9 +158,10 @@ def _finish(path: Path, tracker: RunTracker, error: str, notify: Notifier | None
         "error": error[:300],
         "sources_failed": tracker.sources_failed,
         "needs_human": tracker.needs_human,
+        "problems": [{"id": p.id, "reason": p.reason[:300]} for p in tracker.problems],
     }
     _write(path, data)
-    if error and notify is not None:
+    if (error or tracker.problems) and notify is not None:
         notify_once(path, ended, notify)
 
 
@@ -172,10 +178,27 @@ def _day(t: datetime, now: datetime) -> str:
     return f"{t:%b} {t.day}"
 
 
+def _problems(last: dict[str, Any] | None) -> list[str]:
+    """What the last run could not use, a line each: "<entry id>: <reason>"."""
+    found = last.get("problems") if last else None
+    rows = [r for r in found if isinstance(r, dict)] if isinstance(found, list) else []
+    lines = [f"{_str(r.get('id'))}: {_str(r.get('reason'))}" for r in rows]
+    return [line for line in lines if line != ": "]
+
+
 def summarize(path: Path, now: datetime) -> dict[str, Any]:
     """The health line: ``state`` (unknown, running, fresh, stale, failed), ``text`` (the quiet
-    line), ``detail`` (a sentence for the tooltip and Coverage) and ``key`` (names one problem,
-    so a notification goes out once)."""
+    line), ``detail`` (a sentence for the tooltip and Coverage), ``problems`` (what the last run
+    could not use, a line each) and ``key`` (names one problem, so a notification goes out
+    once)."""
+    problems = _problems(_load(path)["last"])
+    out = _summary(path, now) | {"problems": problems}
+    if problems and not out["key"]:
+        out["key"] = "problem:" + "; ".join(problems)
+    return out
+
+
+def _summary(path: Path, now: datetime) -> dict[str, Any]:
     data = _load(path)
     last, current = data["last"], data["current"]
     finished = _when(last.get("finished")) if last else None
@@ -251,7 +274,11 @@ def notify_once(path: Path, now: datetime, notify: Notifier) -> bool:
     data = _load(path)
     if not key or data["notified"] == key:
         return False
-    notify("atlr: refresh needs a look", f"{summary['text']}. {summary['detail']}")
+    said = f"{summary['text']}. {summary['detail']}"
+    if key.startswith("problem:"):
+        lines = [p.removeprefix("opportunities.toml: ") for p in summary["problems"]]
+        said = "To fix in opportunities.toml: " + "; ".join(lines)
+    notify("atlr: refresh needs a look", said)
     data["notified"] = key
     _write(path, data)
     return True

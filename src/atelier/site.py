@@ -27,6 +27,7 @@ from atelier.enrich.facts import fill_facts
 from atelier.fields import FieldList, load_fields
 from atelier.labname import clean_lab_name
 from atelier.me.evidence import add_lab_fit, add_tiebreak
+from atelier.me.learn import for_page
 from atelier.models import (
     LAB_FROM_RESEARCH,
     LAB_NAMED_ON_PAGE,
@@ -42,6 +43,9 @@ from atelier.people_dedupe import namesakes
 from atelier.reach import ReachConfig, annotate
 from atelier.research_contract import SCHEMA
 from atelier.search_index import build_blob
+from atelier.series import dates_ahead, series_id
+from atelier.worth import WorthInput
+from atelier.worth import annotate as annotate_worth
 
 STATIC_DIR = Path(__file__).resolve().parents[2] / "site"
 # The page's scripts in load order, after ``data.js`` (``theme.js`` runs in the head). Everything the
@@ -54,10 +58,13 @@ SCRIPTS = (
     "calendar.js",
     "research-state.js",
     "labmarks.js",
+    "order.js",
+    "learned.js",
     "research.js",
     "labpanel.js",
     "compare.js",
     "todo.js",
+    "worth.js",
     "app.js",
 )
 STATIC_FILES = ("index.html", "theme.js", *SCRIPTS, "style.css")
@@ -313,6 +320,8 @@ def build_payload(
     reach: tuple[list[dict[str, Any]], ReachConfig] | None = None,
     directory: Directory | None = None,
     listing_urls: Iterable[str] = (),
+    worth: WorthInput | None = None,
+    learned: Path | None = None,
 ) -> dict[str, Any]:
     """With ``directory`` (``atelier.directory.research``, made from these very ``items``) the payload
     also holds what the Research page reads; without it the page draws the People table. Every program carries its ``kind`` (``{verb, noun}``, ``atelier.kind``) and
@@ -323,9 +332,17 @@ def build_payload(
     item carries ``rating`` (that object, or null when unrated). ``health``: feed-health items (e.g. pages waiting for `atelier unblock`), shown on the
     Coverage tab apart from failures and warnings and never counted as issues. ``fit``: the
     You page's interests and exclusions (``atelier.fit.config_json``), left out when None.
+    Each event carries its ``series``, the id that all its dates share, and each date of one that
+    repeats the ``dates`` that are left, and the event's rating (``atelier.series``). With ``worth`` (your
+    rules, the facts and your marks) every program also carries ``worth`` (shown or hidden, and the
+    reason) and ``worth_facts``, and the payload the counts (``atelier.worth.annotate``).
     ``orphans``: what the Status page can say about saved records that match no item
     (``atelier.orphans.orphan_notes``), left out when empty. ``listing_urls``: the configured
-    listing pages, which prove nobody one person (``people_dedupe.namesakes``)."""
+    listing pages, which prove nobody one person (``people_dedupe.namesakes``). ``learned``: the file
+    with the order learned from your marks; with a ``directory`` the payload then carries
+    ``learned`` (``atelier.me.learn.for_page``), unless there is nothing in it."""
+    dates = dates_ahead(items, now.date())
+    events = {i.id: found for i in items if (found := series_id(i))}
     payload: dict[str, Any] = {
         "coverage": [
             _coverage_json(c) for c in sorted(coverage, key=lambda c: (c.unit, c.url, c.status))
@@ -343,7 +360,13 @@ def build_payload(
     for item in payload["items"]:
         if item.get("type") == "lab":
             item["namesakes"] = near.get(item["id"], [])
+        elif item["id"] in events:
+            item["series"] = events[item["id"]]
         item["rating"] = best_copy(item, ratings or {}, _rating_weight)
+        if item["id"] in dates:
+            item["dates"] = dates[item["id"]]
+            others = {"id": item["id"], "merged_ids": [d["id"] for d in item["dates"]]}
+            item["rating"] = item["rating"] or best_copy(others, ratings or {}, _rating_weight)
         item["evidence"] = best_copy(item, evidence or {}, _evidence_weight)
     rows, config = reach if reach is not None else (None, None)
     try:
@@ -355,11 +378,23 @@ def build_payload(
         payload["failed"].append("Getting there")
         payload["warnings"].append(f"Getting there failed: {type(exc).__name__}: {exc}")
         annotate(payload["items"], None, None, payload["warnings"])
+    if worth is not None:
+        try:
+            payload["worth"] = annotate_worth(payload["items"], worth, now.date())
+        except Exception as exc:  # noqa: BLE001 - nor may a judgment that cannot be read
+            for item in payload["items"]:  # nothing is hidden
+                item.pop("worth", None)
+                item.pop("worth_facts", None)
+            payload["failed"].append("Worth your time")
+            payload["warnings"].append(f"Worth your time failed: {type(exc).__name__}: {exc}")
     add_tiebreak(payload["items"])
     add_status_tiebreak(payload["items"])
     add_lab_fit(payload["items"])
     if directory is not None:
         _research(payload, directory, load_fields())
+        order = for_page(learned, payload["labs"]) if learned is not None else None
+        if order is not None:
+            payload["learned"] = order
     # Last of what writes people and labs (``labs`` must be in): their dated work, and the days.
     fill_facts(payload, now.date())
     if fit is not None:
@@ -406,6 +441,8 @@ def write_site(
     reach: tuple[list[dict[str, Any]], ReachConfig] | None = None,
     directory: Directory | None = None,
     listing_urls: Iterable[str] = (),
+    worth: WorthInput | None = None,
+    learned: Path | None = None,
 ) -> Path:
     """Write ``data.json`` and ``data.js`` into ``out_dir`` (copying the static UI there when
     it is not the repo's ``site/``) and return the path of ``index.html``.
@@ -443,6 +480,8 @@ def write_site(
         reach=reach,
         directory=directory,
         listing_urls=listing_urls,
+        worth=worth,
+        learned=learned,
     )
     _atomic_write(
         out_dir / "data.json",

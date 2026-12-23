@@ -5,6 +5,7 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date
+from functools import lru_cache
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from atelier.catalogue import SOURCE_NAME as CATALOGUE_SOURCE
@@ -16,6 +17,7 @@ from atelier.models import (
     OppType,
     Status,
     canonical_url,
+    round_to_show,
 )
 
 RECENT_WORKS_CAP = 5
@@ -119,7 +121,10 @@ def with_claims(
 ) -> Opportunity:
     """``item`` with the disagreement among ``claims`` resolved (``_resolve``): the safe date
     shown unconfirmed with the claims kept, or ``item`` unchanged without claims when they
-    agree."""
+    agree. Another source that names one of the program's ``rounds`` does not disagree."""
+    if item.rounds:
+        days = {r.day for r in item.rounds}
+        claims = tuple(c for c in claims if c.source == CATALOGUE_SOURCE or c.deadline not in days)
     resolved = _resolve(claims, today)
     if resolved is None:
         return replace(item, deadline_claims=())
@@ -146,6 +151,7 @@ def refresh_deadline(item: Opportunity, again: Opportunity, today: date) -> Oppo
         deadline_kind=again.deadline_kind,
         evidence_quote=again.evidence_quote,
         deadline_claims=(),
+        rounds=again.rounds or item.rounds,
     )
     others = tuple(c for c in item.deadline_claims if c.source not in again.sources)
     own = claims_of(again)
@@ -184,7 +190,10 @@ def _merge_pair(base: Opportunity, dup: Opportunity, today: date | None = None) 
     come from the base unless it has none, and flags that mean "a problem" (needs_login,
     stale) survive only if every copy has them. When the copies' sources state different
     deadlines, the earliest (upcoming) one is shown as unconfirmed and every claim is kept."""
-    src = _deadline_source(base, dup)
+    if base.rounds or dup.rounds:  # the list of rounds says which date is next
+        src = base if base.rounds else dup
+    else:
+        src = _deadline_source(base, dup)
     status = Status.DISMISSED if Status.DISMISSED in (base.status, dup.status) else base.status
     merged = replace(
         base,
@@ -227,6 +236,7 @@ def _merge_pair(base: Opportunity, dup: Opportunity, today: date | None = None) 
         opp_type=base.opp_type or dup.opp_type,
         apply_url=base.apply_url or dup.apply_url,
         apply_source=base.apply_source if base.apply_url else dup.apply_source,
+        rounds=base.rounds or dup.rounds,
     )
     return with_claims(merged, (*claims_of(base), *claims_of(dup)), today)
 
@@ -309,15 +319,20 @@ _ACRONYM_LABEL = re.compile(r"\(\s*[A-Z][A-Z0-9&.]{1,7}\s*\)")
 TITLE_DEADLINE_DAYS = 14
 
 
-def title_words(title: str, *, keep_filler: bool = False) -> list[str]:
-    """The words of a title in order: case, accents and punctuation ignored, an acronym label
-    in parentheses ("(TKSQ)") dropped, and (unless ``keep_filler``) filler such as
-    "Undergraduate ... Program" left out. Other qualifiers in parentheses ("(Summer)",
-    "(Academic Year)") are kept: they tell programs apart."""
+@lru_cache(maxsize=50_000)  # each program is compared with every other
+def _title_words(title: str) -> tuple[str, ...]:
     folded = unicodedata.normalize("NFKD", _ACRONYM_LABEL.sub(" ", title))
     plain = "".join(c for c in folded if not unicodedata.combining(c)).casefold()
     words = re.findall(r"[a-z0-9]+", plain)
-    return words if keep_filler else [w for w in words if w not in _TITLE_FILLER]
+    return tuple(words)
+
+
+def title_words(title: str, *, keep_filler: bool = False) -> list[str]:
+    """The words of a title in order: case, accents and punctuation ignored, an acronym label
+    in parentheses ("(LURS)") dropped, and (unless ``keep_filler``) filler such as
+    "Undergraduate ... Program" left out. Other qualifiers in parentheses ("(Summer)",
+    "(Academic Year)") are kept: they tell programs apart."""
+    return [w for w in _title_words(title) if keep_filler or w not in _TITLE_FILLER]
 
 
 def title_key(title: str) -> str | None:
@@ -589,6 +604,25 @@ def is_closed(item: Opportunity, today: date) -> bool:
     return False
 
 
+def next_round(item: Opportunity, today: date) -> Opportunity:
+    """``item`` with the date of its next open round, when the one it shows is over. A date that is
+    none of its rounds (a page read later, another source) stands."""
+    if item.deadline not in {r.day for r in item.rounds}:
+        return item
+    shown = round_to_show(item.rounds, today)
+    if shown.day <= item.deadline:
+        return item
+    return replace(item, deadline=shown.day, evidence_quote=None, deadline_claims=())
+
+
+def _over(item: Opportunity, today: date) -> bool:
+    """Whether the deadline of ``item`` has passed on ``today``."""
+    if item.deadline is None:
+        return False
+    days = [r.last_day() for r in item.rounds if r.day == item.deadline]
+    return max(days, default=item.deadline) < today
+
+
 def _status_for(item: Opportunity, today: date) -> Status:
     if item.status == Status.DISMISSED:
         return Status.DISMISSED
@@ -596,12 +630,11 @@ def _status_for(item: Opportunity, today: date) -> Status:
         return Status.PAST  # stated closed, and nothing says it opens again
     if item.deadline_kind == DeadlineKind.PLACEHOLDER:
         return Status.ACTIVE
-    if item.deadline is not None and item.deadline < today:
-        return Status.PAST
-    return Status.ACTIVE
+    return Status.PAST if _over(item, today) else Status.ACTIVE
 
 
 def apply_status(items: list[Opportunity], today: date) -> list[Opportunity]:
     """Recompute status: past for dated, non-placeholder, elapsed items, and for items stated
-    stated closed (``is_closed``)."""
-    return [replace(item, status=_status_for(item, today)) for item in items]
+    stated closed (``is_closed``). A program with several rounds shows the next (``next_round``)."""
+    shown = [next_round(item, today) for item in items]
+    return [replace(item, status=_status_for(item, today)) for item in shown]

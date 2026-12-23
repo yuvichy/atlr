@@ -2,7 +2,7 @@
 
 import hashlib
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
 from enum import StrEnum
 from typing import Literal
 from urllib.parse import urlsplit
@@ -128,6 +128,26 @@ class Standing:
     reason: str
     quote: str | None
     by: str
+
+
+@dataclass(frozen=True)
+class Round:
+    """One application round of a program: the ``day`` it closes, a ``word`` for it ("early",
+    "second") and, when the program states the time, the exact instant ``at`` (ISO-8601 with its
+    offset; ``day`` is then the date it names)."""
+
+    day: date
+    word: str = ""
+    at: str | None = None
+
+    def last_day(self) -> date:
+        """The last date here on which it is open: 11:59 PM anywhere on Earth is the next day."""
+        return datetime.fromisoformat(self.at).astimezone().date() if self.at else self.day
+
+
+def round_to_show(rounds: tuple[Round, ...], today: date) -> Round:
+    """The next round still open on ``today``, else the last one."""
+    return next((r for r in rounds if r.last_day() >= today), rounds[-1])
 
 
 @dataclass(frozen=True)
@@ -513,7 +533,9 @@ class Opportunity:
     the configured opportunity types, e.g. "hackathon"; ``catalogue.infer_opp_type`` fills it
     for other items when the site data is written) and ``apply_url`` (the direct application
     page, when known) with ``apply_source`` ("page": read on the official page; "search":
-    found by a web search, e.g. for a page that blocks automated reading).
+    found by a web search, e.g. for a page that blocks automated reading). ``rounds``: every round
+    of a program that has several, in order; ``deadline`` is the next one still open
+    (``normalize.next_round``).
     Site-only fields, set when the site data is written (``atelier.recommend``) and never
     saved in the state: ``rec_level`` ("red": act this week, "yellow": worth a look, or None),
     ``rec_why`` (one-line reason), ``application`` (one of the user's chosen applications),
@@ -588,6 +610,7 @@ class Opportunity:
     opp_type: str | None = None
     apply_url: str | None = None
     apply_source: str | None = None
+    rounds: tuple[Round, ...] = ()
     reading: PageReading | None = None
     assessment: "Assessment | None" = None
 

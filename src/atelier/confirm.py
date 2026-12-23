@@ -877,6 +877,8 @@ def apply_reading(item: Opportunity, reading: PageReading, today: date) -> Oppor
     when, quote = reading.deadline, reading.deadline_quote
     if when != item.deadline and _curated_since(item, reading):
         return out  # a person's later reading of the page rules the date, and "not announced"
+    if any(r.last_day() >= today for r in item.rounds):
+        return out  # the list of rounds says which one is next; a page names one of them
     if when is not None and quote and when >= today:
         out = replace(
             out,

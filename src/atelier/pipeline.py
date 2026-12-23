@@ -55,7 +55,8 @@ write the site):
    faculty directory read), so an offline run leaves the next full run due.
 
 The light refresh re-reads only the public program pages (``collect_public``: no topic sweep, no
-directories, no AI), looks up recent work for the people who are due and, every two weeks, grants
+directories, no AI), reads the sources that no run has read yet (``never_read``: directories, pages
+that need the AI, at most ``NEW_SOURCES_A_DAY``), looks up recent work for the people who are due and, every two weeks, grants
 (``_facts_step``), reads the local catalogue (edits show at once; no page check) and the UChicago
 events calendar with the campus and club events (talks replaced by a successful read,
 ``merge_talks``; campus events per source read, ``merge_events``), updates the deadlines of items it finds again, adds new ones, recomputes
@@ -72,7 +73,7 @@ import math
 import os
 import re
 import time
-from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
@@ -87,6 +88,7 @@ from atelier import directory
 from atelier.catalogue import (
     DEFAULT_OPP_TYPES,
     Catalogue,
+    Problem,
     catalogue_items,
     entry_id,
     load_catalogue,
@@ -101,8 +103,10 @@ from atelier.collectors.browser import (
     BrowserPages,
     BrowserStep,
     health_line,
+    load_queue,
     queue_contact_pages,
     registry_urls,
+    save_queue,
     saved_pages,
     stored_contact_pages,
 )
@@ -126,7 +130,7 @@ from atelier.collectors.discovery import (
     discover,
     extract_from_page,
 )
-from atelier.collectors.faculty import collect_faculty, link_publications
+from atelier.collectors.faculty import collect_faculty, join_people, link_publications
 from atelier.collectors.fetch import DEFAULT_DELAY, MAX_BYTES, FetchedPage, Fetcher, page_text
 from atelier.collectors.inbox import InboxMessage, inbox_source, mark_seen, read_inbox
 from atelier.collectors.labstaff import (
@@ -225,7 +229,8 @@ from atelier.fields import load_fields
 from atelier.fit import FitConfig, config_json, load_fit
 from atelier.fit import annotate as annotate_fit
 from atelier.links import LinkCache, apply_links, check_links, load_links, save_links
-from atelier.me.ratings import export_evidence, export_ratings
+from atelier.me.learn import FILE_NAME as LEARNED_FILE
+from atelier.me.ratings import export_evidence, export_facts, export_ratings
 from atelier.models import (
     LAB_VERIFIED,
     Coverage,
@@ -283,6 +288,7 @@ from atelier.web_fallback import (
     unreadable_items,
     unreadable_prompt,
 )
+from atelier.worth import WorthInput
 
 ROOT = Path(__file__).resolve().parents[2]
 FULL_INTERVAL_DAYS = 14
@@ -325,6 +331,9 @@ FACTS_STEP = "recent work and grants (starred people first)"
 # free $1 a day, so the topic sweep and the contacts step after it still have theirs.
 FACTS_BUDGET_FULL = 1000
 FACTS_BUDGET_LIGHT = 300
+# Sources no run has read yet that a light refresh reads, so that a new one does not wait for the
+# next full run (``FULL_INTERVAL_DAYS``).
+NEW_SOURCES_A_DAY = 15
 FULL_STEPS = (
     "collect: browser pages",
     "collect: faculty directories",
@@ -362,6 +371,7 @@ FULL_STEPS = (
 )
 LIGHT_STEPS = (
     "light: re-check program pages",
+    "light: read new sources",
     "light: opportunity catalogue",
     "light: UChicago talks and campus events",
     "light: update deadlines",
@@ -436,6 +446,11 @@ class Paths:
         """Every lab and person of the university with sources (``atlr directory import``):
         private data."""
         return self.private / directory.FILE_NAME
+
+    @property
+    def good_opportunities(self) -> Path:
+        """The last ``opportunities.toml`` that could be read (``catalogue.load_catalogue``)."""
+        return self.state.with_name("opportunities.good.toml")
 
     @property
     def lab_ids(self) -> Path:
@@ -536,6 +551,9 @@ class Env:
     one_liner_runner: Runner | None = None
     """The no-tools runner on the ``one_liners`` model that writes one-liners in full runs and
     profile backfills; None: ``runner`` writes them (dry runs, tests)."""
+    problems: list[Problem] = field(default_factory=list)
+    """What this run could not use of the files you write (``opportunities.toml``): everything else
+    is saved, then ``atlr run`` ends with an error."""
     one_liner_model: str | None = None
     """The model one-liners are written with (``one_liners`` of ``local/models.toml``), saved
     with each line so a new model writes every line again once; None: unrecorded."""
@@ -671,7 +689,9 @@ class CachingTransport(httpx.BaseTransport):
 @dataclass(frozen=True)
 class LastRun:
     """When the last full run and light refresh succeeded, and the site sections of the last
-    full run (kept so a light refresh or a profile backfill can regenerate the whole site)."""
+    full run (kept so a light refresh or a profile backfill can regenerate the whole site).
+    ``read``: the sources a run has read at least once; ``tried``: the day each was last tried
+    (``never_read``)."""
 
     full: date | None = None
     light: date | None = None
@@ -679,6 +699,8 @@ class LastRun:
     failed: list[str] = field(default_factory=list)
     needs_check: list[tuple[str, str]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
+    read: list[str] = field(default_factory=list)
+    tried: dict[str, date] = field(default_factory=dict)
 
 
 def _opt_date(value: object) -> date | None:
@@ -725,6 +747,9 @@ def load_last_run(path: Path, *, today: date, warnings: list[str]) -> LastRun | 
         pairs = data.get("needs_check", [])
         if not isinstance(pairs, list):
             raise TypeError("needs_check is not a list")
+        tried = data.get("tried", {})
+        if not isinstance(tried, dict):
+            raise TypeError("tried is not an object")
         return LastRun(
             full=_opt_date(data.get("full")),
             light=_opt_date(data.get("light")),
@@ -732,6 +757,8 @@ def load_last_run(path: Path, *, today: date, warnings: list[str]) -> LastRun | 
             failed=_strings(data.get("failed", [])),
             needs_check=[_pair(p) for p in pairs],
             warnings=_strings(data.get("warnings", [])),
+            read=_strings(data.get("read", [])),
+            tried={name: date.fromisoformat(day) for name, day in tried.items()},
         )
     except (OSError, ValueError, KeyError, TypeError):
         back_up_corrupt(path, today, warnings)
@@ -749,6 +776,8 @@ def save_last_run(path: Path, last: LastRun) -> None:
             "failed": last.failed,
             "needs_check": [list(p) for p in last.needs_check],
             "warnings": last.warnings,
+            "read": last.read,
+            "tried": {name: day.isoformat() for name, day in last.tried.items()},
         },
     )
 
@@ -954,6 +983,52 @@ def _fit(
     if not ok or not config.enabled:
         return items, None
     return annotate_fit(items, config), config_json(config)
+
+
+def _marks(path: Path) -> dict[str, dict[str, Any]]:
+    """Your saved marks (``local/tracking.json``) by id; none without the file. Raises ValueError
+    for one that cannot be read, so that nothing of yours is hidden by mistake."""
+    if not path.exists():
+        return {}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    records = data.get("items", {}) if isinstance(data, dict) else None
+    if not isinstance(records, dict):
+        raise ValueError(f"{path.name} is not a tracking file")  # noqa: TRY004
+    return {str(i): r for i, r in records.items() if isinstance(r, dict)}
+
+
+def _worth(paths: Paths, failed: list[str], warnings: list[str]) -> WorthInput | None:
+    """What decides which programs are worth your time (``atelier.worth``); None, and the page has no
+    choice to offer, while the rules are off and nobody has judged anything. Broken rules are the failed step "Fit tiers"
+    already; marks that cannot be read are the failed step "Worth your time"."""
+
+    def read() -> WorthInput | None:
+        try:
+            fit = load_fit(paths.fit) if paths.fit.exists() else FitConfig()
+        except (OSError, ValueError):
+            return None
+        facts = export_facts(paths.me / "ratings.json")
+        if not fit.worth.on and not facts:
+            return None
+        return WorthInput(
+            rules=fit.worth,
+            interests=tuple(i.label for i in fit.interests),
+            facts=facts,
+            marks=_marks(paths.tracking),
+        )
+
+    got, _ = _guard("Worth your time", read, None, failed, warnings)
+    return got
+
+
+def _learned(paths: Paths) -> Path | None:
+    """The file with the order learned from your marks (``atelier.me.learn``), while ``[learn]`` in
+    ``fit.toml`` is on; None, and the page sorts without it, when it is off or cannot be read."""
+    try:
+        on = paths.fit.exists() and load_fit(paths.fit).learn.on
+    except (OSError, ValueError):  # the failed step "Fit tiers" already
+        return None
+    return paths.me / LEARNED_FILE if on else None
 
 
 def _reach(
@@ -1339,8 +1414,8 @@ def _collect_inbox(run: _Run, previous: list[Opportunity]) -> None:
             run.seen.append(msg)
 
 
-def _collect_ai(run: _Run, hintless: list[Source]) -> None:
-    run.step(FULL_STEPS[7])
+def _extract_pages(run: _Run, hintless: list[Source]) -> None:
+    """The AI reads the pages no selector can (``hintless``)."""
     for source in hintless:
         if not run.ai.available:
             run.unread.add(source.name)
@@ -1379,6 +1454,10 @@ def _collect_ai(run: _Run, hintless: list[Source]) -> None:
         elif source.kind is OppType.LAB:
             _count_people(run, source, found)
 
+
+def _collect_ai(run: _Run, hintless: list[Source]) -> None:
+    run.step(FULL_STEPS[7])
+    _extract_pages(run, hintless)
     run.step(FULL_STEPS[8])
     if not run.ai.available:
         run.unavailable.add(DISCOVERY)
@@ -1409,22 +1488,47 @@ def _collect_ai(run: _Run, hintless: list[Source]) -> None:
         _add(run.failed, AI_SOURCE)
 
 
-def load_opportunities(paths: Paths, failed: list[str], warnings: list[str]) -> Catalogue | None:
-    """The opportunity catalogue, or None: no ``opportunities.toml`` (not an error) or an
-    unreadable or invalid one (the failed source ``Opportunity catalogue`` plus a warning)."""
+def load_opportunities(
+    paths: Paths, failed: list[str], warnings: list[str], problems: list[Problem] | None = None
+) -> Catalogue | None:
+    """The opportunity catalogue, or None: no ``opportunities.toml`` (not an error), or one that
+    cannot be read when no earlier one was kept. What is wrong with the file is added to
+    ``problems`` and ``warnings``; a file that cannot be read at all is the failed source
+    ``Opportunity catalogue`` too."""
     if not paths.opportunities.exists():
         return None
+    before = len(warnings)
     catalogue, _ = _guard(
-        CATALOGUE_SOURCE, lambda: load_catalogue(paths.opportunities), None, failed, warnings
+        CATALOGUE_SOURCE,
+        lambda: load_catalogue(paths.opportunities, last_good=paths.good_opportunities),
+        None,
+        failed,
+        warnings,
     )
+    name = paths.opportunities.name
+    if catalogue is None:
+        found = [Problem(name, w) for w in warnings[before:]]
+    else:
+        found = list(catalogue.problems)
+        warnings += [f"{CATALOGUE_SOURCE}: {p.line()}" for p in found]
+        if any(p.id == name for p in found):
+            _add(failed, CATALOGUE_SOURCE)
+    if problems is not None:
+        problems += found
     return catalogue
 
 
-def _collect_catalogue(run: _Run) -> Catalogue | None:
+def _left_out(catalogue: Catalogue, previous: Iterable[Opportunity]) -> list[Opportunity]:
+    """What the last run knew of the entries that cannot be read now: they stay as they were."""
+    ids = {entry_id(p.id) for p in catalogue.problems} - {entry_id(e.id) for e in catalogue.entries}
+    return [i for i in previous if i.id in ids]
+
+
+def _collect_catalogue(run: _Run, previous: Iterable[Opportunity]) -> Catalogue | None:
     """The curated catalogue's items, marked where the page check saw the official page
     change (a few due pages re-read per run through the polite fetcher; ``page_check``)."""
     run.step(FULL_STEPS[9])
-    catalogue = load_opportunities(run.paths, run.failed, run.warnings)
+    catalogue = load_opportunities(run.paths, run.failed, run.warnings, run.env.problems)
     run.step(FULL_STEPS[10])
     if catalogue is None:
         if CATALOGUE_SOURCE in run.failed:
@@ -1442,6 +1546,7 @@ def _collect_catalogue(run: _Run) -> Catalogue | None:
 
     changed, _ = _guard(PAGE_CHECK_LABEL, check, changed_pages(known), run.failed, run.warnings)
     run.items += catalogue_items(catalogue, run.env.today, changed=changed)
+    run.items += _left_out(catalogue, previous)
     return catalogue
 
 
@@ -2041,7 +2146,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     hintless = _collect_public(run)
     _collect_inbox(run, previous)
     _collect_ai(run, hintless)
-    _collect_feeds(run, _collect_catalogue(run))
+    _collect_feeds(run, _collect_catalogue(run, previous))
 
     run.step(FULL_STEPS[12])
     listing = _listing_urls(sources)
@@ -2224,8 +2329,12 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         out_dir=paths.site,
         now=env.now,
         health=feed_health(paths),
+        ratings=export_ratings(paths.me / "ratings.json"),
+        evidence=export_evidence(paths.me / "ratings.json"),
         orphans=_orphan_notes(paths, site_items, found),
         reach=_reach(paths, run.failed, run.warnings),
+        worth=_worth(paths, run.failed, run.warnings),
+        learned=_learned(paths),
         directory=found,
         listing_urls=_listing_urls(sources),
     )
@@ -2239,9 +2348,134 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             failed=run.failed,
             needs_check=needs_check,
             warnings=run.warnings,
+            read=sorted({*(previous_run.read if previous_run else ()), *_read_ok(run)}),
+            tried={s.name: today for s in sources},
         ),
     )
     return index
+
+
+# ---- sources no run has read yet -------------------------------------------------------------
+
+
+def _read_ok(run: _Run) -> list[str]:
+    """The sources this run read, as its own notes have it."""
+    bad = run.unread | run.unavailable | set(run.failed)
+    return [
+        s.name
+        for s in run.sources
+        if s.name not in bad and not s.gated and (s.automation == "auto" or s.fetch == "browser")
+    ]
+
+
+def never_read(
+    sources: Iterable[Source],
+    last: LastRun,
+    previous: Iterable[Opportunity],
+    *,
+    ai: bool,
+    chrome: bool,
+    saved: Collection[str],
+) -> list[Source]:
+    """The sources that no run has read and that a light refresh can read, but does not on its own
+    (it reads the program pages that need no AI). The ones not tried yet come first, then those
+    tried longest ago. A page that Chrome could not open once waits for the full run, or for a copy
+    you save (``saved``): a bot check does not go away by itself."""
+    rows = {row.unit: row.status for row in last.coverage}
+    read = {*last.read, *(s for i in previous for s in i.sources)}
+    read |= {unit for unit, status in rows.items() if status == "ok"}
+
+    def wanted(s: Source) -> bool:
+        if s.name in read or s.gated:
+            return False
+        parsed = s.selector_hint is not None or s.adapter is not None
+        if s.fetch == "browser":
+            fresh = chrome and s.name not in last.tried and s.name not in rows
+            return (fresh or s.name in saved) and (parsed or ai)
+        if s.automation != "auto":
+            return False
+        return parsed if s.kind is OppType.LAB else (not parsed and ai)
+
+    return sorted((s for s in sources if wanted(s)), key=lambda s: last.tried.get(s.name, date.min))
+
+
+def _read_new_sources(
+    paths: Paths,
+    env: Env,
+    sources: list[Source],
+    profile: Profile,
+    previous: list[Opportunity],
+    last: LastRun,
+    failed: list[str],
+    warnings: list[str],
+) -> _Run:
+    """Read up to ``NEW_SOURCES_A_DAY`` sources that no run has read, with the steps of a full run
+    (its polite fetchers, robots.txt, headless Chrome at human pace): ``items`` is what they gave."""
+    ai = GuardedRunner(env.runner)
+    copies = saved_pages(sources, paths.browser_pages, env.today)
+    new = never_read(
+        sources,
+        last,
+        previous,
+        ai=ai.available,
+        chrome=env.browser is not None,
+        saved={s.name for s in sources if copies is not None and copies.result(s.name)},
+    )[:NEW_SOURCES_A_DAY]
+    run = _Run(
+        paths=paths,
+        env=replace(env, log=lambda _step: None),
+        sources=new,
+        profile=profile,
+        ai=ai,
+        fetcher=Fetcher(env.client, env.delay, sleep=env.sleep),
+    )
+    if not new:
+        return run
+    names = {s.name for s in new}
+    allowed = registry_urls(paths.sources, contacts=paths.contacts)
+    waiting = [e for e in load_queue(paths.needs_human, allowed) if e.source not in names]
+    try:
+        _collect_browser(run, previous)
+    finally:  # the browser step leaves only the pages of its own sources in the queue
+        if waiting:
+            here = load_queue(paths.needs_human, allowed)
+            save_queue(paths.needs_human, [*waiting, *(e for e in here if e.source in names)])
+    nobody: tuple[list[Opportunity], list[Coverage]] = ([], [])
+    (people, run.coverage), ok = _guard(
+        "Faculty directories",
+        lambda: collect_faculty(env.client, new, env.today, delay=env.delay, browser=run.browser),
+        nobody,
+        run.failed,
+        run.warnings,
+    )
+    if not ok:
+        run.unavailable |= names
+    _extract_pages(run, _collect_public(run))
+    run.items += people
+    for row in run.coverage:
+        if row.status == "failed":
+            _add(run.failed, row.unit)
+        if row.status != "ok":
+            run.unavailable.add(row.unit)
+    _add(failed, *run.failed)
+    warnings += run.warnings
+    return run
+
+
+def _with_new_sources(last: LastRun, run: _Run) -> LastRun:
+    """The record of the last run with what ``_read_new_sources`` found out about its sources."""
+    read = set(_read_ok(run))
+    rows = {row.unit: row for row in run.coverage}
+    known = {row.unit for row in last.coverage}
+    return replace(
+        last,
+        coverage=[rows.get(row.unit, row) for row in last.coverage]
+        + [row for unit, row in rows.items() if unit not in known],
+        failed=[name for name in last.failed if name not in read],
+        needs_check=[pair for pair in last.needs_check if pair[0] not in read],
+        read=sorted({*last.read, *read}),
+        tried={**last.tried, **{s.name: run.env.today for s in run.sources}},
+    )
 
 
 # ---- light refresh, backfill, regenerate -----------------------------------------------------
@@ -2279,6 +2513,7 @@ def regenerate_site(
     site_items = _recommended(paths, site_items, today, all_failed, link_warnings)
     site_items, found = _laid_over(paths, site_items, all_failed, link_warnings)
     reach = _reach(paths, all_failed, link_warnings)
+    worth = _worth(paths, all_failed, link_warnings)
     # what the next refresh reads as listing pages, for People's = (``namesakes``)
     listings, _ = _guard(
         "Listing pages",
@@ -2303,6 +2538,8 @@ def regenerate_site(
         reach=reach,
         directory=found,
         listing_urls=listings,
+        worth=worth,
+        learned=_learned(paths),
     )
     return index, last
 
@@ -2454,6 +2691,11 @@ def _facts_step(
     return apply_prestige(mark_research(items, cache, profile.researchers, env.today))
 
 
+def _stale_catalogue(warning: str) -> bool:
+    """A saved line about ``opportunities.toml``; each refresh reads the file again."""
+    return warning.startswith((f"{CATALOGUE_SOURCE}: ", f"{CATALOGUE_SOURCE} failed: "))
+
+
 def _stale_facts(warning: str) -> bool:
     """A saved line of an earlier lookup; the next one says how it went itself."""
     return warning.startswith(("Recent work", "grants: ", "NSF grants: ", "NIH grants: "))
@@ -2511,12 +2753,19 @@ def run_light(paths: Paths, env: Env) -> Path:
     _add(failed, *pub_failed)
 
     env.log(LIGHT_STEPS[1])
-    catalogue = load_opportunities(paths, failed, warnings)
-    if catalogue is not None:
-        changed = changed_pages(load_checks(paths.page_checks, warnings=warnings))
-        fresh = catalogue_items(catalogue, today, changed=changed) + fresh
+    last = load_last_run(paths.last_run, today=today, warnings=warnings) or LastRun()
+    new = _read_new_sources(paths, env, sources, profile, previous, last, failed, warnings)
+    fresh += [i for i in new.items if i.type is not OppType.LAB]
 
     env.log(LIGHT_STEPS[2])
+    catalogue = load_opportunities(paths, failed, warnings, env.problems)
+    left_out: list[Opportunity] = []
+    if catalogue is not None:
+        changed = changed_pages(load_checks(paths.page_checks, warnings=warnings))
+        left_out = _left_out(catalogue, previous)
+        fresh = catalogue_items(catalogue, today, changed=changed) + left_out + fresh
+
+    env.log(LIGHT_STEPS[3])
     talks: list[Opportunity] | None = None  # None: not read (switched off or failed)
     events: EventsRead | None = None
     if catalogue is not None and (catalogue.talks_feed or catalogue.campus_feed):
@@ -2536,22 +2785,28 @@ def run_light(paths: Paths, env: Env) -> Path:
         )
         talks, events = read.talks, read.events
 
-    env.log(LIGHT_STEPS[3])
+    env.log(LIGHT_STEPS[4])
     merged = merge_duplicates(fresh, listing_urls=_listing_urls(sources), today=today)
     merged, _ = fold_into_catalogue(merged, today=today, listing_urls=_listing_urls(sources))
     merged, _ = fold_cycles(merged, today=today)
     merged, _ = _fold_programs(merged, paths.program_dedupe_light, today, failed, warnings)
     found = {f.id: f for f in merged}
+    unread = {i.id for i in left_out}
     items: list[Opportunity] = []
     for item in previous:
         again = found.pop(item.id, None)
-        if again is not None:
+        if again is not None and item.id not in unread:
             item = refresh_entry(refresh_deadline(item, again, today), again)
             item = replace(item, last_checked=today, stale=False)
         if item.id in dismissed:
             item = replace(item, status=Status.DISMISSED)
         items.append(item)
     items += [replace(f, new=True) for f in found.values()]
+    items, people = join_people(items, [i for i in new.items if i.type is OppType.LAB])
+    items += [
+        replace(p, new=True, status=Status.DISMISSED if p.id in dismissed else p.status)
+        for p in people
+    ]
     items = _tidy(items, today, _listing_urls(sources), failed, warnings)
     together = said_same(paths.tracking, warnings)
     items = _fold_people_light(items, previous, sources, dismissed, failed, warnings, together)
@@ -2567,41 +2822,43 @@ def run_light(paths: Paths, env: Env) -> Path:
         today=today,
     )
 
-    env.log(LIGHT_STEPS[4])
+    env.log(LIGHT_STEPS[5])
     items = _facts_step(paths, env, profile, items, failed, warnings)
 
-    env.log(LIGHT_STEPS[5])
+    env.log(LIGHT_STEPS[6])
     items = apply_placeholders(items, today)
     # saved titles an older contacts parser read (page menus) must not rank anyone
     items = distrust_old_titles(
         items, load_contacts(paths.contacts, today=today, warnings=warnings)
     )
-    env.log(LIGHT_STEPS[6])
-    items = rank(items, profile)
     env.log(LIGHT_STEPS[7])
-    items = link_talks(prune_events(prune_talks(apply_status(items, today), today), today))
+    items = rank(items, profile)
     env.log(LIGHT_STEPS[8])
-    _check_links(paths, env, items, failed, warnings)
+    items = link_talks(prune_events(prune_talks(apply_status(items, today), today), today))
     env.log(LIGHT_STEPS[9])
+    _check_links(paths, env, items, failed, warnings)
+    env.log(LIGHT_STEPS[10])
     save_state(paths.state, items)
     if hidden:
         _save_hidden(paths, hidden, items, today, warnings, failed)
-    env.log(LIGHT_STEPS[10])
-    saved: list[str] = []
-    last = load_last_run(paths.last_run, today=today, warnings=saved)
-    when = f"last full sweep {last.full.isoformat()}" if last and last.full else "no full run yet"
+    env.log(LIGHT_STEPS[11])
+    when = f"last full sweep {last.full.isoformat()}" if last.full else "no full run yet"
     warnings.append(
         f"Light refresh on {today.isoformat()}: program-page deadlines re-checked ({when}); "
         "faculty lists and AI results are from the last full run"
     )
+    last = _with_new_sources(last, new)
+    if catalogue is not None:  # read just now: what a run before said about it is over
+        last = replace(last, failed=[name for name in last.failed if name != CATALOGUE_SOURCE])
+    save_last_run(paths.last_run, last)
     index, last_run = regenerate_site(
         paths,
         items,
-        saved + warnings,
+        warnings,
         today=today,
         now=env.now,
         failed=failed,
-        drop=lambda w: _stale_link_summary(w) or _stale_facts(w),
+        drop=lambda w: _stale_link_summary(w) or _stale_facts(w) or _stale_catalogue(w),
     )
     save_last_run(paths.last_run, replace(last_run, light=today))
     return index

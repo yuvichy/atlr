@@ -57,6 +57,7 @@ a save answers 204 with the new ``ETag``. So a second tab, or the same page open
 tracking with an older copy: the page re-reads, merges and saves again.
 """
 
+import contextlib
 import hashlib
 import hmac
 import json
@@ -95,6 +96,7 @@ from atelier.site import SCRIPTS
 from atelier.smart_filters import MAX_INTEREST, MAX_TERM_CHARS, MAX_TERMS, Busy, RateLimited
 from atelier.state import atomic_write_json, back_up_corrupt
 from atelier.status import empty_status, load_status
+from atelier.worth import TURNS
 from atelier.writing import library, piece_text
 
 if TYPE_CHECKING:  # pragma: no cover - types only
@@ -138,8 +140,12 @@ RECORD_KEYS = frozenset(
         "mine_fit",
         "mine_why",
         "mine_at",
+        "worth",
+        "worth_at",
+        "series",
     }
 )
+_EVENT = re.compile(r"[0-9a-f]{16}")
 _DAY = re.compile(r"\d{4}-\d{2}-\d{2}")
 # Your own email ("out") and to-do ("app") statuses, added after the built-in ones: a short
 # lower-case name (letters, digits, spaces, hyphens, apostrophes), at most STATUS_MAX of each kind.
@@ -147,7 +153,14 @@ STATUS_KINDS = ("out", "app")
 STATUS_MAX = 6
 _STATUS_NAME = re.compile(r"[a-z0-9][a-z0-9 '\-]{0,23}")
 MANUAL_KEYS = frozenset({"id", "title", "kind", "url", "added"})
-STATE_KEYS = frozenset({"version", "items", "manual", "lenses", "fit", "stories", "statuses"})
+STATE_KEYS = frozenset(
+    {"version", "items", "manual", "lenses", "fit", "stories", "statuses", "order", "learned"}
+)
+# Your own order on Research (site/order.js): how many lists, moves, and labs before a moved one.
+ORDER_LIMITS = {"lists": 1000, "moves": 4000, "after": 5}
+MOVE_KEYS = frozenset({"after", "at"})
+# What you say about what was learned from your marks (site/learned.js): entries, characters of one text.
+LEARNED_LIMITS = {"entries": 500, "text": 200}
 FIT_KEYS = frozenset({"interests", "exclude"})
 STORY_KEYS = frozenset({"id", "title", "text", "added"})
 YOU_LIMITS = {
@@ -338,6 +351,14 @@ def _record(
         _text(raw["mine_why"], LIMITS["mine_why"], "rating reason")
     if raw.get("mine_at") is not None:
         _iso(raw["mine_at"], "date")
+    # your own turn of a verdict (``atelier.worth``): it wins over every rule; "" takes it back
+    if "worth" in raw and raw["worth"] not in ("", *TURNS):
+        raise ValueError("worth is not show or hide")
+    if raw.get("worth_at") is not None:
+        _iso(raw["worth_at"], "date")
+    # the event that a marked date belongs to (``atelier.series``): the mark outlives that date
+    if "series" in raw and not (isinstance(raw["series"], str) and _EVENT.fullmatch(raw["series"])):
+        raise ValueError("series is not an event's id")
     if "follow" in raw and raw["follow"] not in ("", "off"):
         _day(raw["follow"], "follow-up")
     if "done" in raw and not isinstance(raw["done"], bool):
@@ -465,6 +486,86 @@ def _stories(raw: object) -> None:
         _iso(story.get("added"), "story date")
 
 
+def _order(raw: object) -> None:
+    """Your own order of the labs and headings (``check`` in site/order.js):
+    ``{list: {id: {"after": [id, ...], "at": ISO}}}``."""
+    if not isinstance(raw, dict):
+        raise ValueError("order must be an object")  # noqa: TRY004
+    if len(raw) > ORDER_LIMITS["lists"]:
+        raise ValueError("too many ordered lists")
+    count = 0
+    for name, moves in raw.items():
+        _key(name, "list name")
+        if not isinstance(moves, dict):
+            raise ValueError("the moves of a list must be an object")  # noqa: TRY004
+        count += len(moves)
+        for item_id, move in moves.items():
+            _key(item_id, "moved id")
+            if not isinstance(move, dict):
+                raise ValueError("bad move")  # noqa: TRY004
+            _only(move, MOVE_KEYS, "move")
+            after = move.get("after")
+            if not isinstance(after, list) or not 0 < len(after) <= ORDER_LIMITS["after"]:
+                raise ValueError("a move stands after a short list")
+            for before in after:
+                _key(before, "id before a move")
+            _iso(move.get("at"), "move date")
+    if count > ORDER_LIMITS["moves"]:
+        raise ValueError("too many moves")
+
+
+def _learned(raw: object) -> None:
+    """What you say about what was learned from your marks (``check`` in site/learned.js):
+    ``{"run:<id>": {"at"}, "said:<id>": {"at", "was", "text"}}``."""
+    if not isinstance(raw, dict):
+        raise ValueError("learned must be an object")  # noqa: TRY004
+    if len(raw) > LEARNED_LIMITS["entries"]:
+        raise ValueError("too many words about what was learned")
+    for key, entry in raw.items():
+        _key(key, "learned id")
+        said = key.startswith("said:")
+        if not isinstance(entry, dict) or not (said or key.startswith("run:")):
+            raise ValueError("bad entry about what was learned")
+        _only(entry, frozenset({"at", "was", "text"} if said else {"at"}), "learned entry")
+        _iso(entry.get("at"), "learned date")
+        for part in ("was", "text") if said else ():
+            _text(entry.get(part), LEARNED_LIMITS["text"], "statement")
+
+
+# The parts of the state that say how labs are sorted. A window that was open before the update does not
+# know them, and one that is damaged is left out alone.
+_SORTING = {"order": _order, "learned": _learned}
+
+
+def _sound(part: object, check: Callable[[str, Any], object]) -> dict[str, Any]:
+    """The entries of ``part`` that ``check`` (key, value) does not refuse."""
+    out = {}
+    for key, value in part.items() if isinstance(part, dict) else ():
+        with contextlib.suppress(ValueError):
+            check(key, value)
+            out[key] = value
+    return out
+
+
+def _without_bad_order(raw: Any) -> Any:
+    """What was read from the file, without an ``order`` that does not validate, and without what does not
+    in ``learned``: one bad word there does not take the others with it."""
+    for name, check in _SORTING.items():
+        if isinstance(raw, dict) and name in raw:
+            try:
+                check(raw[name])
+            except ValueError:
+                what = (
+                    "your own order" if name == "order" else "what you said about the learned order"
+                )
+                print(f"atelier serve: {what} could not be read and is left out", file=sys.stderr)
+                kept = _sound(raw[name], lambda key, value: _learned({key: value}))
+                raw = {k: v for k, v in raw.items() if k != name}
+                if name == "learned" and kept:
+                    raw[name] = kept
+    return raw
+
+
 def validate_state(raw: object) -> dict[str, Any]:
     """Return a copy of ``raw`` if it is a valid v2 tracking state, with unknown record fields
     dropped; raise ValueError saying what is wrong otherwise (unknown top-level or entry keys,
@@ -495,6 +596,9 @@ def validate_state(raw: object) -> dict[str, Any]:
         _fit(raw["fit"])
     if "stories" in raw:
         _stories(raw["stories"])
+    for name, check in _SORTING.items():
+        if name in raw:
+            check(raw[name])
     seen: set[str] = set()
     for entry in manual:
         entry_id = _manual(entry)
@@ -505,6 +609,35 @@ def validate_state(raw: object) -> dict[str, Any]:
     if "items" in raw:
         out["items"] = clean_items
     return out
+
+
+def readable_state(path: Path) -> dict[str, Any]:
+    """Your records, your own order and what you said about the learned one, for a reader that must not
+    stop at a damaged part (``atelier.me.learn``): what does not validate is left out alone, record by
+    record, move by move, word by word. No file is an empty state; ValueError for one that holds none."""
+    raw = parse_json(path.read_bytes()) if path.exists() else {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path.name} is not a tracking file")  # noqa: TRY004
+
+    def move_in(name: str) -> Callable[[str, Any], object]:
+        return lambda key, value: _order({name: {key: value}})
+
+    levels: tuple[str, ...] = LEVELS
+    apps: tuple[str, ...] = APPS
+    with contextlib.suppress(ValueError):
+        levels, apps = _statuses(raw.get("statuses", {}))
+    order = raw.get("order")
+    lists = {
+        name: _sound(moves, move_in(name))
+        for name, moves in (order.items() if isinstance(order, dict) else ())
+    }
+    return {
+        "items": _sound(
+            raw.get("items"), lambda key, record: _record(record, _key(key, "id"), levels, apps)
+        ),
+        "order": {name: moves for name, moves in lists.items() if moves},
+        "learned": _sound(raw.get("learned"), lambda key, value: _learned({key: value})),
+    }
 
 
 def _no_duplicates(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
@@ -590,11 +723,12 @@ class TrackingStore:
 
     def _load(self) -> dict[str, Any] | None:
         """The stored state, None when there is none; a file that cannot be read or does not
-        validate is moved aside (ValueError naming the backup)."""
+        validate is moved aside (ValueError naming the backup). A damaged ``order`` is left out
+        alone: how labs are sorted must never hide what was starred or written."""
         if not self.path.exists():
             return None
         try:
-            return validate_state(parse_json(self.path.read_bytes()))
+            return validate_state(_without_bad_order(parse_json(self.path.read_bytes())))
         except (OSError, ValueError):
             before = len(self.notices)
             back_up_corrupt(self.path, self.clock().date(), self.notices)
@@ -624,7 +758,8 @@ class TrackingStore:
         atomically and return the new revision. ``state`` must already be validated. With
         ``if_match``, the write happens only if it names the stored revision (checked under
         the same lock as the write); otherwise ``StaleRevision`` is raised and nothing
-        changes."""
+        changes. A ``state`` without ``order`` or ``learned`` comes from a window that has none or
+        does not know it: the stored one stays (taking it back is an empty one)."""
         with self._lock:
             try:
                 current = self._load()
@@ -636,6 +771,7 @@ class TrackingStore:
                 self._backup()
                 if _drops_many(current, state):
                     self._pin()
+                state = {**{k: current[k] for k in _SORTING if k in current}, **state}
             atomic_write_json(self.path, state)
             return self._revision()
 
@@ -834,6 +970,9 @@ class _Handler(BaseHTTPRequestHandler):
             return
         if path == API_ME:
             self._get_me()
+            return
+        if path == f"{API_ME}/learned":
+            self._get_learned()
             return
         if path == API_WEIGHTS:
             self._get_weights()
@@ -1287,6 +1426,13 @@ class _Handler(BaseHTTPRequestHandler):
         me = self._me_service(write=False)
         if me is not None:
             self._json(HTTPStatus.OK, me.state())
+
+    def _get_learned(self) -> None:
+        """What was learned from your marks, in words. It may repeat what you wrote, so it is said here
+        and never in the page's data (``atelier.me.learn``)."""
+        me = self._me_service(write=False)
+        if me is not None:
+            self._json(HTTPStatus.OK, me.learned_words())
 
     def _me_body(self, limit: int, deadline: float, ctype_want: str) -> bytes | None:
         """The request body (None after sending the error): the right content type, a length,

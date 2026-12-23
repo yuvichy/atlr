@@ -4,7 +4,8 @@ the link to the real form, the AI-use policy and the overlaps that the folder's 
 lists for this program.
 
 Kits are Markdown files written while preparing applications. They share these headings:
-"At a glance", "Exactly what they ask", "What I need from you", "Submit steps" and sometimes
+"At a glance", "Exactly what they ask", "What I need from you" (or
+"Still to do"), "Submit steps" and sometimes
 "AI-use policy". A kit without them still shows its list items as questions.
 
 Nothing here drafts an answer: the page shows the questions, and the user writes every answer.
@@ -222,12 +223,13 @@ def load_kit(folder: Path, name: str) -> dict[str, Any]:
         raise KitError("not a kit name (one .md file in local/applications)")
     title, sections, top = _sections(_read(folder, name))
     asked = _find(sections, "exactly what they ask")
-    known = asked or _find(sections, "what i need") or _find(sections, "submit")
+    needed = _find(sections, "what i need") or _find(sections, "still to do")
+    known = asked or needed or _find(sections, "submit")
     return {
         "name": name,
         "title": title or name,
         "questions": _questions(asked if known else top),
-        "needed": _needed(_find(sections, "what i need")),
+        "needed": _needed(needed),
         "form_url": _first_url(_find(sections, "submit steps"))
         or _first_url([ln for ln in _find(sections, "at a glance") if "link:" in ln.lower()]),
         "policy": [plain(ln) for ln in _find(sections, "ai-use policy") if ln.strip()][:MAX_ITEMS],

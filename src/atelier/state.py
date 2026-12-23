@@ -9,7 +9,7 @@ import tempfile
 from collections import Counter
 from collections.abc import Iterable
 from dataclasses import fields, is_dataclass, replace
-from datetime import date
+from datetime import date, datetime
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -32,6 +32,7 @@ from atelier.models import (
     Opportunity,
     OppType,
     Quote,
+    Round,
     Status,
     canonical_url,
     make_opportunity,
@@ -446,6 +447,15 @@ def contacts_from_json(raw: object) -> Contacts | None:
     )
 
 
+def _round(value: object) -> Round:
+    if not isinstance(value, dict):
+        raise TypeError("a round is not an object")
+    at = _opt_text(value.get("at"), "at")
+    if at is not None:
+        datetime.fromisoformat(at)
+    return Round(date.fromisoformat(value["day"]), str(value.get("word", "")), at)
+
+
 def _opt_bool(value: object, what: str) -> bool | None:
     if value is not None and not isinstance(value, bool):
         raise TypeError(f"{what} is not a boolean")
@@ -484,6 +494,8 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
             value = _pairs(value, "link_status")
         elif f.name == "deadline_claims":
             value = tuple(_claim(c) for c in _list(value, "deadline_claims"))
+        elif f.name == "rounds":
+            value = tuple(_round(r) for r in _list(value, "rounds"))
         elif f.name in _OPT_TEXT_FIELDS:
             value = _opt_text(value, f.name)
         elif f.name == "contacts":

@@ -41,7 +41,7 @@ from dataclasses import asdict, dataclass, field, replace
 from datetime import date, datetime
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, TextIO
 
 import httpx
 
@@ -79,13 +79,21 @@ from atelier.enrich.thin import load_cache as load_thin
 from atelier.enrich.thin import save_cache as save_thin
 from atelier.export import EXPORT_FOLDER, FORMS, export, saved_marks
 from atelier.fields import load_fields
+from atelier.fit import load_fit
 from atelier.gcal_plan import build_plan, read_ledger, record_applied
 from atelier.inbox import Inbox
 from atelier.install import InstallConfig, Launchctl, install, uninstall
 from atelier.links import make_link_client
 from atelier.me.areas import FILE_NAME
 from atelier.me.evidence import select_people, stale_ids
-from atelier.me.service import DEFAULT_CALIBRATE, DEFAULT_WORKERS, MeError, RunnerFor
+from atelier.me.ratings import Busy, keep_damaged
+from atelier.me.service import (
+    DAY_LIMIT,
+    DEFAULT_CALIBRATE,
+    DEFAULT_WORKERS,
+    MeError,
+    RunnerFor,
+)
 from atelier.me.suggest import SuggestError
 from atelier.me.wiring import build_service
 from atelier.meaning_search import MeaningSearch
@@ -123,6 +131,7 @@ from atelier.pipeline import (
     run_profiles,
     unreadable_report,
 )
+from atelier.program_facts import facts_schema
 from atelier.reach_import import GAZETTEER, Gazetteer, import_file
 from atelier.refresh_health import (
     REFRESH_FILE,
@@ -140,6 +149,7 @@ from atelier.server import (
     feed_text,
     load_items,
     make_server,
+    readable_state,
 )
 from atelier.smart_filters import EXPAND_TIMEOUT, SmartFilters
 from atelier.state import atomic_write_bytes, load_dismissed, load_state, save_dismissed, save_state
@@ -151,6 +161,7 @@ from atelier.web_fallback import WEB_TIMEOUT, WEB_TOOLS
 _ID = re.compile(r"[0-9a-f]{16}")
 # Commands that go on with the built-in models when local/models.toml is broken.
 KEEP_RUNNING = ("run", "serve")
+REFRESH_PROGRAMS = DAY_LIMIT  # programs the refreshes of one day ask about; the rest wait
 
 
 # ---- real implementations of the hooks ----------------------------------------------------
@@ -390,6 +401,54 @@ def _run_counts(paths: Paths, tracker: RunTracker, today: date) -> None:
     tracker.needs_human = len(load_queue(paths.needs_human, allowed))
 
 
+def _rate_new_programs(args: argparse.Namespace, hooks: Hooks) -> None:
+    """The refresh's last step while ``[worth] on = true`` (the choice made on the page stays in
+    that browser, so it is not known here): the rating and the facts of the programs that are new
+    or changed, in the call that rates them (``atlr me rate``), at most ``REFRESH_PROGRAMS`` a day.
+    It runs after the refresh let go of the run lock, which each save takes for itself. A failure
+    costs nothing: such a program stays shown, and the next refresh asks again."""
+    paths = _paths(args)
+    try:
+        wanted = not args.no_ai and paths.fit.exists() and load_fit(paths.fit).worth.on
+    except (OSError, ValueError):  # the run's failed step "Fit tiers" already
+        return
+    if not wanted:
+        return
+    print("step: rate new programs", flush=True)
+    service = build_service(paths, _me_runner_for(args, hooks), models=args.models)
+    try:
+        text = service.rate_now(
+            new_programs=True,
+            limit=REFRESH_PROGRAMS,
+            log=lambda line: print(line, flush=True),
+        )
+    except (Busy, MeError, ValueError, OSError) as exc:
+        text = f"not rated: {exc}"
+    print(f"new programs: {text}")
+
+
+def _learn_order(args: argparse.Namespace, hooks: Hooks) -> None:
+    """After the ratings, while ``[learn] on = true``: the order of labs of equal fit from your
+    marks (``atelier.me.learn``), one model call a day at most. A failure costs nothing: the order
+    stays as it is."""
+    paths = _paths(args)
+    try:
+        wanted = not args.no_ai and paths.fit.exists() and load_fit(paths.fit).learn.on
+    except (OSError, ValueError):  # the run's failed step "Fit tiers" already
+        return
+    if not wanted:
+        return
+    print("step: learn from your marks", flush=True)
+    service = build_service(paths, _me_runner_for(args, hooks), models=args.models)
+    try:
+        text = service.learn_now(paths.site / "data.json", readable_state(paths.tracking))
+    except (Busy, MeError, ValueError, OSError) as exc:
+        text = f"nothing learned: {exc}"
+    except Exception as exc:  # noqa: BLE001 - this last step must not fail the refresh
+        text = f"nothing learned: {type(exc).__name__}"
+    print(f"your marks: {text}")
+
+
 def cmd_run(args: argparse.Namespace, hooks: Hooks) -> int:
     paths = _paths(args)
     if args.dry_run:
@@ -401,12 +460,17 @@ def cmd_run(args: argparse.Namespace, hooks: Hooks) -> int:
             with tracked_run(health, _now, hooks.notify) as tracker:
                 env = _env(args, hooks)
                 log = env.log
+                tracker.problems = env.problems
 
                 def logged(step: str) -> None:
                     tracker.set_step(step)
                     log(step)
 
                 env.log = logged
+                damaged = keep_damaged(paths.me / "ratings.json", _now())
+                if damaged:  # never written over; nothing is rated on top of what is missing
+                    print(damaged)
+                    env.setup_warnings.append(damaged)
                 try:
                     light = args.light
                     if args.if_due and not light:
@@ -429,25 +493,39 @@ def cmd_run(args: argparse.Namespace, hooks: Hooks) -> int:
     except ValueError as exc:
         return _err(str(exc))
     print(f"site written: {index}")
+    if not damaged:
+        _rate_new_programs(args, hooks)
+    _learn_order(args, hooks)
     paths = _paths(args)
     feed = health_line(paths.needs_human, registry_urls(paths.sources, contacts=paths.contacts))
     if feed:
         print(f"feed health: {feed}")
     if not args.no_open:
         _open_site(index, args.port, hooks)
-    return 0
+    # last, when everything else is saved: a wrong entry is never quiet
+    for problem in env.problems:
+        _err(_red(f"problem: {problem.line()}", sys.stderr))
+    return 1 if env.problems else 0
+
+
+def _red(text: str, stream: TextIO) -> str:
+    """``text`` in red on a terminal, plain in a log or a pipe."""
+    return f"\033[31m{text}\033[0m" if stream.isatty() else text
 
 
 def cmd_health(args: argparse.Namespace, hooks: Hooks) -> int:
-    """Print the refresh health line; ``--notify`` also sends the macOS notification when the
-    last refresh failed or is stale (once per problem). Exit 1 when it is not healthy."""
+    """Print what the last refresh could not use (first, in red), then the refresh health line;
+    ``--notify`` also sends the macOS notification when the last refresh failed, is stale or left
+    something out (once per problem). Exit 1 when it is not healthy."""
     path = _refresh_path(_paths(args))
     now = _now()
     summary = summarize(path, now)
+    for line in summary["problems"]:
+        print(_red(f"problem: {line}", sys.stdout))
     print(summary["text"])
     if args.notify:
         notify_once(path, now, hooks.notify)
-    return 1 if summary["state"] in ("failed", "stale") else 0
+    return 1 if summary["problems"] or summary["state"] in ("failed", "stale") else 0
 
 
 def cmd_profile(args: argparse.Namespace, hooks: Hooks) -> int:
@@ -860,8 +938,30 @@ def cmd_me_rate(args: argparse.Namespace, hooks: Hooks) -> int:
             limit=args.limit,
             log=lambda line: print(line, flush=True),
         )
-    except (MeError, ValueError, OSError) as exc:
+    except (Busy, MeError, ValueError, OSError) as exc:
         return _err(str(exc))
+    print(text)
+    return 0
+
+
+def cmd_me_facts(args: argparse.Namespace, hooks: Hooks) -> int:
+    """``atlr me facts FILE...``: load judged facts for the programs that exist now;
+    ``--schema`` prints what a judge must return for a program, with your interests' names."""
+    paths = _paths(args)
+    try:
+        if args.schema:
+            found = load_fit(paths.fit).interests if paths.fit.exists() else ()
+            schema = facts_schema({i.label: i.terms for i in found})
+            print(json.dumps(schema, indent=2, ensure_ascii=False))
+            return 0
+        if not args.files:
+            return _err("me facts: name a file of judged facts, or use --schema")
+        service = build_service(paths, _me_runner_for(args, hooks), models=args.models)
+        text = service.import_facts(
+            [Path(f) for f in args.files], lambda line: print(line, flush=True)
+        )
+    except (Busy, MeError, ValueError, OSError) as exc:
+        return _err(f"me facts: {exc}")
     print(text)
     return 0
 
@@ -886,7 +986,7 @@ def cmd_me_evidence(args: argparse.Namespace, hooks: Hooks) -> int:
             only=only,
             log=lambda line: print(line, flush=True),
         )
-    except (MeError, ValueError, OSError) as exc:
+    except (Busy, MeError, ValueError, OSError) as exc:
         return _err(str(exc))
     print(text)
     return 0
@@ -1422,6 +1522,15 @@ def build_parser() -> argparse.ArgumentParser:
     me_rate.add_argument("--limit", type=int, help="rate at most this many this run")
     me_rate.add_argument("--claude", help="absolute path of the claude CLI")
     me_rate.set_defaults(func=cmd_me_rate, model_steps={})
+
+    me_facts = me_sub.add_parser(
+        "facts", help="load a file of judged facts about the programs that exist now"
+    )
+    me_facts.add_argument("files", nargs="*", metavar="FILE", help="JSON, as --schema describes")
+    me_facts.add_argument(
+        "--schema", action="store_true", help="print the JSON Schema of one program's facts"
+    )
+    me_facts.set_defaults(func=cmd_me_facts, no_ai=True, model_steps={})
 
     me_thin = me_sub.add_parser(
         "thin", help="find what people with no profile summary work on (OpenAlex, home pages)"

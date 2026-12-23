@@ -7,20 +7,30 @@ source ``SOURCE_NAME``, plus the catalogue fields (category, first_year, verifie
 notes and statuses survive any edit to the entry; merged copies found elsewhere (a listing, the
 AISafety.com feed) take the catalogue's id (``normalize._ORIGIN_PREFERENCE``).
 
-Loading is strict: an invalid entry raises ``ValueError`` naming it, and the pipeline records
-the catalogue as a failed source (its items from the last run are then carried over).
+Loading is strict about each value and lenient about the rest: a wrong value leaves out only the
+entry (or the setting) that holds it and is named in ``Catalogue.problems``, which ends the run
+with an error and stands first in ``atlr health`` and on the Status page. A file that is no TOML
+at all is a problem too; the last one that was (``last_good``) is then read in its place.
 """
 
 import re
 import tomllib
 from collections.abc import Mapping
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from atelier.models import DeadlineKind, Opportunity, OppType, make_id, make_opportunity
+from atelier.models import (
+    DeadlineKind,
+    Opportunity,
+    OppType,
+    Round,
+    make_id,
+    make_opportunity,
+    round_to_show,
+)
 
 SOURCE_NAME = "Opportunity catalogue"
 CATEGORIES = ("ai_safety", "industry", "fellowship", "competition", "travel", "ai_tools", "other")
@@ -107,6 +117,19 @@ class Entry:
     opp_type: str | None = None
     apply_url: str | None = None
     apply_source: str | None = None
+    rounds: tuple[Round, ...] = ()
+
+
+@dataclass(frozen=True)
+class Problem:
+    """Something in the file that could not be used: ``id`` is the entry's id (or the setting, or
+    the file's name), ``reason`` what is wrong with it."""
+
+    id: str
+    reason: str
+
+    def line(self) -> str:
+        return f"{self.id}: {self.reason}"
 
 
 @dataclass(frozen=True)
@@ -117,6 +140,7 @@ class Catalogue:
     aisafety_feed: bool = False
     talks_feed: bool = False
     campus_feed: bool = False
+    problems: tuple[Problem, ...] = ()
 
 
 def entry_id(slug: str) -> str:
@@ -160,26 +184,69 @@ def _strings(raw: dict[str, Any], key: str, label: str) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _is_day(value: object) -> bool:
+    """A date with no time of day (a TOML date-time is a ``date`` to Python too)."""
+    return isinstance(value, date) and not isinstance(value, datetime)
+
+
 def _verified(raw: dict[str, Any], label: str) -> str:
     value = raw.get("verified")
-    if isinstance(value, date):
+    if isinstance(value, date) and _is_day(value):
         return value.isoformat()
     if value == UNVERIFIED:
         return UNVERIFIED
     raise ValueError(f'{label}: verified must be a date or "{UNVERIFIED}"')
 
 
-def _deadline(raw: dict[str, Any], label: str) -> tuple[date | None, DeadlineKind]:
+def _round(raw: object, label: str) -> Round:
+    """``[2027-01-21, "second"]``, or with a date-time that names its zone in the date's place."""
+    if (
+        not isinstance(raw, list)
+        or len(raw) != 2
+        or not isinstance(raw[1], str)
+        or not raw[1].strip()
+    ):
+        raise ValueError(f'{label}: each round must be a date and a word: [2027-01-21, "second"]')
+    when, word = raw[0], raw[1].strip()
+    if isinstance(when, datetime):
+        if when.tzinfo is None:
+            raise ValueError(
+                f"{label}: the time of a round needs its zone, such as 2027-01-21T23:59:00-12:00 "
+                "for 11:59 PM anywhere on Earth"
+            )
+        return Round(when.date(), word, when.isoformat())
+    if not isinstance(when, date):
+        raise ValueError(f"{label}: a round must close on a date (YYYY-MM-DD)")  # noqa: TRY004
+    return Round(when, word)
+
+
+def _rounds(raw: dict[str, Any], label: str) -> tuple[Round, ...]:
+    """The rounds in order of time; a ``deadline`` that is none of them is one more."""
+    value = raw.get("rounds", [])
+    if not isinstance(value, list):
+        raise ValueError(f"{label}: rounds must be a list")  # noqa: TRY004
+    found = [_round(r, label) for r in value]
+    day = raw.get("deadline")
+    if found and isinstance(day, date) and _is_day(day) and day not in {r.day for r in found}:
+        found.append(Round(day))
+    return tuple(sorted(found, key=lambda r: (r.day, r.at or "")))
+
+
+def _deadline(
+    raw: dict[str, Any], label: str, rounds: tuple[Round, ...]
+) -> tuple[date | None, DeadlineKind]:
     value, kind = raw.get("deadline"), raw.get("deadline_kind")
+    if value is None and rounds:
+        value = rounds[0].day
     if value is None:
         if kind is not None:
             raise ValueError(f"{label}: deadline_kind needs a deadline")
         return None, DeadlineKind.NONE
-    if not isinstance(value, date):
-        raise ValueError(f"{label}: deadline must be a date (YYYY-MM-DD)")  # noqa: TRY004
-    if kind not in DEADLINE_KINDS:
+    if not isinstance(value, date) or not _is_day(value):
+        raise ValueError(f"{label}: deadline must be a date (YYYY-MM-DD)")
+    if not isinstance(kind, str) or kind not in DEADLINE_KINDS:
         raise ValueError(f"{label}: deadline_kind must be one of {', '.join(DEADLINE_KINDS)}")
-    return value, DEADLINE_KINDS[str(kind)]
+    return value, DEADLINE_KINDS[kind]
 
 
 def _apply_source(raw: dict[str, Any], label: str) -> str | None:
@@ -201,7 +268,8 @@ def _entry(raw: object, n: int, types: tuple[OppTypeDef, ...] = DEFAULT_OPP_TYPE
         raise ValueError(f"{label}: id must be a lower-case slug (a-z, 0-9, hyphens)")
     label = f"{label} ({slug})"
     allow_http = _flag(raw, "allow_http", label) or False
-    deadline, deadline_kind = _deadline(raw, label)
+    rounds = _rounds(raw, label)
+    deadline, deadline_kind = _deadline(raw, label, rounds)
     cadence = raw.get("cadence")
     if cadence is not None and (not isinstance(cadence, str) or not cadence.strip()):
         raise ValueError(f"{label}: cadence must be a non-empty string")
@@ -241,88 +309,154 @@ def _entry(raw: object, n: int, types: tuple[OppTypeDef, ...] = DEFAULT_OPP_TYPE
             _url(raw["apply_url"], label, "apply_url", allow_http) if "apply_url" in raw else None
         ),
         apply_source=_apply_source(raw, label),
+        rounds=rounds,
     )
 
 
-def _opp_types(raw: object) -> tuple[OppTypeDef, ...]:
+def _opp_type(slug: str, spec: object) -> OppTypeDef:
+    if not isinstance(spec, dict):
+        raise ValueError("needs a table")  # noqa: TRY004
+    label, keywords = spec.get("label"), spec.get("keywords", [])
+    if not isinstance(label, str) or not label.strip():
+        raise ValueError("label is required")
+    if not isinstance(keywords, list) or not all(isinstance(k, str) for k in keywords):
+        raise ValueError("keywords must be a list of strings")
+    return OppTypeDef(slug, label.strip(), tuple(k.lower() for k in keywords))
+
+
+def _opp_types(raw: object, problems: list[Problem]) -> tuple[OppTypeDef, ...]:
+    """The configured types. A type that cannot be used keeps its slug, with its default label and
+    keywords, so that the entries of that type still load."""
     if raw is None:
         return DEFAULT_OPP_TYPES
     if not isinstance(raw, dict):
-        raise ValueError("opp_types must be a table of [opp_types.<slug>] tables")  # noqa: TRY004
+        problems.append(Problem("opp_types", "must be a table of [opp_types.<slug>] tables"))
+        return DEFAULT_OPP_TYPES
+    defaults = {t.slug: t for t in DEFAULT_OPP_TYPES}
     out: list[OppTypeDef] = []
     for slug, spec in raw.items():
-        what = f"opp_types.{slug}"
-        if not _TYPE_SLUG.fullmatch(slug) or not isinstance(spec, dict):
-            raise ValueError(f"{what}: needs a snake_case slug and a table")
-        label, keywords = spec.get("label"), spec.get("keywords", [])
-        if not isinstance(label, str) or not label.strip():
-            raise ValueError(f"{what}: label is required")
-        if not isinstance(keywords, list) or not all(isinstance(k, str) for k in keywords):
-            raise ValueError(f"{what}: keywords must be a list of strings")
-        out.append(OppTypeDef(slug, label.strip(), tuple(k.lower() for k in keywords)))
+        if not _TYPE_SLUG.fullmatch(slug):
+            problems.append(Problem(f"opp_types.{slug}", "needs a snake_case slug"))
+            continue
+        try:
+            out.append(_opp_type(slug, spec))
+        except ValueError as exc:
+            problems.append(Problem(f"opp_types.{slug}", str(exc)))
+            plain = OppTypeDef(slug, slug.replace("_", " ").capitalize(), ())
+            out.append(defaults.get(slug, plain))
     return tuple(out)
 
 
-def _feeds(raw: object) -> tuple[bool, bool, bool]:
+def _feeds(raw: object, problems: list[Problem]) -> tuple[bool, bool, bool]:
     """``[feeds] aisafety = true`` switches on the AISafety.com collector,
     ``uchicago_events = true`` the talks from the UChicago events calendar and
-    ``campus_events = true`` the campus and club events (``collectors.campus_events``)."""
+    ``campus_events = true`` the campus and club events (``collectors.campus_events``). A feed
+    with a wrong value is read: switched off, a full run would drop what it found before."""
     if raw is None:
         return False, False, False
     if not isinstance(raw, dict):
-        raise ValueError("feeds must be a table")  # noqa: TRY004
+        problems.append(Problem("feeds", "must be a table"))
+        return True, True, True
     out: list[bool] = []
     for key in ("aisafety", "uchicago_events", "campus_events"):
-        if not isinstance(raw.get(key, False), bool):
-            raise ValueError(f"feeds: {key} must be true or false")  # noqa: TRY004
-        out.append(bool(raw.get(key, False)))
+        value = raw.get(key, False)
+        if not isinstance(value, bool):
+            problems.append(Problem(f"feeds.{key}", "must be true or false"))
+        out.append(value is not False)
     return out[0], out[1], out[2]
 
 
-def _page_check(raw: object) -> PageCheckConfig:
+def _page_check(raw: object, problems: list[Problem]) -> PageCheckConfig:
+    """``[page_check]``; a wrong value leaves that setting at its default."""
+    config = PageCheckConfig()
     if raw is None:
-        return PageCheckConfig()
+        return config
     if not isinstance(raw, dict):
-        raise ValueError("page_check must be a table")  # noqa: TRY004
-    default = PageCheckConfig()
-    enabled = raw.get("enabled", default.enabled)
-    if not isinstance(enabled, bool):
-        raise ValueError("page_check: enabled must be true or false")  # noqa: TRY004
-    numbers: dict[str, int] = {}
+        problems.append(Problem("page_check", "must be a table"))
+        return config
+    enabled = raw.get("enabled", config.enabled)
+    if isinstance(enabled, bool):
+        config = replace(config, enabled=enabled)
+    else:
+        problems.append(Problem("page_check.enabled", "must be true or false"))
     for key, low in (("budget", 0), ("interval_days", 1)):
-        value = raw.get(key, getattr(default, key))
+        value = raw.get(key, getattr(config, key))
         if isinstance(value, bool) or not isinstance(value, int) or value < low:
-            raise ValueError(f"page_check: {key} must be a whole number of at least {low}")
-        numbers[key] = value
-    return PageCheckConfig(enabled, numbers["budget"], numbers["interval_days"])
+            reason = f"must be a whole number of at least {low}"
+            problems.append(Problem(f"page_check.{key}", reason))
+        else:
+            config = replace(config, **{key: value})  # type: ignore[arg-type]
+    return config
 
 
-def load_catalogue(path: Path) -> Catalogue:
-    """Read and validate ``path``. Raises OSError (unreadable) or ValueError (invalid)."""
-    with path.open("rb") as fh:
-        try:
-            raw = tomllib.load(fh)
-        except tomllib.TOMLDecodeError as exc:
-            raise ValueError(f"{path.name}: {exc}") from exc
-    listed = raw.get("opportunity", [])
-    if not isinstance(listed, list):
-        raise ValueError("opportunity must be an array of tables ([[opportunity]])")  # noqa: TRY004
-    types = _opp_types(raw.get("opp_types"))
-    entries = tuple(_entry(e, n, types) for n, e in enumerate(listed, 1))
-    seen: set[str] = set()
+def _tables(path: Path) -> dict[str, Any]:
+    """The file as tables; ValueError when it is no TOML or its entries are no list."""
+    try:
+        raw = tomllib.loads(path.read_bytes().decode("utf-8"))
+    except ValueError as exc:  # TOMLDecodeError and UnicodeDecodeError
+        raise ValueError(f"{path.name}: not TOML: {exc}") from exc
+    if not isinstance(raw.get("opportunity", []), list):
+        raise ValueError(f"{path.name}: opportunity must be an array of tables")  # noqa: TRY004
+    return raw
+
+
+def _keep(path: Path, last_good: Path) -> None:
+    """A copy of a file that was read, for the day it cannot be."""
+    text = path.read_bytes()
+    if not last_good.exists() or last_good.read_bytes() != text:
+        last_good.parent.mkdir(parents=True, exist_ok=True)
+        tmp = last_good.with_name(f".{last_good.name}.tmp")
+        tmp.write_bytes(text)
+        tmp.replace(last_good)
+
+
+def _entries(
+    listed: list[object], types: tuple[OppTypeDef, ...], problems: list[Problem]
+) -> tuple[Entry, ...]:
+    """The entries that can be used; each of the others is one of ``problems``."""
+    out: dict[str, Entry] = {}
     names: dict[tuple[str, ...], str] = {}
-    for e in entries:
-        if e.id in seen:
-            raise ValueError(f"duplicate id {e.id!r} in {path.name}")
-        seen.add(e.id)
-        key = name_key(e.name)
-        if key in names:
-            raise ValueError(
-                f"duplicate program {e.id!r} in {path.name}: same name as {names[key]!r}"
-            )
-        names[key] = e.id
-    aisafety, talks, campus = _feeds(raw.get("feeds"))
-    return Catalogue(entries, _page_check(raw.get("page_check")), types, aisafety, talks, campus)
+    for n, raw in enumerate(listed, 1):
+        slug = raw.get("id") if isinstance(raw, dict) else None
+        named = isinstance(slug, str) and _SLUG.fullmatch(slug) is not None
+        at = str(slug) if named else f"opportunity {n}"
+        try:
+            entry = _entry(raw, n, types)
+        except ValueError as exc:
+            told = str(exc).removeprefix(f"opportunity {n}").removeprefix(f" ({at})")
+            problems.append(Problem(at, told.removeprefix(": ")))
+            continue
+        key = name_key(entry.name)
+        if entry.id in out:
+            problems.append(Problem(at, "duplicate id: the first entry with it is used"))
+        elif key in names:
+            problems.append(Problem(at, f"duplicate program: same name as {names[key]!r}"))
+        else:
+            out[entry.id], names[key] = entry, entry.id
+    return tuple(out.values())
+
+
+def load_catalogue(path: Path, *, last_good: Path | None = None) -> Catalogue:
+    """Read ``path``. What is wrong inside it is in ``problems``. A file that cannot be read at all
+    is ``last_good`` read instead (a copy kept of every file that could be) and one problem;
+    without such a copy it raises OSError or ValueError."""
+    problems: list[Problem] = []
+    try:
+        raw = _tables(path)
+    except (OSError, ValueError) as exc:
+        if last_good is None or not last_good.exists():
+            raise
+        raw = _tables(last_good)
+        told = str(exc).removeprefix(f"{path.name}: ")
+        problems.append(Problem(path.name, f"{told}; the last good catalogue is used"))
+    else:
+        if last_good is not None:
+            _keep(path, last_good)
+    types = _opp_types(raw.get("opp_types"), problems)
+    entries = _entries(raw.get("opportunity", []), types, problems)
+    aisafety, talks, campus = _feeds(raw.get("feeds"), problems)
+    check = _page_check(raw.get("page_check"), problems)
+    return Catalogue(entries, check, types, aisafety, talks, campus, tuple(problems))
 
 
 def name_key(name: str) -> tuple[str, ...]:
@@ -342,7 +476,8 @@ def catalogue_items(
 ) -> list[Opportunity]:
     """One item per entry. ``changed`` maps official URLs the page check saw change to the
     day it saw it; an entry is marked ``page_changed`` when that day is after its
-    ``verified`` date (re-verifying the entry and moving the date clears the mark)."""
+    ``verified`` date (re-verifying the entry and moving the date clears the mark). A program with
+    several rounds has the date of the next one still open on ``today``, or of the last."""
     seen_changed = changed or {}
     items: list[Opportunity] = []
     for e in catalogue.entries:
@@ -352,7 +487,7 @@ def catalogue_items(
             today=today,
             id=entry_id(e.id),
             source_urls=(e.url, *e.also_urls),
-            deadline=e.deadline,
+            deadline=round_to_show(e.rounds, today).day if e.rounds else e.deadline,
             deadline_kind=e.deadline_kind,
             fields=e.fields,
             paid=e.paid,
@@ -374,6 +509,7 @@ def catalogue_items(
                 opp_type=e.opp_type,
                 apply_url=e.apply_url,
                 apply_source=e.apply_source,
+                rounds=e.rounds,
             )
         )
     return items
@@ -403,6 +539,7 @@ def refresh_entry(item: Opportunity, again: Opportunity) -> Opportunity:
         opp_type=again.opp_type,
         apply_url=again.apply_url,
         apply_source=again.apply_source,
+        rounds=again.rounds,
     )
 
 

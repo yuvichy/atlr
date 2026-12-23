@@ -33,6 +33,7 @@ import json
 import re
 import tomllib
 import unicodedata
+from collections import Counter
 from collections.abc import Callable, Collection, Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import date
@@ -689,6 +690,65 @@ def collect_faculty(
         cards.extend(found)
         coverage.append(row)
     return [_record(g, today) for g in _groups(cards)], coverage + extra
+
+
+def _words(item: Opportunity) -> set[str]:
+    words = {w for f in (*item.fields, *item.departments) for w in f.casefold().split()}
+    return words - _GENERIC_FIELD_WORDS
+
+
+def _joins(person: Opportunity, new: Opportunity) -> bool:
+    """Whether two records of one name are one person, as a full sweep has it: a person known only
+    from publications (``link_publications``), profile links on one host, or directories whose
+    fields overlap (``_same_person``)."""
+    if not person.in_directory:
+        return True
+    if (
+        person.contact_url
+        and new.contact_url
+        and _site(person.contact_url) == _site(new.contact_url)
+    ):
+        return True
+    return bool(_words(person) & _words(new))
+
+
+def join_people(
+    known: list[Opportunity], found: list[Opportunity]
+) -> tuple[list[Opportunity], list[Opportunity]]:
+    """The people of a directory read between two full sweeps: (``known``, where whoever was there
+    already has the new directory added and keeps the rest, the people nobody had). They are matched
+    by their profile link, else by a name that one record on either side has (``_joins``)."""
+    out = list(known)
+    by_link: dict[str, int] = {}
+    by_name: dict[str, list[int]] = {}
+    for n, person in enumerate(out):
+        if person.type is OppType.LAB:
+            if person.contact_url:
+                by_link.setdefault(canonical_url(person.contact_url), n)
+            by_name.setdefault(normalized_name(person.title), []).append(n)
+    names = Counter(normalized_name(f.title) for f in found)
+    new: list[Opportunity] = []
+    for f in found:
+        key = normalized_name(f.title)
+        at = by_link.get(canonical_url(f.contact_url)) if f.contact_url else None
+        same = by_name.get(key, [])
+        if at is None and _usable(key) and len(same) == names[key] == 1 and _joins(out[same[0]], f):
+            at = same[0]
+        if at is None:
+            new.append(f)
+            continue
+        person = out[at]
+        out[at] = replace(
+            person,
+            in_directory=True,
+            origin=person.origin if person.in_directory else f.origin,
+            contact_url=person.contact_url or f.contact_url,
+            departments=_union([*person.departments, *f.departments]),
+            fields=_union([*person.fields, *f.fields]),
+            sources=_union([*person.sources, *f.sources]),
+            source_urls=_union([*person.source_urls, *f.source_urls]),
+        )
+    return out, new
 
 
 def _note(source: Source, reason: str) -> str:

@@ -46,6 +46,7 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import replace
 from datetime import date
+from functools import lru_cache
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from atelier.catalogue import SOURCE_NAME
@@ -126,10 +127,20 @@ SAME_NAME_DAYS = 60
 _YEAR = re.compile(r"(?:19|20)\d\d")
 
 
-def name_tokens(text: str) -> set[str]:
+# Every catalogue entry is compared with every program found (millions of pairs): what a name or a link says
+# is worked out once. The callers get a set of their own.
+_KEPT = 50_000
+
+
+@lru_cache(maxsize=_KEPT)
+def _name_tokens(text: str) -> frozenset[str]:
     folded = unicodedata.normalize("NFKD", text)
     plain = "".join(c for c in folded if not unicodedata.combining(c)).casefold()
-    return {w for w in re.findall(r"[a-z0-9]+", plain) if w not in STOP_WORDS}
+    return frozenset(w for w in re.findall(r"[a-z0-9]+", plain) if w not in STOP_WORDS)
+
+
+def name_tokens(text: str) -> set[str]:
+    return set(_name_tokens(text))
 
 
 _SEASON_YEAR = re.compile(
@@ -138,26 +149,41 @@ _SEASON_YEAR = re.compile(
 CYCLE_WORDS = frozenset(["cohort"])
 
 
+@lru_cache(maxsize=_KEPT)
+def _base_tokens(text: str) -> frozenset[str]:
+    plain = _SEASON_YEAR.sub(" ", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text))
+    return frozenset(
+        w
+        for w in _name_tokens(plain)
+        if w not in MONTHS and w not in CYCLE_WORDS and not _YEAR.fullmatch(w)
+    )
+
+
 def base_tokens(text: str) -> set[str]:
     """``name_tokens`` without words in brackets, month names, a season right before a year,
     "cohort" or years: the program's name across its cycles and cohorts."""
-    plain = _SEASON_YEAR.sub(" ", re.sub(r"\([^)]*\)|\[[^\]]*\]", " ", text))
-    return {
-        w
-        for w in name_tokens(plain)
-        if w not in MONTHS and w not in CYCLE_WORDS and not _YEAR.fullmatch(w)
-    }
+    return set(_base_tokens(text))
+
+
+@lru_cache(maxsize=_KEPT)
+def _hosts_of(urls: tuple[str, ...]) -> frozenset[str]:
+    hosts = {(urlsplit(u).hostname or "").lower().removeprefix("www.") for u in urls}
+    return frozenset(h for h in hosts if h and h not in SHARED_HOSTS and not _shared_suffix(h))
 
 
 def _hosts(item: Opportunity) -> set[str]:
-    hosts = {(urlsplit(u).hostname or "").lower().removeprefix("www.") for u in item.source_urls}
-    return {h for h in hosts if h and h not in SHARED_HOSTS and not _shared_suffix(h)}
+    return set(_hosts_of(tuple(item.source_urls)))
 
 
-def ats_hosts(item: Opportunity) -> set[str]:
+@lru_cache(maxsize=_KEPT)
+def _ats_hosts(urls: tuple[str, ...]) -> frozenset[str]:
+    hosts = {(urlsplit(u).hostname or "").lower() for u in urls}
+    return frozenset(h for h in hosts if any(h == s or h.endswith(f".{s}") for s in ATS_HOSTS))
+
+
+def ats_hosts(item: Opportunity) -> frozenset[str]:
     """The applicant-tracking hosts (``ATS_HOSTS``) among the item's pages."""
-    hosts = {(urlsplit(u).hostname or "").lower() for u in item.source_urls}
-    return {h for h in hosts if any(h == s or h.endswith(f".{s}") for s in ATS_HOSTS)}
+    return _ats_hosts(tuple(item.source_urls))
 
 
 # Query keys an applicant-tracking link adds to say where the click came from (Workday's
@@ -173,13 +199,10 @@ _ATS_HOST_ALIASES = {"boards.greenhouse.io": "job-boards.greenhouse.io"}
 _ATS_FORM = re.compile(r"(?:/apply|/application|/applications)+$", re.IGNORECASE)
 
 
-def ats_postings(item: Opportunity) -> set[str]:
-    """The item's applicant-tracking postings (``ATS_HOSTS``), each as host, path and the
-    meaningful query: "acme.rippling-ats.com/job/123" for ".../job/123/apply?src=li", so URL
-    variants of one posting match and postings with other ids do not. A Greenhouse ``gh_jid``
-    that repeats the id the path ends with says nothing more and is dropped."""
+@lru_cache(maxsize=_KEPT)
+def _ats_postings(urls: tuple[str, ...]) -> frozenset[str]:
     out: set[str] = set()
-    for url in item.source_urls:
+    for url in urls:
         parts = urlsplit(url.strip())
         host = (parts.hostname or "").lower().removeprefix("www.")
         if not any(host == s or host.endswith(f".{s}") for s in ATS_HOSTS):
@@ -193,7 +216,15 @@ def ats_postings(item: Opportunity) -> set[str]:
             if not _ATS_REFERRAL.match(k) and not (k.lower() == "gh_jid" and v == last)
         )
         out.add(host + path + (f"?{urlencode(query)}" if query else ""))
-    return out
+    return frozenset(out)
+
+
+def ats_postings(item: Opportunity) -> frozenset[str]:
+    """The item's applicant-tracking postings (``ATS_HOSTS``), each as host, path and the
+    meaningful query: "acme.rippling-ats.com/job/123" for ".../job/123/apply?src=li", so URL
+    variants of one posting match and postings with other ids do not. A Greenhouse ``gh_jid``
+    that repeats the id the path ends with says nothing more and is dropped."""
+    return _ats_postings(tuple(item.source_urls))
 
 
 def _shared_suffix(host: str) -> bool:

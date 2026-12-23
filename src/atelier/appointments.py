@@ -13,7 +13,7 @@ Values (``STATUSES``), decided from data only, first match wins:
   the user's tracking (``faculty_check`` "affiliation", "tracked" or "kept");
 * "elsewhere": the profile summary names another institution as the primary academic home
   ("his main academic home is Example State University"), or every directory the person
-  is on is an outside one (``FacultyStatus.outside_directories``, e.g. TTIC-only). The place
+  is on is an outside one (``FacultyStatus.outside_directories``). The place
   counts only when it matches ``FacultyStatus.other_institutions``: a UChicago unit ("the
   Department of Ecology and Evolution", "Chicago Booth", "Pritzker School of Molecular
   Engineering") or an unknown name never makes anyone "elsewhere";

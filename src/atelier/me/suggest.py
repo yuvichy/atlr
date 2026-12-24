@@ -183,7 +183,7 @@ def suggest(
     if not materials:
         raise SuggestError("Upload a resume or a writing sample first")
     try:
-        output = runner(build_prompt(materials, fit))
+        output = runner(build_prompt(materials, fit), step="interests from materials")
     except RunnerError as exc:
         raise SuggestError(f"the AI step failed: {exc}") from None
     profile, items = parse_suggestions(output, materials, fit)

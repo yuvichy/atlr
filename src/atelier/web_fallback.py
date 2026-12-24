@@ -4,8 +4,8 @@ Some official pages refuse atlr's polite fetcher (a 403, a bot check, robots.txt
 read, a JavaScript wall). For those, ``atelier confirm`` makes ONE separate, web-enabled model
 call per item (``make_fallback``):
 
-* the local ``claude`` CLI with only ``WebFetch``, approved for the host of the item's page and
-  nothing else (``WebFetch(domain:<host>)``; no ``WebSearch``), no file or shell tools, no MCP servers, ``--restricted`` settings, an
+* the local ``claude`` CLI with only ``WebFetch``, approved for the host of the item's page (the CLI
+  itself also allows a built-in set of documentation sites; docs/security.md) and nothing else (``WebFetch(domain:<host>)``; no ``WebSearch``), no file, shell or MCP tools, ``--restricted`` settings, an
   empty temporary working directory and a minimal environment (``discovery.default_runner``);
 * a prompt holding only public facts: the program's name and organisation, the URL, today's
   date and the reader's public standing ("a current first-year undergraduate at a US
@@ -26,14 +26,14 @@ they may time the date the item shows or note a different one, and change nothin
 import contextlib
 import json
 import tomllib
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
 from atelier.assess import first_year_from
-from atelier.collectors.discovery import INBOX_SCHEME, RunnerError
+from atelier.collectors.discovery import INBOX_SCHEME, Runner, RunnerError, plain_host
 from atelier.confirm import (
     MAX_URL,
     NOT_NAMED,
@@ -46,10 +46,9 @@ from atelier.confirm import (
     validate_ai,
 )
 from atelier.deadline_time import DeadlineTime, read_deadline_time
-from atelier.models import Opportunity, PageReading
+from atelier.models import Opportunity, PageReading, from_mail
 from atelier.netguard import public_url
 
-WEB_TOOLS = ("WebFetch",)  # no WebSearch: each call may fetch from the item's own host only
 WEB_TIMEOUT = 240.0  # seconds for one web-enabled call (it may fetch several pages)
 WEB_PROVENANCE = "web-fetch (Claude)"
 RESEARCH_PROVENANCE = "deep research"
@@ -95,7 +94,7 @@ def may_send(item: Opportunity, url: str) -> bool:
     """Whether ``item`` may go to the web-enabled call: never an item found in the user's mail
     (a listserv source or an ``inbox:`` page) or one with no page of its own, and only a public
     https page."""
-    if any(s.startswith(("listserv", "inbox")) for s in item.sources):
+    if from_mail(item):
         return False
     if not item.source_urls or any(u.startswith(INBOX_SCHEME) for u in item.source_urls):
         return False
@@ -179,18 +178,20 @@ def reading_from_answer(
     )
 
 
-def make_fallback(runner: Callable[..., str], today: date) -> Fallback:
+def make_fallback(runner: Runner, today: date) -> Fallback:
     """The fallback ``confirm_pages`` calls for an item none of whose pages atlr could read.
-    ``runner`` takes the prompt and ``allowed``, the permission rules of the call: WebFetch for
+    The step has WebFetch (no WebSearch) for the ``host`` it names,
     the host of the item's page only (the CLI puts the account's email in the model's context,
-    so the call must not be able to send requests anywhere else)."""
+    so the call must not be able to send requests just anywhere)."""
 
     def read(item: Opportunity, url: str) -> PageReading | None:
         if not may_send(item, url):
             return None
         host = (urlsplit(url).hostname or "").lower()
+        if not plain_host(host):
+            return None
         try:
-            text = runner(web_prompt(item, url, today), allowed=(f"WebFetch(domain:{host})",))
+            text = runner(web_prompt(item, url, today), step="refused program page", host=host)
         except RunnerError:
             return None
         answer = _object(text)

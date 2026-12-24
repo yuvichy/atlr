@@ -532,7 +532,7 @@ def learn_order(
     if not _replace(store, path, on_disk, asked_for):
         return Learned("another refresh asked meanwhile")
     try:
-        order, said = parse_answer(runner(prompt), lists, shown)
+        order, said = parse_answer(runner(prompt, step="learned order"), lists, shown)
     except (RunnerError, BadAnswer) as exc:
         return Learned(f"nothing changed: {exc}")
 

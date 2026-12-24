@@ -49,7 +49,7 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Literal
 
-from atelier.collectors.discovery import Runner, RunnerError, _untrusted_block
+from atelier.collectors.discovery import Runner, RunnerError, Step, _untrusted_block
 from atelier.search_index import normalize
 from atelier.state import atomic_write_json, back_up_corrupt
 
@@ -422,7 +422,7 @@ class SmartFilters:
         finally:
             self._busy.release()
 
-    def _call(self, prompt: str, lane: _Lane) -> str:
+    def _call(self, prompt: str, lane: _Lane, step: Step) -> str:
         """One guarded, rate-limited runner call (the caller holds ``_busy``). Raises
         ``Unavailable`` (with the note to show) when the runner is off or failed, and
         ``RateLimited``."""
@@ -432,27 +432,27 @@ class SmartFilters:
             raise Unavailable(f"AI expansion unavailable: {lane.guard.reason}")
         self._take_rate_slot()
         try:
-            return lane.guard(prompt)
+            return lane.guard(prompt, step=step)
         except RunnerError as exc:
             if not lane.guard.available:
                 lane.since = self._clock()
             raise Unavailable(f"AI expansion failed: {exc}") from exc
 
     def run_prompt(self, prompt: str) -> str:
-        """Another feature's runner call through the same bounds (one at a time, the rate
+        """Search by meaning's runner call through the same bounds (one at a time, the rate
         window, the failure guard). Raises ``Unavailable``, ``Busy`` or ``RateLimited``."""
         if self._quick.runner is None:
             raise Unavailable("AI expansion is off")
         if not self._busy.acquire(blocking=False):
             raise Busy("another expansion is running; try again in a moment")
         try:
-            return self._call(prompt, self._quick)
+            return self._call(prompt, self._quick, "search by meaning")
         finally:
             self._busy.release()
 
     def _ask(self, interest: str) -> Expansion:
         try:
-            text = self._call(expand_prompt(interest), self._lane)
+            text = self._call(expand_prompt(interest), self._lane, "smart filter")
         except Unavailable as exc:
             return self._fallback(interest, str(exc))
         raw = parse_terms(text)

@@ -712,7 +712,7 @@ def ask_ai(runner: Runner, title: str, page: str, today: date) -> AiReading | No
     """The AI's validated reading of ``page``, or None when the runner fails or its answer is
     not a JSON object."""
     try:
-        text = runner(ai_prompt(title, page, today))
+        text = runner(ai_prompt(title, page, today), step="program page")
     except RunnerError:
         return None
     answer = _object(text)

@@ -586,7 +586,7 @@ def ask_ai(ask: Runner, pages: Sequence[Page]) -> _Verdict | None:
         if tried > 3:
             break
         try:
-            answer = ask(ask_prompt(snippets, page.url))
+            answer = ask(ask_prompt(snippets, page.url), step="lab website")
         except RunnerError:
             continue
         found = _parse_answer(answer, page)

@@ -206,7 +206,7 @@ class MeService:
         out = suggest(
             self.materials.texts(),
             fit,
-            self._runner(model) if self.materials.listing() else (lambda p: ""),
+            self._runner(model) if self.materials.listing() else (lambda _prompt, **_options: ""),
             model=model,
             now=self.clock(),
         )
@@ -232,7 +232,9 @@ class MeService:
         if not lines:
             raise MeError("Correct a few ratings first (r on a row), then ask for edits")
         try:
-            output = self._runner(self.models.suggest)(build_correction_prompt(lines, fit))
+            output = self._runner(self.models.suggest)(
+                build_correction_prompt(lines, fit), step="interests from corrections"
+            )
         except RunnerError as exc:
             raise SuggestError(f"the AI step failed: {exc}") from None
         found = parse_correction_items(output, lines, fit)

@@ -373,7 +373,7 @@ def _ask(
 ) -> dict[str, Judged] | None:
     """Judged answers by person id, or None when the call failed or gave no JSON list."""
     try:
-        output = runner(_prompt(batch, refused))
+        output = runner(_prompt(batch, refused), step="one-liner")
     except RunnerError as exc:
         warnings.append(f"{label}: AI one-liners failed: {exc}; {len(batch)} people left out")
         return None

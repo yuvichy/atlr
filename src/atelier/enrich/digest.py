@@ -37,7 +37,7 @@ from atelier.collectors.discovery import (
     _remove_emails,
     _untrusted_block,
 )
-from atelier.collectors.profiles import ProfileCache, _display, _interests, _url
+from atelier.collectors.profiles import ProfileCache, _display, _url
 from atelier.models import (
     DigestItem,
     Enrichment,
@@ -100,6 +100,13 @@ def candidates(item: Opportunity, by_id: Mapping[str, Opportunity]) -> tuple[Can
         numbers[prefix] = numbers.get(prefix, 0) + 1
         out.append(Candidate(f"{prefix}{numbers[prefix]}", kind, shown, url))
     return tuple(out[:MAX_CANDIDATES])
+
+
+def _interests(profile: Profile | None) -> list[str]:
+    """Interest topics only: include fields and OpenAlex topics."""
+    if profile is None:
+        return []
+    return list(dict.fromkeys(profile.include_fields + profile.openalex_topics))
 
 
 def candidate_key(cands: Sequence[Candidate]) -> str:
@@ -188,7 +195,7 @@ def _digest_batch(
 ) -> dict[str, tuple[DigestItem, ...]]:
     label = f"{LABEL} batch {number}"
     try:
-        output = runner(_prompt(batch, interests))
+        output = runner(_prompt(batch, interests), step="relevance digest")
     except RunnerError as exc:
         warnings.append(f"{label}: AI digest failed: {exc}; {len(batch)} people left without one")
         return {}

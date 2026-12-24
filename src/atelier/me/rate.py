@@ -26,6 +26,7 @@ from collections.abc import Callable, Iterator, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from datetime import date, datetime
+from itertools import islice
 from typing import Any
 
 from atelier.collectors.discovery import (
@@ -320,7 +321,7 @@ def rate_chunk(
     examples: str = "",
 ) -> Answer:
     try:
-        output = runner(build_prompt(profile, fit, chunk, examples))
+        output = runner(build_prompt(profile, fit, chunk, examples), step="rating 0-3")
     except RunnerError as exc:
         raise RateError(str(exc)) from None
     wanted = {p.id for p in chunk}
@@ -342,18 +343,29 @@ def _pool(
     tasks: Sequence[tuple[str, Sequence[Person]]],
     work: Callable[[str, Sequence[Person]], Answer],
     workers: int,
+    *,
+    one_by_one: bool = False,
 ) -> Iterator[tuple[str, Sequence[Person], Outcome]]:
+    """Each task with its outcome, as they finish, ``workers`` at a time. ``one_by_one``: a further task
+    starts only when the caller has dealt with an outcome, so that what the caller finds out (its result
+    cannot be saved) holds for all that are not under way yet. Without it quick workers run ahead."""
+
     def one(model: str, chunk: Sequence[Person]) -> Outcome:
         try:
             return work(model, chunk)
         except RateError as exc:
             return exc
 
+    waiting = iter(tasks)
     with ThreadPoolExecutor(max_workers=max(1, workers)) as pool:
-        futures = {pool.submit(one, m, c): (m, c) for m, c in tasks}
-        for done in as_completed(futures):
-            model, chunk = futures[done]
+        first = islice(waiting, max(1, workers) if one_by_one else None)
+        running = {pool.submit(one, m, c): (m, c) for m, c in first}
+        while running:
+            done = next(as_completed(running))
+            model, chunk = running.pop(done)
             yield model, chunk, done.result()
+            for m, c in islice(waiting, 1):
+                running[pool.submit(one, m, c)] = (m, c)
 
 
 def _chunks(people: Sequence[Person]) -> list[Sequence[Person]]:
@@ -385,7 +397,8 @@ def run_rating(
 ) -> Report:
     """Rate the people whose rating is missing or out of date (at most ``limit``), ``workers``
     chunks at a time, saving after every chunk. With ``stop_after`` no further chunk is sent after
-    that many failed answers in a row, or once a rating cannot be saved. ``mode``: a model alias or id, or ``auto``
+    that many failed answers in a row, or once a rating cannot be saved: at most ``workers`` were under
+    way then. ``mode``: a model alias or id, or ``auto``
     (``candidate`` calibrated against ``reference``)."""
     if mode == "auto":
         check_rate_pair(reference, candidate)
@@ -496,7 +509,9 @@ def run_rating(
 
     def run_all(model: str, batch: Sequence[Person], total: int) -> None:
         done = 0
-        for _, chunk, outcome in _pool([(model, c) for c in _chunks(batch)], work, workers):
+        for _, chunk, outcome in _pool(
+            [(model, c) for c in _chunks(batch)], work, workers, one_by_one=stop_after is not None
+        ):
             if isinstance(outcome, NotAsked):
                 continue
             if isinstance(outcome, RateError):

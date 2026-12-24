@@ -9,12 +9,14 @@ can only ever be shown as "unconfirmed". ``extract_from_page`` checks against th
 model saw; ``discover`` checks against our own fetch of the item's page (the model's WebFetch
 view is not available to us), and CCRF pages are never fetched for this.
 
-Prompts carry interests only (include fields and OpenAlex topics), never class year,
-citizenship, pay or any personal detail. Untrusted text (pages, messages) sits in a block
-delimited by a per-call random nonce, with an instruction to treat it as data; email addresses
-are removed from it, and so are sender/recipient header lines of listserv messages.
+The discovery prompt carries interests only (include fields and OpenAlex topics), never class
+year, citizenship, pay or any personal detail; the extraction prompt carries nothing of the user's
+but the text itself. Untrusted text (pages, messages) sits in a block delimited by a per-call
+random nonce, with an instruction to treat it as data; email addresses are removed from it, and so
+are sender/recipient header lines of listserv messages.
 
-The runner is any ``Callable[[str], str]``; ``default_runner`` is the sandboxed CLI call.
+A call names its step (``runner(prompt, step="unread page")``, ``Runner``); ``default_runner`` is the
+sandboxed CLI call and gives each step the tools it has in ``STEP_TOOLS``.
 Runner failures raise ``RunnerError``, which both entry points turn into a warning and [].
 """
 
@@ -27,10 +29,11 @@ import signal
 import subprocess
 import tempfile
 from collections import Counter
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
-from typing import Any
+from types import MappingProxyType
+from typing import Any, Literal, Protocol
 from urllib.parse import urlsplit
 
 from atelier.collectors.fetch import page_text as html_to_text
@@ -57,26 +60,102 @@ DISCOVERY = "ai-discovery"
 CCRF_HOST = "ccrf.uchicago.edu"
 _HTML_HINT = re.compile(r"<(?:!doctype|html|body|head|p|div)\b", re.IGNORECASE)
 
-Runner = Callable[[str], str]
+# ---- the steps that call a model -----------------------------------------------------------
+
+Step = Literal[
+    "inbox mail",
+    "unread page",
+    "web discovery",
+    "professor profiles",
+    "one-liner",
+    "relevance digest",
+    "lab website",
+    "program page",
+    "refused program page",
+    "smart filter",
+    "search by meaning",
+    "interests from materials",
+    "interests from corrections",
+    "rating 0-3",
+    "rating 1-5",
+    "learned order",
+]
+WEB_TOOLS = ("WebSearch", "WebFetch")  # all the tools a step can have
+# Every model call atlr makes, and the web tools it has (as permission rules; ``{host}``: the host the
+# call names). A step that only reads text it is given has none, because a hostile page or mail could
+# have the model open an address with private text in it. ``default_runner``, the one function that
+# starts ``claude``, takes the step's name and gives it what stands here: a step that is not listed
+# cannot start. docs/security.md shows the same table, and tests/test_model_calls.py checks both.
+STEP_TOOLS: Mapping[Step, tuple[str, ...]] = MappingProxyType(
+    {
+        "inbox mail": (),
+        "unread page": (),
+        "web discovery": WEB_TOOLS,
+        "professor profiles": WEB_TOOLS,
+        "one-liner": (),
+        "relevance digest": (),
+        "lab website": (),
+        "program page": (),
+        "refused program page": ("WebFetch(domain:{host})",),
+        "smart filter": (),
+        "search by meaning": (),
+        "interests from materials": (),
+        "interests from corrections": (),
+        "rating 0-3": (),
+        "rating 1-5": (),
+        "learned order": (),
+    }
+)
+
+
+class Runner(Protocol):
+    """One model call: ``runner(prompt, step="...")`` gives the model's text or raises
+    ``RunnerError``. ``host`` only for the step whose tool is held to one host."""
+
+    def __call__(self, prompt: str, /, *, step: Step, host: str | None = None) -> str: ...
 
 
 class RunnerError(Exception):
     """The AI runner failed (missing binary, timeout, non-zero exit, bad envelope)."""
 
 
+def plain_host(host: str) -> bool:
+    """Whether ``host`` can stand in a permission rule: a host name in plain letters, nothing else."""
+    return re.fullmatch(r"[a-z0-9-]+(?:\.[a-z0-9-]+)+", host) is not None
+
+
+def step_rules(step: Step, host: str | None = None) -> tuple[str, ...]:
+    """The permission rules of a step's call. Raises ValueError for a step that is not in
+    ``STEP_TOOLS``, for a ``host`` that is no plain host name (it would be part of a rule), and for one
+    that is missing or that the step has no use for."""
+    if step not in STEP_TOOLS:
+        raise ValueError(f"no such model call: {step!r} (STEP_TOOLS, docs/security.md)")
+    rules = STEP_TOOLS[step]
+    if any("{host}" in r for r in rules) != (host is not None):
+        raise ValueError(f"{step}: {'no host given' if host is None else 'takes no host'}")
+    if host is not None and not plain_host(host):
+        raise ValueError(f"odd host name: {host!r}")
+    return tuple(r.format(host=host) for r in rules)
+
+
 # ---- the sandboxed claude runner --------------------------------------------------------
 #
-# Flags verified with ``claude --help`` (Claude Code 2.1.345) on 2026-12-16.
-# ``--tools`` limits the built-in tools that exist at all; ``--allowedTools`` pre-approves the
-# two web tools; ``--disallowedTools`` denies the rest by name as a second layer;
+# Flags verified with ``claude --help`` (Claude Code 2.1.357) on 2026-12-23.
+# ``--tools`` limits the built-in tools that exist at all; ``--allowedTools`` pre-approves the web
+# tools of the step; ``--disallowedTools`` denies the rest by name as a second layer;
 # ``--permission-mode dontAsk`` with ``--permission-prompts none`` denies anything that would
 # prompt; ``--restricted`` ignores user/project/local settings (so no settings file can widen
-# the tool set or add hooks) and ``--strict-mcp-config`` with no config loads no MCP servers.
+# the tool set or add hooks). ``--strict-mcp-config`` skips the MCP servers of ``.mcp.json``,
+# ``~/.claude.json`` and plugins; the CLI may still load its built-in ``claude-artifacts`` server, and
+# ``--tools`` does not touch MCP tools, so ``mcp__*`` is denied by name.
+# ``--setting-sources ""`` (no source of settings, so neither instructions, skills, agents nor output
+# styles of them) and ``ENV_FIXED`` keep the user's own instructions and memory out of every call. They
+# held already under ``--restricted``, whose documentation does not promise it. ``--bare`` would do the
+# same but never reads the subscription's sign-in.
 # The CLI has no max-turns flag; the hard timeout bounds the run instead. The child gets a
 # minimal environment (``runner_env``).
 
 DEFAULT_TIMEOUT = 300.0
-ALLOWED_TOOLS = ("WebSearch", "WebFetch")
 DISALLOWED_TOOLS = (
     "Bash",
     "Edit",
@@ -88,6 +167,7 @@ DISALLOWED_TOOLS = (
     "Grep",
     "Agent",
     "Task",
+    "mcp__*",  # every tool of every MCP server
 )
 
 
@@ -95,31 +175,33 @@ DISALLOWED_TOOLS = (
 # session's socket, token and session id) or ANTHROPIC (an API key would switch billing away
 # from the subscription).
 ENV_ALLOWLIST = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TMPDIR", "SHELL")
+# No CLAUDE.md, rules or memory file of the user's, a project's or an organisation's is loaded.
+ENV_FIXED = {"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1"}
 
 
 def runner_env() -> dict[str, str]:
-    """The minimal environment for the CLI, built from ``ENV_ALLOWLIST``."""
-    return {k: os.environ[k] for k in ENV_ALLOWLIST if k in os.environ}
+    """The minimal environment for the CLI, built from ``ENV_ALLOWLIST`` and ``ENV_FIXED``."""
+    return {k: os.environ[k] for k in ENV_ALLOWLIST if k in os.environ} | ENV_FIXED
 
 
 def runner_command(
     executable: str = "claude",
     *,
-    tools: tuple[str, ...] = ALLOWED_TOOLS,
+    step: Step,
+    host: str | None = None,
     model: str | None = None,
-    allowed: tuple[str, ...] | None = None,
 ) -> list[str]:
     """argv for one sandboxed print-mode call; the prompt is sent on stdin (it never shows in
-    the process list). ``tools`` are the built-in tools offered at all; ``()`` gives
-    ``--tools ""`` (none, per ``claude --help``), no ``--allowedTools``, and the web tools
-    joined to ``--disallowedTools`` as a second layer. ``allowed`` replaces the pre-approved
-    rules (default: ``tools`` whole), e.g. ``("WebFetch(domain:example.org)",)`` to approve
-    fetches of one host only; with ``--permission-mode dontAsk`` anything else is denied."""
+    the process list). The tools are the step's (``step_rules``): without any, ``--tools ""`` (none,
+    per ``claude --help``), no ``--allowedTools``, and the web tools joined to ``--disallowedTools``
+    as a second layer. With ``--permission-mode dontAsk`` whatever no rule approves is denied, but
+    for WebFetch on the CLI's own set of documentation sites."""
     if model is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._\[\]-]*", model):
         raise ValueError(f"odd model name: {model!r}")
-    rules = tools if allowed is None else allowed
-    allow = ["--allowedTools", ",".join(rules)] if tools and rules else []
-    deny = [*DISALLOWED_TOOLS, *(t for t in ALLOWED_TOOLS if t not in tools)]
+    rules = step_rules(step, host)
+    tools = [r.partition("(")[0] for r in rules]
+    allow = ["--allowedTools", ",".join(rules)] if rules else []
+    deny = [*DISALLOWED_TOOLS, *(t for t in WEB_TOOLS if t not in tools)]
     return [
         executable,
         "-p",
@@ -135,36 +217,13 @@ def runner_command(
         "--permission-prompts",
         "none",
         "--restricted",
+        "--setting-sources",
+        "",
         "--strict-mcp-config",
         "--disable-slash-commands",
         "--no-session-persistence",
         *(["--model", model] if model else []),
     ]
-
-
-def _run(
-    args: list[str], *, cwd: str, input: str, timeout: float, env: dict[str, str]
-) -> tuple[int, str]:
-    """Run ``args`` in its own process group; on timeout the whole group is killed (so a
-    grandchild holding the pipes cannot stretch the limit) and TimeoutExpired is raised."""
-    proc = subprocess.Popen(
-        args,
-        cwd=cwd,
-        env=env,
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-        text=True,
-        start_new_session=True,
-    )
-    try:
-        stdout, _ = proc.communicate(input, timeout=timeout)
-    except subprocess.TimeoutExpired:
-        with contextlib.suppress(ProcessLookupError):  # already gone
-            os.killpg(proc.pid, signal.SIGKILL)
-        proc.wait()
-        raise
-    return proc.returncode, stdout
 
 
 def unwrap_envelope(stdout: str) -> str:
@@ -184,34 +243,48 @@ def unwrap_envelope(stdout: str) -> str:
 
 def default_runner(
     prompt: str,
+    /,
     *,
+    step: Step,
+    host: str | None = None,
     timeout: float = DEFAULT_TIMEOUT,
     executable: str = "claude",
-    tools: tuple[str, ...] = ALLOWED_TOOLS,
     model: str | None = None,
-    allowed: tuple[str, ...] | None = None,
 ) -> str:
-    """Run the local ``claude`` CLI (the user's subscription; no API key) on ``prompt`` with
-    only WebSearch and WebFetch, in a fresh empty temporary directory, with a hard timeout.
-    Returns the model's text; raises RunnerError on a missing binary, timeout, non-zero exit
-    or bad envelope."""
+    """Run the local ``claude`` CLI (the user's subscription; no API key) on ``prompt`` for one
+    ``step`` of ``STEP_TOOLS``, with that step's tools and no others, in a fresh empty temporary
+    directory. Nothing else in ``src/`` starts ``claude``. It runs in its own process group, and at the
+    ``timeout`` the whole group is killed (a grandchild holding the pipes cannot stretch it). Returns
+    the model's text; raises RunnerError on a missing binary, timeout, non-zero exit or bad envelope,
+    and ValueError for a step that is not listed."""
+    args = runner_command(executable, step=step, host=host, model=model)
     with tempfile.TemporaryDirectory(prefix="atelier-ai-", ignore_cleanup_errors=True) as cwd:
         try:
-            code, stdout = _run(
-                runner_command(executable, tools=tools, model=model, allowed=allowed),
+            proc = subprocess.Popen(
+                args,
                 cwd=cwd,
-                input=prompt,
-                timeout=timeout,
                 env=runner_env(),
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+                text=True,
+                start_new_session=True,
             )
         except FileNotFoundError:
             raise RunnerError(f"claude CLI not found ({executable})") from None
+        except OSError as exc:
+            raise RunnerError(f"claude could not start ({type(exc).__name__})") from None
+        try:
+            stdout, _ = proc.communicate(prompt, timeout=timeout)
         except subprocess.TimeoutExpired:
+            with contextlib.suppress(ProcessLookupError):  # already gone
+                os.killpg(proc.pid, signal.SIGKILL)
+            proc.wait()
             raise RunnerError(f"claude timed out after {timeout:g}s") from None
         except OSError as exc:
             raise RunnerError(f"claude could not start ({type(exc).__name__})") from None
-    if code != 0:
-        raise RunnerError(f"claude exited with status {code}")
+    if proc.returncode != 0:
+        raise RunnerError(f"claude exited with status {proc.returncode}")
     return unwrap_envelope(stdout)
 
 
@@ -635,7 +708,9 @@ def extract_from_page(
     inbox = _is_inbox(source)
     text = _clean_untrusted(page_text, inbox=inbox)
     try:
-        output = runner(_extract_prompt(text, source, today))
+        output = runner(
+            _extract_prompt(text, source, today), step="inbox mail" if inbox else "unread page"
+        )
     except RunnerError as exc:
         warnings.append(f"{source.name}: AI extraction failed: {exc}")
         return []
@@ -734,7 +809,7 @@ def discover(
     """
     allowed_places = [p for p in places if _uchicago_url(p)]
     try:
-        output = runner(_discover_prompt(profile, today, allowed_places))
+        output = runner(_discover_prompt(profile, today, allowed_places), step="web discovery")
     except RunnerError as exc:
         warnings.append(f"{DISCOVERY}: AI discovery failed: {exc}")
         return []

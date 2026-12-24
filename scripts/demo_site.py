@@ -120,11 +120,12 @@ DEPARTMENTS = ("const DEPT_SHORT = {", "\n  };")
 @dataclass(frozen=True)
 class World:
     """What the TOML files hold: ``home`` (the invented university, its town and the student), its
-    ``departments`` and ``filters``, ``labs``, ``people`` who lead no lab, ``programs``, the ``worth`` rules
-    and the first ``marks``."""
+    ``departments``, the shorter addresses of some of them (``pages``) and ``filters``, ``labs``,
+    ``people`` who lead no lab, ``programs``, the ``worth`` rules and the first ``marks``."""
 
     home: Row
     departments: Row
+    pages: Row
     filters: tuple[Row, ...]
     labs: tuple[Row, ...]
     people: tuple[Row, ...]
@@ -142,6 +143,7 @@ def load_world(source: Path = SOURCE) -> World:
     return World(
         home=home["home"],
         departments=home["departments"],
+        pages=home["pages"],
         filters=tuple(home["filter"]),
         labs=tuple(labs["lab"]),
         people=tuple(labs["person"]),
@@ -172,9 +174,8 @@ def lab_pages(world: World) -> dict[str, str]:
     out = {}
     for row in world.labs:
         words = row["name"].split()
-        out[row["name"]] = page(
-            words[0] if used[slug(row["name"]).split("-")[0]] == 1 else " ".join(words[:2])
-        )
+        short = words[0] if used[slug(row["name"]).split("-")[0]] == 1 else " ".join(words[:2])
+        out[row["name"]] = page(row.get("page", short))
     return out
 
 
@@ -576,6 +577,9 @@ def first_marks(world: World, labs: Iterable[Lab], day: date) -> dict[str, Any]:
             own = f"manual:demo{n}"
             manual.append({"id": own, "title": mark["todo"], "kind": "other", "added": at})
             items[own] = {"star": True, "star_at": at, "due": before(day, -mark["due"])}
+            if "done" in mark:
+                finished = f"{before(day, mark['done'])}T18:00:00.000Z"
+                items[own] |= {"done": True, "done_at": finished}
             continue
         record = items.setdefault(ids.get(mark["on"], key(mark["on"])), {})
         if mark.get("star"):
@@ -606,7 +610,10 @@ def payload(world: World, day: date, source: Path = SOURCE) -> dict[str, Any]:
     rated = {key(p.name): rating(p) for p in everybody.values() if p.fit}
     rules = parse_worth({**world.worth, "on": True})
     base = Base(home["town"], home["lat"], home["lon"], cities=(home["town"],))
-    items = {key(p.name): person_item(p, day, world.departments) for p in everybody.values()}
+    items = {
+        key(p.name): person_item(p, day, {**world.departments, **world.pages})
+        for p in everybody.values()
+    }
     out: dict[str, Any] = build_payload(
         [
             *items.values(),

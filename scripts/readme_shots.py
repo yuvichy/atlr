@@ -158,7 +158,7 @@ READINGS: dict[str, tuple] = {
         None,
         None,
     ),
-    "Commons Inquiry Grants": (
+    "Commons Undergraduate Research Scholars": (
         5,
         "open to first-years",
         OPEN,

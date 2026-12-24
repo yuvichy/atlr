@@ -252,7 +252,7 @@ _ACRONYM = re.compile(r"\(\s*([A-Z][A-Z0-9&.]{1,7})\s*\)")
 
 
 def _acronyms(title: str) -> set[str]:
-    """Acronym labels in brackets ("(SPER)"), which name the program."""
+    """Acronym labels in brackets ("(SPAR)"), which name the program."""
     return {w for m in _ACRONYM.finditer(title) for w in name_tokens(m.group(1))}
 
 

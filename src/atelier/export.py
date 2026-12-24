@@ -19,6 +19,7 @@ from typing import Any
 import httpx
 
 from atelier.fit import load_fit, tier_of_blob
+from atelier.marks import current_marks
 from atelier.research_contract import SCHEMA
 from atelier.state import atomic_write_bytes
 from atelier.views import BUILT_IN, View, select, undergrads_of
@@ -422,7 +423,8 @@ def export(
         rows = [c for p in people if (c := _contact(items[p["id"]])) is not None]
         extra["contacts"] = (CONTACTS, rows)
     if with_mine:
-        marks = payload.get("marks") or {}
+        known = [*payload["items"], *payload["labs"]]
+        marks = current_marks(known, {"items": payload.get("marks")})
         every = [*(items[p["id"]] for p in people), *(labs[r["id"]] for r in lab_rows)]
         rows = [m for r in every if (m := _mine(r, marks.get(r["id"]) or {})) is not None]
         extra["mine"] = (MINE, rows)

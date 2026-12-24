@@ -56,6 +56,8 @@ from atelier.models import (
     from_snapshot,
     make_id,
     make_opportunity,
+    named_apart_from_mail,
+    only_mail,
     opportunity_id,
 )
 from atelier.netguard import public_url
@@ -712,11 +714,28 @@ def _joins(person: Opportunity, new: Opportunity) -> bool:
     return bool(_words(person) & _words(new))
 
 
+def _in_place_of(mailed: Opportunity, listed: Opportunity) -> Opportunity:
+    """The directory's record of a person, instead of the one a mail of the user's made: what was noted
+    on that row follows through ``merged_ids``."""
+    old = (mailed.id, *mailed.former_ids, *mailed.merged_ids)
+    joined = replace(
+        listed,
+        fields=_union([*listed.fields, *mailed.fields]),
+        sources=_union([*listed.sources, *mailed.sources]),
+        source_urls=_union([*listed.source_urls, *mailed.source_urls]),
+        merged_ids=_union([*listed.merged_ids, *(i for i in old if i != listed.id)]),
+        first_seen=min(listed.first_seen, mailed.first_seen),
+        new=mailed.new,
+    )
+    return named_apart_from_mail(joined, (listed, mailed))
+
+
 def join_people(
     known: list[Opportunity], found: list[Opportunity]
 ) -> tuple[list[Opportunity], list[Opportunity]]:
     """The people of a directory read between two full sweeps: (``known``, where whoever was there
-    already has the new directory added and keeps the rest, the people nobody had). They are matched
+    already has the new directory added and keeps the rest, the people nobody had). A record that only a
+    mail made gives way to the directory's (``_in_place_of``). They are matched
     by their profile link, else by a name that one record on either side has (``_joins``)."""
     out = list(known)
     by_link: dict[str, int] = {}
@@ -738,7 +757,10 @@ def join_people(
             new.append(f)
             continue
         person = out[at]
-        out[at] = replace(
+        if only_mail(person):  # nobody's own record: the directory's takes its place
+            out[at] = _in_place_of(person, f)
+            continue
+        joined = replace(
             person,
             in_directory=True,
             origin=person.origin if person.in_directory else f.origin,
@@ -748,6 +770,7 @@ def join_people(
             sources=_union([*person.sources, *f.sources]),
             source_urls=_union([*person.source_urls, *f.source_urls]),
         )
+        out[at] = named_apart_from_mail(joined, (person, f))
     return out, new
 
 
@@ -891,7 +914,7 @@ def _fold(group: list[Opportunity], previous_ids: Collection[str] = ()) -> Oppor
         return (item.id not in previous_ids, len(first) == 1, min(item.source_urls, default=""))
 
     head, *rest = sorted(group, key=order)
-    return replace(
+    joined = replace(
         head,
         recent_works=_union([w for g in (head, *rest) for w in g.recent_works])[:RECENT_WORKS_CAP],
         fields=_union([f for g in (head, *rest) for f in g.fields]),
@@ -899,6 +922,7 @@ def _fold(group: list[Opportunity], previous_ids: Collection[str] = ()) -> Oppor
         sources=_union([x for g in (head, *rest) for x in g.sources]),
         merged_ids=_union([*head.merged_ids, *(i for g in rest for i in (g.id, *g.merged_ids))]),
     )
+    return named_apart_from_mail(joined, (head, *rest))
 
 
 def dedupe_authors(
@@ -1031,7 +1055,7 @@ def _match_score(person: Opportunity, author: Opportunity) -> tuple[int, int, in
 
 
 def _attach(person: Opportunity, author: Opportunity) -> Opportunity:
-    return replace(
+    joined = replace(
         person,
         recent_works=_union([*person.recent_works, *author.recent_works])[:RECENT_WORKS_CAP],
         fields=_union([*person.fields, *author.fields]),
@@ -1039,3 +1063,4 @@ def _attach(person: Opportunity, author: Opportunity) -> Opportunity:
         sources=_union([*person.sources, *author.sources]),
         merged_ids=_union([*person.merged_ids, author.id, *author.former_ids, *author.merged_ids]),
     )
+    return named_apart_from_mail(joined, (person, author))

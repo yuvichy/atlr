@@ -44,7 +44,7 @@ from atelier.collectors.faculty import JUNK_NAME_KEYS, normalized_name
 from atelier.collectors.labstaff import is_lab_staff
 from atelier.collectors.listings import roster_name_keys
 from atelier.collectors.openalex import UCHICAGO_INSTITUTION_IDS, author_urls
-from atelier.models import Opportunity, OppType
+from atelier.models import Opportunity, OppType, named_apart_from_mail, only_mail
 from atelier.normalize import RECENT_WORKS_CAP
 from atelier.profile import FacultyCheck
 from atelier.state import STATE_VERSION, atomic_write_json, load_versioned
@@ -125,7 +125,7 @@ def _merge(person: Opportunity, author: Opportunity) -> Opportunity:
     its older and folded ids become merged ids: carry_over's URL match cannot carry them when
     the person already had a record of its own, so stars and notes saved under them follow
     through the merged ids instead (a not-for-me on them never hides the person)."""
-    return replace(
+    joined = replace(
         person,
         recent_works=_union([*person.recent_works, *author.recent_works])[:RECENT_WORKS_CAP],
         fields=_union([*person.fields, *author.fields]),
@@ -137,6 +137,7 @@ def _merge(person: Opportunity, author: Opportunity) -> Opportunity:
             if i != person.id
         ),
     )
+    return named_apart_from_mail(joined, (person, author))
 
 
 def _page_keys(item: Opportunity) -> set[str]:
@@ -244,7 +245,8 @@ def check_people(
     latest = author_latest or {}
     index: dict[str, set[int]] = {}
     for i, item in enumerate(out):
-        if item.type is OppType.LAB and not is_openalex_only(item):
+        # a mail that names somebody is no UChicago page: it lists nobody
+        if item.type is OppType.LAB and not is_openalex_only(item) and not only_mail(item):
             for key in _page_keys(item):
                 index.setdefault(key, set()).add(i)
     gone: set[int] = set()
@@ -329,7 +331,7 @@ def hide_unchecked(
 
 # ---- user tracking ---------------------------------------------------------------------------
 
-_TRACKING_KEYS = ("level", "app", "note", "dates", "follow", "star")
+_TRACKING_KEYS = ("level", "app", "note", "dates", "follow", "star", "due")
 
 
 def tracked_ids(path: Path, warnings: list[str]) -> set[str] | None:

@@ -49,6 +49,7 @@ from atelier.models import (
     Opportunity,
     OppType,
     SourceFailure,
+    given_name,
     merge_extras,
 )
 
@@ -259,7 +260,8 @@ def look_up_works(
     stops keeps what it found. After an HTTP 429 nothing more is asked."""
     now = {i.id: i for i in items}
     report = FactsReport()
-    due = [i for i in order if works_due(i, today)]
+    # somebody only a mail names is not searched for: the name may be the mail's words
+    due = [i for i in order if works_due(i, today) and given_name(i)]
     chosen = due if budget is None else due[: max(budget, 0)]
     same_name: dict[str, list[Opportunity]] = {}
     for item in order:
@@ -284,7 +286,7 @@ def look_up_works(
                 told = found.total > 0 or not (
                     not mine.sure
                     or found.elsewhere
-                    or published_here_as(client, person.contact_name or person.title, today)
+                    or published_here_as(client, given_name(person) or "", today)
                 )
             except SourceFailure as exc:
                 failures += 1
@@ -321,7 +323,7 @@ def _authors(
     """Each person's OpenAlex authors (``pick_authors``). Of people with one name, those on no
     UChicago page (usually a second record of the one who is) never stand in the way of those who
     are."""
-    records = authors_named(client, sorted({i.contact_name or i.title for i in people}))
+    records = authors_named(client, sorted({given_name(i) or "" for i in people}))
     out: dict[str, Authors] = {}
     for person in people:
         rivals = [
@@ -329,7 +331,7 @@ def _authors(
             for r in same_name[_name(person)]
             if r.id != person.id and (r.in_directory or not person.in_directory)
         ]
-        found = records[person.contact_name or person.title]
+        found = records[given_name(person) or ""]
         out[person.id] = pick_authors(person, found, rivals)
     return out
 

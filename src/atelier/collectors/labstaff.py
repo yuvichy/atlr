@@ -49,7 +49,13 @@ from atelier.collectors.openalex import (
     _text,
     _works,
 )
-from atelier.models import Opportunity, OppType, SourceFailure, make_opportunity
+from atelier.models import (
+    Opportunity,
+    OppType,
+    SourceFailure,
+    make_opportunity,
+    named_apart_from_mail,
+)
 from atelier.normalize import RECENT_WORKS_CAP
 
 SOURCE_PREFIX = "OpenAlex lab staff: "
@@ -374,7 +380,7 @@ def _same_person(person: Opportunity, item: Opportunity, joint: set[str]) -> boo
 
 
 def _attach(person: Opportunity, item: Opportunity) -> Opportunity:
-    return replace(
+    joined = replace(
         person,
         recent_works=_union(person.recent_works, item.recent_works)[:RECENT_WORKS_CAP],
         fields=_union(person.fields, item.fields),
@@ -384,3 +390,4 @@ def _attach(person: Opportunity, item: Opportunity) -> Opportunity:
             person.departments, (d for d in item.departments if d != JOINT_DEPARTMENT)
         ),
     )
+    return named_apart_from_mail(joined, (person, item))

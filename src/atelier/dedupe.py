@@ -50,7 +50,7 @@ from functools import lru_cache
 from urllib.parse import parse_qsl, urlencode, urlsplit
 
 from atelier.catalogue import SOURCE_NAME
-from atelier.models import Opportunity, OppType
+from atelier.models import Opportunity, OppType, named_apart_from_mail
 from atelier.normalize import TITLE_DEADLINE_DAYS, claims_of, merge_duplicates
 
 SHARED_HOSTS = frozenset(
@@ -361,12 +361,13 @@ def _absorb(target: Opportunity, copy: Opportunity) -> Opportunity:
     def union(a: tuple[str, ...], b: tuple[str, ...]) -> tuple[str, ...]:
         return tuple(dict.fromkeys((*a, *b)))
 
-    return replace(
+    joined = replace(
         target,
         sources=union(target.sources, copy.sources),
         source_urls=union(target.source_urls, copy.source_urls),
         former_ids=union(target.former_ids, (copy.id, *copy.former_ids)),
     )
+    return named_apart_from_mail(joined, (target, copy))
 
 
 def _urls(item: Opportunity) -> set[str]:

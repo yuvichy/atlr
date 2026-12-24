@@ -32,7 +32,7 @@ from atelier.models import Opportunity, OppType, canonical_url
 from atelier.normalize import title_key, title_words
 from atelier.state import MAX_FORMER_IDS, identity_keys
 
-KIT_PREFIX = "kit:"  # the To do page's own records, never orphans
+OWN_PREFIXES = ("kit:", "grant:")  # the To do page's own records, never orphans
 
 
 def _known(items: Iterable[Opportunity]) -> set[str]:
@@ -41,7 +41,7 @@ def _known(items: Iterable[Opportunity]) -> set[str]:
 
 def find_orphans(tracking: Path, items: list[Opportunity]) -> list[str]:
     """Ids of saved records (sorted) that are no item's id, former id or merged id, no entry
-    of your own and no kit mark. An unreadable or oddly shaped file has none."""
+    of your own and no mark of To do's own (a kit, a grant). An unreadable or oddly shaped file has none."""
     try:
         data = json.loads(tracking.read_text(encoding="utf-8"))
         records, manual = data["items"], data.get("manual", [])
@@ -53,7 +53,7 @@ def find_orphans(tracking: Path, items: list[Opportunity]) -> list[str]:
     mine = {m["id"] for m in manual if isinstance(m, dict) and isinstance(m.get("id"), str)}
     ids = [k for k in records if isinstance(k, str)]
     known = _known(items) | mine
-    return sorted(i for i in ids if i not in known and not i.startswith(KIT_PREFIX))
+    return sorted(i for i in ids if i not in known and not i.startswith(OWN_PREFIXES))
 
 
 MAX_HISTORY_BYTES = 64 * 1024 * 1024  # a state file bigger than this is not read

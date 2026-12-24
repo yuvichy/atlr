@@ -45,7 +45,7 @@ import httpx
 
 from atelier.collectors.openalex import author_urls, recent_work_counts, window_start
 from atelier.enrich.contacts import ContactCache, Entry, cache_key
-from atelier.models import LAB_FROM_PAGE, Contacts, Enrichment, Opportunity, OppType
+from atelier.models import LAB_FROM_PAGE, Contacts, Enrichment, Opportunity, OppType, given_name
 from atelier.profile import Researchers
 from atelier.state import STATE_VERSION, atomic_write_json
 
@@ -232,7 +232,7 @@ def lookup_works(
 ) -> ContactCache:
     """The cache with OpenAlex recent-work counts for people whose freshness is unknown and
     whose count is missing or older than ``max_age_days``: people with no other research
-    signal first, then everyone else, at most ``budget`` people per run. A person with no
+    signal first, then everyone else, at most ``budget`` people per run; nobody whom only a mail names. A person with no
     cache entry gets one (empty contacts) to keep the count in. A failed lookup leaves the
     count unknown (retried next run). People sharing a name key are skipped (module
     docstring)."""
@@ -247,14 +247,15 @@ def lookup_works(
     later: dict[str, tuple[str, tuple[str, ...]]] = {}
     for item in items:
         key = cache_key(item) if item.type is OppType.LAB else None
-        if key is None or key in shared or key in first or key in later:
+        name = given_name(item)
+        if key is None or key in shared or key in first or key in later or name is None:
             continue
         entry = cache.get(key)
         if not _due(entry, today, config) or _known(item, config, today):
             continue
         support = _strong(item, entry, config) + _weak(item, config)
         quiet = not support and _grant(item, config, today) is None
-        (first if quiet else later)[key] = (item.contact_name or item.title, author_urls(item))
+        (first if quiet else later)[key] = (name, author_urls(item))
     wanted = {**first, **later}
     chosen = dict(list(wanted.items())[: max(config.budget, 0)])
     if len(wanted) > len(chosen):

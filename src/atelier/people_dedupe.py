@@ -83,6 +83,9 @@ from atelier.models import (
     OppType,
     Status,
     canonical_url,
+    is_mail,
+    named_apart_from_mail,
+    only_mail,
 )
 from atelier.normalize import RECENT_WORKS_CAP
 from atelier.person_names import (
@@ -663,7 +666,7 @@ def _fold(
     directory = _first(o for o in everyone if o.in_directory)
     ids = _union(i for o in rest for i in (o.id, *o.former_ids, *o.merged_ids))
     crawled = _best(everyone, _crawl_text)
-    return replace(
+    folded = replace(
         head,
         fields=_union(f for o in everyone for f in o.fields),
         departments=_union(d for o in everyone for d in o.departments),
@@ -690,6 +693,7 @@ def _fold(
         in_directory=directory is not None,
         origin=head.origin if head.in_directory or directory is None else directory.origin,
     )
+    return named_apart_from_mail(folded, everyone)
 
 
 def _known(item: Opportunity, previous: Collection[str]) -> bool:
@@ -697,7 +701,8 @@ def _known(item: Opportunity, previous: Collection[str]) -> bool:
 
 
 def _survivor(group: list[_Rec], previous: Collection[str]) -> int:
-    """A person's own row over a lab row, then a record read this run over one carried with
+    """A record another source than a mail made (what a mail names is nobody's own record), then a
+    person's own row over a lab row, then a record read this run over one carried with
     last run's data (an older ``last_checked``), then a record known in the previous run by
     its id or a former id (so the person never re-keys), then a directory record, then the
     first."""
@@ -705,6 +710,7 @@ def _survivor(group: list[_Rec], previous: Collection[str]) -> int:
     return min(
         range(len(group)),
         key=lambda n: (
+            only_mail(group[n].item),
             group[n].lab,
             group[n].item.last_checked < newest,
             not _known(group[n].item, previous),
@@ -990,9 +996,10 @@ def _bucket_key(rec: _Rec) -> str:
     return rec.name.surname
 
 
-def _clean(item: Opportunity, name: PersonName) -> Opportunity:
-    """A person's row with the cleaned display name; a dash tail ("Jurek Doe - Example Imaging")
-    is kept as a topic."""
+def _clean(item: Opportunity) -> Opportunity:
+    """A person's row with its own name cleaned (never the name of a record folded into it, which may
+    be a mail's); a dash tail ("Jurek Doe - Example Imaging") is kept as a topic."""
+    name = parse_name(item.contact_name or item.title)
     shown = name.display
     if not shown or shown == item.title or not looks_like_name(shown):
         return item
@@ -1089,8 +1096,7 @@ def dedupe_people(
             group = [bucket[m] for m in members]
             pick = _survivor([r for _, r in group], previous_ids)
             folded = _fold([r.item for _, r in group], pick, previous_ids, dismissed)
-            head = group[pick][1]
-            replaced[group[0][0]] = folded if head.lab else _clean(folded, head.name)
+            replaced[group[0][0]] = folded if group[pick][1].lab else _clean(folded)
             gone |= {n for n, _ in group[1:]}
             merges.append(
                 Merge(
@@ -1102,7 +1108,7 @@ def dedupe_people(
                 )
             )
     out = [
-        replaced.get(n) or (_clean(item, recs[n].name) if n in recs and not recs[n].lab else item)
+        replaced.get(n) or (_clean(item) if n in recs and not recs[n].lab else item)
         for n, item in enumerate(items)
         if n not in gone
     ]
@@ -1138,18 +1144,25 @@ def fold_known(
                 replace(o, last_checked=min(o.last_checked, head.last_checked), stale=head.stale)
                 for o in rest
             ]
+            sources = [s for o in rest for s in o.sources if is_mail(s) or only_mail(head)]
             folded = replace(
                 _fold([head, *rest], 0),
                 faculty_status=head.faculty_status,
                 faculty_note=head.faculty_note,
-                sources=head.sources,
+                # a lab's sources are not the person's, but what a mail said stays marked as such, and
+                # so does that something else than a mail knows them
+                sources=_union((*head.sources, *sources)),
                 departments=head.departments,
             )
+            folded = named_apart_from_mail(folded, members)
         else:
             pairs = [(a, b) for n, a in enumerate(members) for b in members[n + 1 :]]
             if not sure and any(_conflict(a, b) or _names_differ(a, b) for a, b in pairs):
                 continue
-            pick = next((n for n, o in enumerate(members) if o.in_directory), 0)
+            pick = min(
+                range(len(members)),
+                key=lambda n: (not members[n].in_directory, only_mail(members[n]), n),
+            )
             head = members[pick]
             folded = _fold(members, pick)
         for member in members:

@@ -32,7 +32,7 @@ from atelier.collectors.fetch import Fetcher, page_text
 from atelier.collectors.openalex import RateLimited, author_overview, author_urls
 from atelier.me.files import VERSION, read_json, write_json
 from atelier.me.text import redact, squash
-from atelier.models import Opportunity, OppType, SourceFailure
+from atelier.models import Opportunity, OppType, SourceFailure, given_name
 
 RECHECK_DAYS = 120
 RECHECK_EMPTY_DAYS = 14
@@ -170,7 +170,7 @@ def enrich_thin(
             try:
                 topics, works = author_overview(
                     openalex,
-                    item.contact_name or item.title,
+                    given_name(item) or "",  # nothing is asked about somebody only a mail names
                     author_urls(item),
                     since_year=today.year - SINCE_YEARS,
                 )

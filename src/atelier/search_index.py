@@ -60,6 +60,13 @@ def normalize(text: str) -> str:
     return _NON_WORD.sub(" ", folded).strip()
 
 
+def names_one(names: Iterable[str], *texts: object) -> bool:
+    """Whether one of ``texts`` holds one of ``names``, as whole words."""
+    padded = [f" {normalize(t)} " for t in texts if isinstance(t, str) and t]
+    wanted = [normalize(n) for n in names]
+    return any(f" {n} " in text for n in wanted if n for text in padded)
+
+
 def _trim(text: str, limit: int) -> str:
     """``text`` cut to at most ``limit`` characters, at a word boundary when there is one."""
     if len(text) <= limit:

@@ -19,7 +19,7 @@ from collections.abc import Collection, Iterable, Sequence
 from dataclasses import dataclass, field, replace
 
 from atelier.directory_import import Row, name_words, page_key
-from atelier.models import Contacts, Opportunity, OppType
+from atelier.models import Contacts, Opportunity, OppType, from_mail
 from atelier.people_dedupe import fold_known
 from atelier.person_names import (
     PersonName,
@@ -231,7 +231,9 @@ def _as_person(record: Opportunity, name: PersonName) -> Opportunity:
     contacts = record.contacts or Contacts()
     if contacts.lab_name is None and contacts.lab_url is not None:
         contacts = replace(contacts, lab_name=record.title)
-    return replace(record, title=name.display, contact_name=name.display, contacts=contacts)
+    # a name read off the title of a mail's lab is the mail's word: no source of people gave it
+    known = None if from_mail(record) else name.display
+    return replace(record, title=name.display, contact_name=known, contacts=contacts)
 
 
 def settle(

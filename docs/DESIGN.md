@@ -1127,7 +1127,7 @@ matters to nobody goes, and so does the clutter of "?" marks. Plan P4 as trimmed
 
 Repetition that does not matter goes, and every line in the panel needs a reason. A program's panel had up to three "why" blocks (Why they
 fit, why the AI picked it, Why listed), copy errors ("today left", "for 1 people") and how-to
-lines under its buttons. p6 (DESIGN 15, `bd2a66c`) had already put a person's links and actions
+lines under its buttons. p6 (DESIGN 15, `ff0e0df`) had already put a person's links and actions
 first; programs had not followed.
 
 - **Chose: one "Why it's here" line under "Fit".** An AI pick gives its lens, the first part
@@ -1226,7 +1226,7 @@ first; programs had not followed.
 ## 38. One header y per page, and the band names what is next for you (P6, 2026-12-22)
 
 Repeated information does not help; and the plan's test: the table must not move between one page's
-tabs. Measured on dev `8d5f006` with real data at 1440 (S0): People's table header at
+tabs. Measured on dev `25ae69e` with real data at 1440 (S0): People's table header at
 y=75 on All and Starred but 111 on Email list (and 111 on All at 1280, where the count took a
 line of its own); the band on Opportunities and Funded named a maybe-tier hackathon that is not
 in Funded, then "then <two more hackathons> today";
@@ -1322,7 +1322,7 @@ QA) `test_email_list_browser.py`'s stage count (now in `#tb-count`) and `test_fo
 
 ## 39. Due soon you can read: for you first, 13px, 224px, one "~" (P7, 2026-12-22)
 
-Due soon and Closing this week, in the sidebar, were hard to read. Measured on dev (`8d5f006`, live data, headless, 1280/1440/1920,
+Due soon and Closing this week, in the sidebar, were hard to read. Measured on dev (`25ae69e`, live data, headless, 1280/1440/1920,
 light and dark): titles 12px under 13px page names; a 116px measure (108 after "today?"), about
 15 characters a line; 4 of 10, 5 of 13 and 5 of 13 visible titles cut; titles starting at x=57.3
 or 64.6; "Due soon" and "Closing this week" set identically; "+28 more → Opportunities" clipped
@@ -1361,7 +1361,7 @@ a core program 6 days out in no width's list.
   cut 4, 4 and 5 titles at 1280, 1440 and 1920 (a course title with its
   organiser's name and a hackathon with a year); with three, 1, 2 and 2 (a bracketed cohort
   note and a hackathon's tagline). A title stays whole: the short-title heuristic was
-  reverted twice (`a48e5b1`), so no shortening. Rows are 27px one line, 44 two, 61 three
+  reverted twice (`4600c8f`), so no shortening. Rows are 27px one line, 44 two, 61 three
   (13px on a 17px line). Cost: fewer rows, and a taller, more ragged column. At 1440×900 the
   column holds 9 titles (dev: 13, 5 of them cut); at 1280×800, 8 (dev 10, 4 cut); at 1920×1080,
   13 (dev 13, 5 cut; `DUE_MAX`). The rows are easier to read partly because there are fewer, and the
@@ -1408,9 +1408,9 @@ a core program 6 days out in no width's list.
   jump C7 is about. An earlier version of this entry said the count "was already on its own
   line at 1440 on dev". That was wrong: it is only true while the "not saved to disk" note
   shows. Likewise, with that note showing, Opportunities at 1280 overflows by 11px and the
-  toolbar's ⋯ ends at x=1291, off-screen (dev fits). P6 (`a50b48a`, DESIGN 38) fixes both by
+  toolbar's ⋯ ends at x=1291, off-screen (dev fits). P6 (`3ea0efd`, DESIGN 38) fixes both by
   moving the right-hand group (note, count, ⋯) to the tab row and ellipsizing a long note. This
-  was checked on a trial merge (`git merge-tree` of P6 `a50b48a` and this branch; only
+  was checked on a trial merge (`git merge-tree` of P6 `3ea0efd` and this branch; only
   DESIGN.md conflicts): People, Starred and the Email list have their header at y=75 at 1280,
   1440 and 1920; with the note, ⋯ ends at 1264 at 1280; and `test_header_bands_browser`,
   `test_due_soon_p7_browser`, `test_sidebar_v17_browser` and `test_chrome_browser` pass (101

@@ -68,7 +68,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -80,6 +80,7 @@ from atelier.apply_kits import list_kits
 from atelier.calendar_feed import CALENDAR_PATH, build_calendar
 from atelier.inbox import MAX_UPLOAD, Inbox, UnsupportedType, UploadError
 from atelier.kits import KitError, load_kit
+from atelier.marks import LEVELS
 from atelier.me.areas import (
     MAX_BODY as WEIGHTS_MAX_BODY,
 )
@@ -92,9 +93,21 @@ from atelier.me.materials import MAX_BYTES as ME_MAX_UPLOAD
 from atelier.me.materials import MaterialError, MissingMaterial, UnsupportedMaterial
 from atelier.me.service import MeService
 from atelier.refresh_health import REFRESH_FILE, summarize
+from atelier.reminders import FILE_NAME as REMINDERS_FILE
+from atelier.reminders import (
+    LATE,
+    PROGRAMS_FILE,
+    ProgramList,
+    closing,
+    keep_setting,
+    login_gone,
+    own,
+    read_settings,
+    things,
+)
 from atelier.site import SCRIPTS
 from atelier.smart_filters import MAX_INTEREST, MAX_TERM_CHARS, MAX_TERMS, Busy, RateLimited
-from atelier.state import atomic_write_json, back_up_corrupt
+from atelier.state import atomic_write_bytes, atomic_write_json, back_up_corrupt
 from atelier.status import empty_status, load_status
 from atelier.worth import TURNS
 from atelier.writing import library, piece_text
@@ -116,7 +129,6 @@ LIMITS = {
     "moved": 16,
     "mine_why": 200,
 }
-LEVELS = ("interested", "emailed", "replied", "meeting")
 APPS = ("planning", "applied", "interview", "decision")
 KINDS = ("person", "position", "funding", "event", "other")
 BAD_KEYS = frozenset({"__proto__", "constructor", "prototype"})
@@ -205,6 +217,7 @@ API_EXPAND_SEARCH = "/api/expand-search"
 API_SMART = "/api/smart_filters"
 API_ME = "/api/me"
 API_WEIGHTS = "/api/interest-weights"
+API_REMINDERS = "/api/reminders"
 ME_MATERIALS = "/api/me/materials"
 ME_MAX_BODY = 64 * 1024
 CALENDAR = CALENDAR_PATH
@@ -694,6 +707,27 @@ def _drops_many(old: dict[str, Any], new: dict[str, Any]) -> bool:
     return before > 0 and (after == 0 or before - after > PIN_DROP * before)
 
 
+def damage_note(path: Path) -> Path:
+    """Where ``TrackingStore`` says that the tracking file at ``path`` could not be read."""
+    return path.with_name(f"{path.stem}.damage{path.suffix}")
+
+
+def damage_words(note: Path, now: datetime) -> str:
+    """The note that ``TrackingStore`` left when the tracking file could not be read, in words."""
+    try:
+        said = json.loads(note.read_text(encoding="utf-8"))
+        at, restored = datetime.fromisoformat(said["at"]), said["restored"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    if now.replace(tzinfo=None) - at.replace(tzinfo=None) > timedelta(days=DAMAGE_DAYS):
+        return ""
+    what = "went back to its last good copy" if restored else "has no copy of them"
+    return (
+        f"Your saved marks could not be read on {at:%b} {at.day}. atlr {what}; "
+        "the damaged file is kept in local/."
+    )
+
+
 def corrupt_tracking_files(path: Path) -> list[Path]:
     """Files that an unreadable tracking file was moved aside to (newest name last)."""
     if not path.parent.is_dir():
@@ -701,8 +735,13 @@ def corrupt_tracking_files(path: Path) -> list[Path]:
     return sorted(path.parent.glob(f"{path.name}.corrupt-*"))
 
 
+DAMAGE_DAYS = 7  # how long a damaged file is spoken of
+
+
 class TrackingStore:
-    """``local/tracking.json`` with atomic writes, rotating backups and corrupt-file guard."""
+    """``local/tracking.json`` with atomic writes, rotating backups and corrupt-file guard. A copy of
+    what was last read or written stands beside it (``tracking.last-good.json``): a file that cannot
+    be read is moved aside and the copy takes its place, so no reader takes it for no marks at all."""
 
     def __init__(
         self,
@@ -718,23 +757,71 @@ class TrackingStore:
         self.clock = clock
         self.keep_recent = keep_recent
         self.keep_days = keep_days
+        self.last_good = path.with_name(f"{path.stem}.last-good{path.suffix}")
+        self.note = damage_note(path)
         self.notices: list[str] = []
+        self._kept = b""  # what ``last_good`` holds, as far as this process knows
         self._lock = threading.Lock()
 
+    @staticmethod
+    def _parse(data: bytes) -> dict[str, Any]:
+        """A damaged ``order`` is left out alone: how labs are sorted must never hide what was
+        starred or written."""
+        return validate_state(_without_bad_order(parse_json(data)))
+
+    def _keep(self, data: bytes) -> None:
+        if data != self._kept:
+            with contextlib.suppress(OSError):  # a full disk: the file itself is still good
+                atomic_write_bytes(self.last_good, data)
+                self._kept = data
+
+    def _copy(self) -> bytes | None:
+        """The last good copy, else the newest backup that can be read."""
+        older = sorted(self.backups.glob("tracking-*.json"), key=lambda p: p.name, reverse=True)
+        for path in (self.last_good, *older):
+            with contextlib.suppress(OSError, ValueError):
+                data = path.read_bytes()
+                self._parse(data)
+                return data
+        return None
+
     def _load(self) -> dict[str, Any] | None:
-        """The stored state, None when there is none; a file that cannot be read or does not
-        validate is moved aside (ValueError naming the backup). A damaged ``order`` is left out
-        alone: how labs are sorted must never hide what was starred or written."""
+        """The stored state, None when there is none. A file that cannot be read or does not
+        validate is moved aside, and the last good copy takes its place; with no copy, ValueError
+        naming the file moved aside."""
         if not self.path.exists():
             return None
         try:
-            return validate_state(_without_bad_order(parse_json(self.path.read_bytes())))
+            data = self.path.read_bytes()
+            state = self._parse(data)
         except (OSError, ValueError):
-            before = len(self.notices)
-            back_up_corrupt(self.path, self.clock().date(), self.notices)
-            notice = self.notices[before]
-            print(f"atelier serve: {notice}", file=sys.stderr)
-            raise ValueError(notice) from None
+            return self._recover()
+        self._keep(data)
+        return state
+
+    def _recover(self) -> dict[str, Any]:
+        before = len(self.notices)
+        aside = back_up_corrupt(self.path, self.clock().date(), self.notices)
+        copy = self._copy()
+        note = {"at": self.clock().isoformat(), "kept": aside.name, "restored": copy is not None}
+        atomic_write_json(self.note, note)
+        print(f"atelier serve: {self.notices[before]}", file=sys.stderr)
+        if copy is None:
+            raise ValueError(self.notices[before])
+        atomic_write_bytes(self.path, copy)
+        return self._parse(copy)
+
+    def known(self) -> dict[str, Any] | None:
+        """The state for a reader that must not take a missing file for no marks at all (the
+        calendar, the reminders): the last good copy stands in. The page fills the file again."""
+        with self._lock:
+            state = self._load()
+            copy = self._copy() if state is None else None
+            return self._parse(copy) if copy is not None else state
+
+    def damage(self, now: datetime) -> str:
+        """What happened to a file that could not be read, for a week; "" otherwise."""
+        return damage_words(self.note, now)
 
     def _revision(self) -> str:
         try:
@@ -773,6 +860,7 @@ class TrackingStore:
                     self._pin()
                 state = {**{k: current[k] for k in _SORTING if k in current}, **state}
             atomic_write_json(self.path, state)
+            self._keep(self.path.read_bytes())
             return self._revision()
 
     def _target(self, prefix: str) -> Path:
@@ -807,23 +895,26 @@ class TrackingStore:
                 p.unlink()
 
 
-def load_items(data_json: Path) -> list[dict[str, Any]]:
-    """The items of the site data at ``data_json`` (none yet: no items); OSError or ValueError
-    when the file cannot be read."""
-    if not data_json.is_file():
-        return []
-    payload = json.loads(data_json.read_text(encoding="utf-8"))
-    if not isinstance(payload, dict):
-        raise ValueError("data.json is not an object")  # noqa: TRY004
-    raw = payload.get("items", [])
-    return [i for i in raw if isinstance(i, dict)] if isinstance(raw, list) else []
+def program_list(data_json: Path, store: TrackingStore) -> ProgramList:
+    """The programs of the site data at ``data_json`` for the calendar and the reminders, with their
+    last good copy beside the user's marks."""
+    return ProgramList(data_json, store.path.with_name(PROGRAMS_FILE))
 
 
-def feed_text(data_json: Path, store: TrackingStore, *, now: datetime | None = None) -> str:
-    """The calendar feed for the site data at ``data_json`` (none yet: no events) and the
-    stored tracking state; OSError or ValueError when either file cannot be read."""
-    items = load_items(data_json)
-    text, _ = build_calendar(items, store.read(), now=now or datetime.now(UTC))
+def feed_text(
+    programs: ProgramList,
+    store: TrackingStore,
+    kits: Path | None = None,
+    *,
+    now: datetime | None = None,
+) -> str:
+    """The calendar feed for ``programs`` (none yet: no events), the stored tracking state and the
+    applications in the folder ``kits``; OSError or ValueError when one cannot be read."""
+    now = now or datetime.now(UTC)
+    items, names, _ = programs.read()
+    text, _ = build_calendar(
+        items, store.known(), now=now, names=names, kits=list_kits(kits) if kits else ()
+    )
     return text
 
 
@@ -847,7 +938,12 @@ class AtelierServer(ThreadingHTTPServer):
         meaning: "MeaningSearch | None" = None,
         weights_path: Path | None = None,
         writing_dir: Path | None = None,
+        clock: Callable[[], datetime] = lambda: local_now(),
+        agents: Path | None = None,
     ) -> None:
+        self.clock = clock
+        self.agents = agents
+        self.programs = program_list(site_dir / "data.json", store)
         self.writing_dir = writing_dir
         self.me = me
         self.weights_path = weights_path
@@ -980,6 +1076,9 @@ class _Handler(BaseHTTPRequestHandler):
         if path == CALENDAR:
             self._get_calendar()
             return
+        if path == API_REMINDERS:
+            self._get_reminders()
+            return
         entry = STATIC.get(path)
         file = self.server.site_dir / entry[0] if entry else None
         if entry is None or file is None or not file.is_file():
@@ -993,12 +1092,51 @@ class _Handler(BaseHTTPRequestHandler):
         """``GET /calendar.ics``: the deadline feed (``atelier.calendar_feed``), built fresh from
         ``data.json`` and the tracking file; the same host check as every route."""
         try:
-            text = feed_text(self.server.site_dir / "data.json", self.server.store)
+            text = feed_text(self.server.programs, self.server.store, self.server.kits_dir)
         except (OSError, ValueError) as exc:
             print(f"atelier serve: calendar unavailable: {exc}", file=sys.stderr)
             self._send(HTTPStatus.INTERNAL_SERVER_ERROR, b"calendar unavailable\n")
             return
         self._send(HTTPStatus.OK, text.encode("utf-8"), "text/calendar; charset=utf-8")
+
+    def _get_reminders(self) -> None:
+        """``GET /api/reminders``: what the Mac app announces (``atelier.reminders``), read fresh:
+        ``{own, closing, summary, login, notice}`` (``login``: the app starts with the Mac; ``notice``:
+        what of the user's files could not be read). The same Host and Origin checks as ``/api/kits``."""
+        if not self._same_origin(required=False):
+            self._send(HTTPStatus.FORBIDDEN, b"forbidden origin\n")
+            return
+        store, now = self.server.store, self.server.clock()
+        try:
+            items, names, notice = self.server.programs.read()
+            folder = self.server.kits_dir
+            kits = list_kits(folder) if folder else []
+            found = things(items, store.known(), now, names=names, kits=kits)
+        except (OSError, ValueError) as exc:
+            print(f"atelier serve: reminders unavailable: {exc}", file=sys.stderr)
+            self._send(HTTPStatus.INTERNAL_SERVER_ERROR, b"reminders unavailable\n")
+            return
+        kept = read_settings(store.path.parent / REMINDERS_FILE)
+        out = {
+            "own": own(found, now, back=LATE),
+            "closing": closing(found, now),
+            "summary": kept["summary"],
+            "login": kept["login"] == "on",
+            "notice": store.damage(now) or notice,
+        }
+        self._json(HTTPStatus.OK, out)
+
+    def _put_reminders(self, body: bytes) -> None:
+        """``PUT /api/reminders``: how often the summary comes (from the page) or what macOS allows
+        (from the app)."""
+        try:
+            keep_setting(self.server.store.path.parent / REMINDERS_FILE, parse_json(body))
+        except ValueError as exc:
+            self._send(HTTPStatus.BAD_REQUEST, f"{exc}\n".encode())
+        except OSError as exc:
+            self._send(HTTPStatus.INTERNAL_SERVER_ERROR, f"not saved: {exc}\n".encode())
+        else:
+            self._send(HTTPStatus.NO_CONTENT)
 
     def _get_state(self) -> None:
         try:
@@ -1279,6 +1417,12 @@ class _Handler(BaseHTTPRequestHandler):
         out = load_status(path) if path is not None else empty_status("missing")
         if path is not None:
             out["refresh"] = summarize(path.parent / REFRESH_FILE, local_now())
+        store = self.server.store
+        out["reminders"] = {
+            **read_settings(store.path.parent / REMINDERS_FILE),
+            "notice": store.damage(self.server.clock()) or self.server.programs.notice(),
+            "login_gone": login_gone(self.server.agents),
+        }
         self._json(HTTPStatus.OK, out)
 
     def _get_kit(self) -> None:
@@ -1363,7 +1507,8 @@ class _Handler(BaseHTTPRequestHandler):
     def do_PUT(self) -> None:
         if not self._guard():
             return
-        if self._path() != API_STATE:
+        path = self._path()
+        if path not in (API_STATE, API_REMINDERS):
             self._send(HTTPStatus.METHOD_NOT_ALLOWED, b"method not allowed\n")
             return
         if not self._same_origin(required=False):
@@ -1377,8 +1522,11 @@ class _Handler(BaseHTTPRequestHandler):
         if length is None:
             self._send(HTTPStatus.LENGTH_REQUIRED, b"content length required\n")
             return
-        if length > MAX_BODY:
+        if length > (MAX_BODY if path == API_STATE else MAX_EXPAND_BODY):
             self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, b"body too large\n")
+            return
+        if path == API_REMINDERS:
+            self._put_reminders(self.rfile.read(length))
             return
         try:
             state = validate_state(parse_json(self.rfile.read(length)))
@@ -1584,13 +1732,16 @@ def make_server(
     meaning: "MeaningSearch | None" = None,
     weights_path: Path | None = None,
     writing_dir: Path | None = None,
+    clock: Callable[[], datetime] = lambda: local_now(),
+    agents: Path | None = None,
 ) -> AtelierServer:
     """A server bound to 127.0.0.1:``port`` (0 picks a free port); ``status_path`` is the
     ``local/status.json`` that ``GET /api/status`` reads; ``kits_dir`` the
     ``local/applications`` folder that ``GET /api/kit`` reads; ``smart`` serves the
     smart-filter routes (``/api/expand``, ``/api/smart_filters``; 404 without it) and
     ``meaning`` the search-by-meaning route (``/api/expand-search``; 404 without it) and
-    ``weights_path`` the ``/api/interest-weights`` file (404 without it)."""
+    ``weights_path`` the ``/api/interest-weights`` file (404 without it). ``clock`` says what is
+    over for the reminders, ``agents`` (~/Library/LaunchAgents) whether the Mac app still starts."""
     return AtelierServer(
         port,
         site_dir,
@@ -1603,4 +1754,6 @@ def make_server(
         meaning=meaning,
         weights_path=weights_path,
         writing_dir=writing_dir,
+        clock=clock,
+        agents=agents,
     )

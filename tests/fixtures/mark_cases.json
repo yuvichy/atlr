@@ -1,0 +1,235 @@
+{
+  "about": "Your marks when a program has another id than the one they were saved under (docs/architecture.md, 'Marks under old ids'). The page (site/app.js followFormerIds), the calendar (atelier.marks) and the reminders (app/macos/Logic.swift) must all give 'want'. items: what data.json says of the programs; marks: the saved records by id; want: the records by the id each program has now. Swift compares only the fields that decide a reminder (star, done, nfm, app, due).",
+  "cases": [
+    {
+      "name": "a mark under the current id stays as it is",
+      "items": [{"id": "prize"}],
+      "marks": {"prize": {"star": true, "due": "2027-01-10"}},
+      "want": {"prize": {"star": true, "due": "2027-01-10"}}
+    },
+    {
+      "name": "a star under a former id follows",
+      "items": [{"id": "prize", "former_ids": ["prize-old"]}],
+      "marks": {"prize-old": {"star": true, "star_at": "2026-12-01T10:00:00.000Z"}},
+      "want": {"prize": {"star": true, "star_at": "2026-12-01T10:00:00.000Z"}}
+    },
+    {
+      "name": "a note under the current id does not hide the star under a former one",
+      "items": [{"id": "prize", "former_ids": ["prize-old"]}],
+      "marks": {"prize": {"note": "ask Kim"}, "prize-old": {"star": true}},
+      "want": {"prize": {"note": "ask Kim", "star": true}}
+    },
+    {
+      "name": "done and a target date under a former id count",
+      "items": [{"id": "prize", "former_ids": ["prize-old"]}],
+      "marks": {
+        "prize": {"star": true},
+        "prize-old": {"done": true, "done_at": "2026-12-02T10:00:00.000Z", "due": "2027-01-05"}
+      },
+      "want": {"prize": {"star": true, "done": true, "done_at": "2026-12-02T10:00:00.000Z", "due": "2027-01-05"}}
+    },
+    {
+      "name": "submitted under a former id is submitted",
+      "items": [{"id": "prize", "former_ids": ["prize-old"]}],
+      "marks": {
+        "prize": {"star": true},
+        "prize-old": {"app": "applied", "dates": {"applied": "2026-12-02T10:00:00.000Z"}}
+      },
+      "want": {"prize": {"star": true, "app": "applied", "dates": {"applied": "2026-12-02T10:00:00.000Z"}}}
+    },
+    {
+      "name": "the current id's own stage, target date, follow-up and dates win",
+      "items": [{"id": "prize", "former_ids": ["prize-old"]}],
+      "marks": {
+        "prize": {
+          "app": "planning", "due": "2027-01-08", "follow": "off",
+          "dates": {"planning": "2026-12-10T10:00:00.000Z"}
+        },
+        "prize-old": {
+          "app": "applied", "due": "2027-01-05", "follow": "2027-01-06",
+          "dates": {"planning": "2026-12-01T10:00:00.000Z", "applied": "2026-12-02T10:00:00.000Z"}
+        }
+      },
+      "want": {
+        "prize": {
+          "app": "planning", "due": "2027-01-08", "follow": "off",
+          "dates": {"planning": "2026-12-10T10:00:00.000Z", "applied": "2026-12-02T10:00:00.000Z"}
+        }
+      }
+    },
+    {
+      "name": "not doing under a former id follows, with its day",
+      "items": [{"id": "prize", "former_ids": ["prize-old"]}],
+      "marks": {"prize": {"star": true}, "prize-old": {"nfm": true, "nfm_at": "2026-12-02T10:00:00.000Z"}},
+      "want": {"prize": {"star": true, "nfm": true, "nfm_at": "2026-12-02T10:00:00.000Z"}}
+    },
+    {
+      "name": "not doing on a merged copy never hides the program, its star follows",
+      "items": [{"id": "prize", "merged_ids": ["prize-copy"]}],
+      "marks": {"prize-copy": {"star": true, "nfm": true, "nfm_at": "2026-12-02T10:00:00.000Z"}},
+      "want": {"prize": {"star": true, "moved_from": ["prize-copy"]}}
+    },
+    {
+      "name": "a merged copy with nothing but not doing leaves nothing",
+      "items": [{"id": "prize", "merged_ids": ["prize-copy"]}],
+      "marks": {"prize-copy": {"nfm": true, "nfm_at": "2026-12-02T10:00:00.000Z"}},
+      "want": {}
+    },
+    {
+      "name": "such a copy changes nothing on a program with marks, which remembers it",
+      "items": [{"id": "prize", "merged_ids": ["prize-copy"]}],
+      "marks": {"prize": {"star": true}, "prize-copy": {"nfm": true}},
+      "want": {"prize": {"star": true, "moved_from": ["prize-copy"]}}
+    },
+    {
+      "name": "several old ids: former ones first, as they are listed, then merged ones",
+      "items": [{"id": "prize", "former_ids": ["prize-b", "prize-a"], "merged_ids": ["prize-copy"]}],
+      "marks": {
+        "prize-a": {"note": "a", "due": "2027-01-01"},
+        "prize-b": {"note": "b", "due": "2027-01-02"},
+        "prize-copy": {"note": "copy", "due": "2027-01-03", "star": true}
+      },
+      "want": {
+        "prize": {"note": "b\na\ncopy", "due": "2027-01-02", "star": true, "moved_from": ["prize-copy"]}
+      }
+    },
+    {
+      "name": "an id that is a program's own now is never taken from it",
+      "items": [{"id": "prize", "former_ids": ["grant"], "merged_ids": ["grant"]}, {"id": "grant"}],
+      "marks": {"grant": {"star": true}},
+      "want": {"grant": {"star": true}}
+    },
+    {
+      "name": "an old id that two programs list goes to the first",
+      "items": [{"id": "prize", "merged_ids": ["old"]}, {"id": "grant", "former_ids": ["old"]}],
+      "marks": {"old": {"star": true}},
+      "want": {"prize": {"star": true, "moved_from": ["old"]}}
+    },
+    {
+      "name": "a copy that is listed on its own again gets the marks back, and both keep them",
+      "items": [{"id": "prize"}, {"id": "prize-copy"}],
+      "marks": {"prize": {"star": true, "due": "2027-01-10", "moved_from": ["prize-copy", "gone"]}},
+      "want": {
+        "prize": {"star": true, "due": "2027-01-10", "moved_from": ["gone"]},
+        "prize-copy": {"star": true, "due": "2027-01-10"}
+      }
+    },
+    {
+      "name": "what such a copy says itself stays first",
+      "items": [{"id": "prize"}, {"id": "prize-copy"}],
+      "marks": {
+        "prize": {"star": true, "due": "2027-01-10", "moved_from": ["prize-copy"]},
+        "prize-copy": {"due": "2027-01-04"}
+      },
+      "want": {
+        "prize": {"star": true, "due": "2027-01-10"},
+        "prize-copy": {"star": true, "due": "2027-01-04"}
+      }
+    },
+    {
+      "name": "the higher outreach status wins, one of your own is above the built-in ones",
+      "statuses": {"out": ["offered"], "app": []},
+      "items": [{"id": "prize", "former_ids": ["prize-old"]}, {"id": "grant", "former_ids": ["grant-old"]}],
+      "marks": {
+        "prize": {"level": "interested"},
+        "prize-old": {"level": "emailed"},
+        "grant": {"level": "offered"},
+        "grant-old": {"level": "replied"}
+      },
+      "want": {"prize": {"level": "emailed"}, "grant": {"level": "offered"}}
+    },
+    {
+      "name": "your rating is the current id's, your latest word on worth wins",
+      "items": [{"id": "prize", "former_ids": ["prize-old"]}],
+      "marks": {
+        "prize": {"mine_fit": 4, "mine_at": "2026-12-01T10:00:00.000Z", "worth": "show", "worth_at": "2026-12-01T10:00:00.000Z"},
+        "prize-old": {"mine_fit": 2, "mine_why": "far", "mine_at": "2026-12-05T10:00:00.000Z", "worth": "hide", "worth_at": "2026-12-05T10:00:00.000Z"}
+      },
+      "want": {
+        "prize": {"mine_fit": 4, "mine_at": "2026-12-01T10:00:00.000Z", "worth": "hide", "worth_at": "2026-12-05T10:00:00.000Z"}
+      }
+    },
+    {
+      "name": "a star taken off later does not come back from an older id",
+      "items": [{"id": "prize", "former_ids": ["prize-old"]}],
+      "marks": {
+        "prize": {"note": "x", "star_at": "2026-12-20T10:00:00.000Z"},
+        "prize-old": {"star": true, "star_at": "2026-12-01T10:00:00.000Z"}
+      },
+      "want": {"prize": {"note": "x", "star_at": "2026-12-20T10:00:00.000Z"}}
+    },
+    {
+      "name": "of a star and a dismissal the newer one counts: the star",
+      "items": [{"id": "prize", "former_ids": ["prize-old"]}],
+      "marks": {
+        "prize": {"star": true, "star_at": "2026-12-20T10:00:00.000Z"},
+        "prize-old": {"nfm": true, "nfm_at": "2026-12-01T10:00:00.000Z"}
+      },
+      "want": {"prize": {"star": true, "star_at": "2026-12-20T10:00:00.000Z"}}
+    },
+    {
+      "name": "of a star and a dismissal the newer one counts: the dismissal",
+      "items": [{"id": "prize", "former_ids": ["prize-old"]}],
+      "marks": {
+        "prize": {"star": true, "star_at": "2026-12-01T10:00:00.000Z"},
+        "prize-old": {"nfm": true, "nfm_at": "2026-12-20T10:00:00.000Z"}
+      },
+      "want": {
+        "prize": {"star": true, "star_at": "2026-12-01T10:00:00.000Z", "nfm": true, "nfm_at": "2026-12-20T10:00:00.000Z"}
+      }
+    },
+    {
+      "name": "also in one record: starred again after not doing",
+      "items": [{"id": "prize"}],
+      "marks": {
+        "prize": {"star": true, "star_at": "2026-12-20T10:00:00.000Z", "nfm": true, "nfm_at": "2026-12-01T10:00:00.000Z"}
+      },
+      "want": {"prize": {"star": true, "star_at": "2026-12-20T10:00:00.000Z"}}
+    },
+    {
+      "name": "done and taken back later stays taken back",
+      "items": [{"id": "prize", "former_ids": ["prize-old"]}],
+      "marks": {
+        "prize": {"star": true, "done_at": "2026-12-20T10:00:00.000Z"},
+        "prize-old": {"done": true, "done_at": "2026-12-01T10:00:00.000Z"}
+      },
+      "want": {"prize": {"star": true, "done_at": "2026-12-20T10:00:00.000Z"}}
+    },
+    {
+      "name": "the copy that is kept changes over, and back: a record never comes from itself",
+      "items": [{"id": "b", "merged_ids": ["a"]}],
+      "marks": {"a": {"star": true, "moved_from": ["b"]}},
+      "want": {"b": {"star": true, "moved_from": ["a"]}}
+    },
+    {
+      "name": "one that says it came from itself is put right, so that a star taken off stays off",
+      "items": [{"id": "a"}, {"id": "b"}],
+      "marks": {
+        "a": {"star_at": "2026-12-24T10:00:00.000Z"},
+        "b": {"star": true, "star_at": "2026-12-20T10:00:00.000Z", "moved_from": ["b", "a"]}
+      },
+      "want": {
+        "a": {"star_at": "2026-12-24T10:00:00.000Z"},
+        "b": {"star": true, "star_at": "2026-12-20T10:00:00.000Z"}
+      }
+    },
+    {
+      "name": "a chain of copies that are all listed again: each has what the later ones say, in any order",
+      "items": [{"id": "a"}, {"id": "b"}, {"id": "c"}],
+      "marks": {"c": {"star": true, "moved_from": ["b"]}, "b": {"note": "n", "moved_from": ["a"]}},
+      "want": {"a": {"star": true, "note": "n"}, "b": {"star": true, "note": "n"}, "c": {"star": true}}
+    },
+    {
+      "name": "two that say they came from each other",
+      "items": [{"id": "a"}, {"id": "b"}],
+      "marks": {"a": {"star": true, "moved_from": ["b"]}, "b": {"due": "2027-01-04", "moved_from": ["a"]}},
+      "want": {"a": {"star": true, "due": "2027-01-04"}, "b": {"star": true, "due": "2027-01-04"}}
+    },
+    {
+      "name": "a mark whose id no program lists stays under it",
+      "items": [{"id": "prize"}],
+      "marks": {"gone": {"star": true}},
+      "want": {"gone": {"star": true}}
+    }
+  ]
+}

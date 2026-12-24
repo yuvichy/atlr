@@ -10,7 +10,8 @@ produces a precise, idempotent plan and Claude applies it:
 The events are exactly the ones in the .ics feed (``calendar_feed.events``), with the same
 title, link and stage, and nothing more: a timed deadline (``dateTime`` in UTC) when the page
 states its exact time, else an all-day event (follow-ups are always all-day). Each has a stable
-key, ``atlr-`` plus a hash of the item id and the kind ("deadline" or "follow"); it is stored in
+key, ``atlr-`` plus a hash of the item id and the kind ("deadline", "own", "follow" or "grant"); it
+is stored in
 the Google event's
 ``extendedProperties.private.atlrKey`` so a later sync finds the event again. The date is not
 in the key: a moved deadline updates the event. Follow-up reminders for people you have emailed
@@ -28,19 +29,22 @@ Applied file::
 
 import hashlib
 import json
-from datetime import UTC, date, timedelta
+from collections.abc import Iterable
+from datetime import UTC, date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
 from atelier.calendar_feed import (
     TIMED_MINUTES,
     Event,
-    deadline_instant,
+    alarms,
     description_lines,
     event_link,
     event_summary,
     events,
 )
+from atelier.kit_links import Kit
+from atelier.reminders import Names
 from atelier.state import atomic_write_json
 
 CALENDAR_NAME = "atlr"
@@ -56,10 +60,13 @@ def event_key(item_id: str, kind: str = "deadline") -> str:
 
 def _body(ev: Event, key: str) -> dict[str, Any]:
     item, due = ev.item, ev.due
+    start_of = ev.at or datetime.combine(due, time()).astimezone()
+    # Google takes minutes before the start, so none on the morning of an all-day event itself
+    early = (round((start_of - moment).total_seconds() / 60) for moment, _ in alarms(ev))
+    popups = [{"method": "popup", "minutes": m} for m in early if m >= 0]
     lines = description_lines(item, ev.stage, event_link(item, ev.kind), ev.kind)
-    instant = deadline_instant(item, due) if ev.kind == "deadline" else None
-    if instant is not None:  # the exact moment, in UTC: Google shows it in the user's zone
-        start = instant.astimezone(UTC)
+    if ev.at is not None:  # the exact moment, in UTC: Google shows it in the user's zone
+        start = ev.at.astimezone(UTC)
         end = start + timedelta(minutes=TIMED_MINUTES)
         when = {
             "start": {"dateTime": start.isoformat(), "timeZone": "UTC"},
@@ -75,7 +82,7 @@ def _body(ev: Event, key: str) -> dict[str, Any]:
         "description": "\n".join(lines),
         **when,
         "transparency": "transparent",
-        "reminders": {"useDefault": True},
+        "reminders": {"useDefault": False, "overrides": popups},
         "extendedProperties": {"private": {"atlrKey": key}},
     }
 
@@ -101,12 +108,14 @@ def build_plan(
     state: dict[str, Any] | None,
     ledger: dict[str, dict[str, str]],
     today: date,
+    names: Names | None = None,
+    kits: Iterable[Kit] = (),
 ) -> dict[str, Any]:
     """The create/update/delete lists that bring Google Calendar in line with the feed."""
     create: list[dict[str, Any]] = []
     update: list[dict[str, Any]] = []
     wanted: set[str] = set()
-    for ev in events(items, state, today):
+    for ev in events(items, state, today, names, kits):
         key = event_key(ev.item["id"], ev.kind)
         body = _body(ev, key)
         entry: dict[str, Any] = {"key": key, "hash": _hash(body), "event": body}

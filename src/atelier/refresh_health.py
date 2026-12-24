@@ -276,8 +276,11 @@ def notify_once(path: Path, now: datetime, notify: Notifier) -> bool:
         return False
     said = f"{summary['text']}. {summary['detail']}"
     if key.startswith("problem:"):
-        lines = [p.removeprefix("opportunities.toml: ") for p in summary["problems"]]
-        said = "To fix in opportunities.toml: " + "; ".join(lines)
+        found = summary["problems"]
+        grants = [p for p in found if p.startswith("grants.toml")]  # each names its file
+        lines = [p.removeprefix("opportunities.toml: ") for p in found if p not in grants]
+        parts = [("To fix in opportunities.toml: ", lines), ("To fix in ", grants)]
+        said = ". ".join(head + "; ".join(lines) for head, lines in parts if lines)
     notify("atlr: refresh needs a look", said)
     data["notified"] = key
     _write(path, data)

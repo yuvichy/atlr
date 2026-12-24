@@ -17,8 +17,15 @@ struct SiteCheck {
             try await api.add(QuickEntry(title: "Second", url: "", due: nil, note: ""))
             let (data, _) = try await api.state()
             print(data.map { String(decoding: $0, as: UTF8.self) } ?? "none")
-            let catalog = try await api.catalog()
-            print("catalog \(parseCatalog(catalog).count)")
+            print("told \(await api.tell(.denied))")
+            switch await api.announcements() {
+            case .success(let said): print("announced \(said.own.map(\.title))")
+            case .failure(let why): print("silent: \(why)")
+            }
+            var nobody = SiteAPI(base: URL(string: "http://127.0.0.1:9/")!)
+            if case .failure(let why) = await nobody.announcements() { print("nobody: \(why)") }
+            nobody = SiteAPI(base: base.appendingPathComponent("theme.js/"))
+            if case .failure(let why) = await nobody.announcements() { print("another server: \(why)") }
             print("ok")
         } catch {
             print("error: \(error.localizedDescription)"); exit(1)

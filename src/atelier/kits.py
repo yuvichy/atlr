@@ -3,7 +3,7 @@ panel shows. These are the questions (with any word or character limit), what is
 the link to the real form, the AI-use policy and the overlaps that the folder's ``README.md``
 lists for this program.
 
-Kits are Markdown files written while preparing applications. They share these headings:
+Kits are Markdown files with an application's questions. They share these headings:
 "At a glance", "Exactly what they ask", "What I need from you" (or
 "Still to do"), "Submit steps" and sometimes
 "AI-use policy". A kit without them still shows its list items as questions.

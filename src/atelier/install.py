@@ -11,8 +11,8 @@ Files written (all under the user's HOME, plus the repo's ``local/logs/``):
 The plists are filled from ``scripts/*.plist.template`` with absolute paths for ``uv``, the repo
 and ``claude`` (launchd jobs get a minimal PATH), values XML-escaped. Each agent is (re)loaded
 with ``launchctl bootout`` then ``bootstrap`` in the ``gui/<uid>`` domain. Every action is
-printed. ``uninstall`` unloads both agents and removes only files that are ours (our label in
-the plist, a loopback URL in the shortcut).
+printed. ``uninstall`` unloads both agents, and the Mac app's own that opens it at login, and removes
+only files that are ours (our label in the plist, a loopback URL in the shortcut).
 """
 
 import os
@@ -23,6 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from xml.sax.saxutils import escape
 
+from atelier.reminders import APP_LABEL
 from atelier.server import DEFAULT_PORT
 
 SERVE_LABEL = "com.atelier.serve"
@@ -58,7 +59,7 @@ def search_path(config: InstallConfig) -> str:
     return ":".join(dict.fromkeys(dirs))
 
 
-def _agents(home: Path) -> Path:
+def agents_folder(home: Path) -> Path:
     return home / "Library" / "LaunchAgents"
 
 
@@ -83,7 +84,9 @@ def planned_files(config: InstallConfig) -> list[tuple[Path, bytes]]:
     files: list[tuple[Path, bytes]] = []
     for label in LABELS:
         template = (config.repo / "scripts" / f"{label}.plist.template").read_text("utf-8")
-        files.append((_agents(config.home) / f"{label}.plist", render(template, values).encode()))
+        files.append(
+            (agents_folder(config.home) / f"{label}.plist", render(template, values).encode())
+        )
     files.append((_shortcut(config.home), plistlib.dumps({"URL": _url(config.port)})))
     return files
 
@@ -100,7 +103,7 @@ def install(config: InstallConfig, *, launchctl: Launchctl | None, uid: int) -> 
         print(f"wrote {path}")
     status = 0
     for label in LABELS:
-        plist = _agents(config.home) / f"{label}.plist"
+        plist = agents_folder(config.home) / f"{label}.plist"
         if launchctl is None:
             print(f"not loaded {label} (load it with: launchctl bootstrap gui/{uid} {plist})")
             continue
@@ -123,13 +126,14 @@ def _plist(path: Path) -> dict[str, object] | None:
 
 
 def uninstall(home: Path, *, launchctl: Launchctl | None, uid: int) -> int:
-    """Unload both agents and remove the files ``install`` wrote (only if they are ours)."""
+    """Unload the agents and remove the files that ``install`` and the Mac app wrote (only if they are
+    ours)."""
     removed = 0
-    for label in LABELS:
+    for label in (*LABELS, APP_LABEL):
         if launchctl is not None:
             launchctl(["bootout", f"gui/{uid}/{label}"])
             print(f"unloaded {label} (if it was loaded)")
-        path = _agents(home) / f"{label}.plist"
+        path = agents_folder(home) / f"{label}.plist"
         if not path.exists():
             continue
         data = _plist(path)

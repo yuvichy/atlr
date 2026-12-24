@@ -38,14 +38,18 @@ enum PageTheme: String {
 
 @MainActor
 final class ThemeBridge: NSObject, WKScriptMessageHandler {
+    /// The page saved a mark: what is due may have changed.
+    var onSaved: () -> Void = {}
+
     func userContentController(_ userContentController: WKUserContentController,
                                didReceive message: WKScriptMessage) {
         guard message.frameInfo.isMainFrame,
               let url = message.webView?.url, isSite(url),
               message.frameInfo.securityOrigin.host == "127.0.0.1",
               message.frameInfo.securityOrigin.port == 8765,
-              let word = message.body as? String,
-              let theme = PageTheme(rawValue: word) else { return }
+              let word = message.body as? String else { return }
+        if word == "saved" { return onSaved() }
+        guard let theme = PageTheme(rawValue: word) else { return }
         NSApp.appearance = theme.appearance
     }
 }
@@ -188,9 +192,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
     private var statusItem: NSStatusItem!
     private var quickAdd: QuickAddPanel!
     private var notifier: DeadlineNotifier!
+    private let blockedItem = NSMenuItem()
+    private let damagedItem = NSMenuItem()
+    private let silentItem = NSMenuItem()
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.mainMenu = buildMenu()
+        // The login job opens atlr without a window; macOS, reopening what was open, would open one.
+        NSApp.disableRelaunchOnLogin()
+        // a second copy that quit itself (`leaveToAnotherCopy`)
+        DistributedNotificationCenter.default().addObserver(
+            self, selector: #selector(showWindowAction(_:)), name: showName, object: nil)
 
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()  // keeps the site's localStorage between launches
@@ -528,7 +540,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         let api = SiteAPI(base: siteURL)
 
         quickAdd = QuickAddPanel(api: api)
-        quickAdd.onSaved = { [weak self] in self?.webView.reload() }  // shows the new entry
+        quickAdd.onSaved = { [weak self] in
+            self?.webView.reload()  // shows the new entry
+            Task { @MainActor in await self?.notifier.check() }
+        }
         quickAdd.onClosed = { [weak self] in
             if let self, !self.window.isVisible { NSApp.hide(nil) }  // focus goes back
         }
@@ -554,6 +569,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
                               keyEquivalent: "")
         open.target = self
         menu.addItem(open)
+        blockedItem.action = #selector(openNotificationSettings(_:))
+        blockedItem.target = self
+        blockedItem.isHidden = true  // shown only while macOS lets none through
+        menu.addItem(blockedItem)
+        damagedItem.action = #selector(openStatus(_:))
+        damagedItem.target = self
+        damagedItem.isHidden = true
+        menu.addItem(damagedItem)
+        silentItem.action = #selector(showWindowAction(_:))  // the window starts the server if it can
+        silentItem.target = self
+        silentItem.isHidden = true
+        menu.addItem(silentItem)
         if !hotKeyWorks {
             let note = NSMenuItem(title: "Shortcut ⌃⌥Space is taken by another app", action: nil,
                                   keyEquivalent: "")
@@ -567,15 +594,37 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate,
         statusItem.menu = menu
 
         notifier = DeadlineNotifier(api: api)
-        notifier.onOpen = { [weak self] id in self?.openItem(id) }
+        notifier.onOpen = { [weak self] fragment in self?.openPage(fragment) }
+        notifier.onPermission = { [weak self] now in
+            self?.blockedItem.title = now.words ?? ""
+            self?.blockedItem.isHidden = now.words == nil
+        }
+        notifier.onNotice = { [weak self] words in
+            self?.damagedItem.title = words.components(separatedBy: ". ").first ?? ""
+            self?.damagedItem.isHidden = words.isEmpty
+        }
+        notifier.onSilence = { [weak self] why in
+            self?.silentItem.title = why?.words ?? ""
+            self?.silentItem.isHidden = why == nil
+        }
+        themeBridge.onSaved = { [weak self] in Task { @MainActor in await self?.notifier.check() } }
         notifier.start()
     }
 
     @objc func showQuickAdd(_ sender: Any?) { quickAdd.toggle() }
 
-    /// A clicked notification: bring atlr up on that item (the site reads "#item=<id>").
-    private func openItem(_ id: String) {
-        guard let url = itemURL(id, base: siteURL) else { return }
+    /// The page's Status says the rest.
+    @objc func openStatus(_ sender: Any?) { openPage("status") }
+
+    /// System Settings › Notifications, where atlr's can be turned on.
+    @objc func openNotificationSettings(_ sender: Any?) {
+        let pane = "x-apple.systempreferences:com.apple.Notifications-Settings.extension"
+        if let url = URL(string: pane) { NSWorkspace.shared.open(url) }
+    }
+
+    /// A clicked notification: bring atlr up on that item or page ("#item=<id>", "#deadlines").
+    private func openPage(_ fragment: String) {
+        guard let url = pageURL(fragment, base: siteURL) else { return }
         showWindow()
         if !offline.isHidden {
             pendingURL = url
@@ -708,7 +757,31 @@ extension WKWebView {
     @objc func resetMagnification(_ sender: Any?) { magnification = 1.0 }
 }
 
+let showName = Notification.Name("local.atelier.app.show")
+
+/// macOS starts a second atlr for another copy of the app. One stays (`copyThatStays`): when that is
+/// another one, it shows its window (not at login) and this one is gone; else the others quit.
+@MainActor
+func leaveToAnotherCopy() {
+    let me = NSRunningApplication.current
+    guard let id = Bundle.main.bundleIdentifier else { return }
+    let others = NSRunningApplication.runningApplications(withBundleIdentifier: id)
+        .filter { $0 != me && !$0.isTerminated }
+    let copies = (others + [me]).map {
+        Copy(path: $0.bundleURL?.path ?? "", started: $0.launchDate ?? Date(), pid: $0.processIdentifier)
+    }
+    guard !others.isEmpty, let stays = copyThatStays(copies) else { return }
+    if stays.pid == me.processIdentifier { return others.forEach { $0.terminate() } }
+    if !CommandLine.arguments.contains("--background") {
+        if #available(macOS 14, *) { NSApplication.shared.yieldActivation(toApplicationWithBundleIdentifier: id) }
+        DistributedNotificationCenter.default().postNotificationName(showName, object: nil, deliverImmediately: true)
+        others.first { $0.processIdentifier == stays.pid }?.activate()
+    }
+    exit(0)
+}
+
 let app = NSApplication.shared
+leaveToAnotherCopy()
 let delegate = AppDelegate()
 app.delegate = delegate
 app.setActivationPolicy(.regular)

@@ -1,5 +1,5 @@
 // atlr's calls to the local server (Foundation only, so the check in tests/site_check.swift can
-// run it against a throwaway server): the two reads the notifications need, and the quick-add
+// run it against a throwaway server): what is due and what macOS allows, and the quick-add
 // save that goes through the same PUT /api/state the page uses, with its If-Match revision.
 
 import Foundation
@@ -45,11 +45,23 @@ struct SiteAPI: Sendable {
         }
     }
 
-    /// The program list the site is built from (about 10 MB).
-    func catalog() async throws -> Data {
-        let (data, http) = try await send(request("data.json", timeout: 60))
-        guard http.statusCode == 200 else { throw SiteError.refused("data.json: \(http.statusCode)") }
-        return data
+    /// What is due (GET /api/reminders), or why it is not known.
+    func announcements() async -> Result<Announcements, Silence> {
+        guard let (data, http) = try? await send(request("api/reminders", timeout: 30)) else {
+            return .failure(.down)
+        }
+        if http.statusCode == 200, let said = parseAnnouncements(data) { return .success(said) }
+        // a server that was started before an update knows neither the address nor the answer
+        return .failure(http.statusCode == 404 || http.statusCode == 200 ? .old : .down)
+    }
+
+    /// Tells the server whether macOS lets the notifications through, so the page can say so. False
+    /// when it did not answer.
+    func tell(_ permission: Permission) async -> Bool {
+        var put = request("api/reminders", method: "PUT")
+        put.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        put.httpBody = try? JSONEncoder().encode(["permission": permission.rawValue])
+        return (try? await send(put))?.1.statusCode == 204
     }
 
     /// The saved state (nil when none yet) and the revision to send back with a change.

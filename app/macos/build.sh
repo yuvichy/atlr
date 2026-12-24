@@ -3,13 +3,16 @@
 # Line Tools, signs it ad hoc, and installs it to ~/Applications/atlr.app. A copy under the
 # old name (~/Applications/Atelier.app) is removed only if its bundle id is this app's.
 #   app/macos/build.sh               build and install
-#   app/macos/build.sh --no-install  build only (app/macos/build/atlr.app)
+#   app/macos/build.sh --no-install  build only (app/macos/build/atlr.built)
+# macOS opens an app by its id and may take any copy it knows, so there is never a second one: the
+# build is a folder that is no app yet and is moved into place, and other copies are named.
 set -euo pipefail
 
 HERE="$(CDPATH= cd -P -- "$(dirname -- "$0")" && pwd -P)"
 BUILD="$HERE/build"
-APP="$BUILD/atlr.app"
+APP="$BUILD/atlr.built"
 BUNDLE_ID="local.atelier.app"
+LSREGISTER="${ATLR_LSREGISTER:-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister}"
 DEST_DIR="$HOME/Applications"
 INSTALL=1
 [[ "${1:-}" == "--no-install" ]] && INSTALL=0
@@ -19,7 +22,8 @@ command -v swiftc >/dev/null || { echo "swiftc not found: run xcode-select --ins
 MIN_OS="$(/usr/libexec/PlistBuddy -c 'Print :LSMinimumSystemVersion' "$HERE/Info.plist")"
 TARGET="$(uname -m)-apple-macos$MIN_OS"
 
-# Only ever replaces its own build folder.
+# Only ever replaces its own build folder. macOS may know the app that earlier versions left there.
+"$LSREGISTER" -u "$BUILD/atlr.app" >/dev/null 2>&1 || true
 rm -rf "$BUILD"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 
@@ -90,8 +94,14 @@ if [[ -e "$OLD_APP" ]]; then
     echo "left $OLD_APP alone (bundle id '$OLD_NAME_ID', not $BUNDLE_ID)" >&2
   fi
 fi
-ditto "$APP" "$TARGET_APP"
+mv "$APP" "$TARGET_APP"
 codesign --verify --strict "$TARGET_APP"
+rm -rf "$BUILD"
 # Tell Launch Services about the new copy so the Dock and Spotlight pick up the icon.
-/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister -f "$TARGET_APP" || true
+"$LSREGISTER" -f "$TARGET_APP" || true
 echo "installed $TARGET_APP"
+"$LSREGISTER" -dump 2>/dev/null | sed -n 's|^path: *\(/.*/atlr\.app\) (0x.*|\1|p' | sort -u | while read -r other; do
+  if [[ "$other" != "$TARGET_APP" && -d "$other" ]]; then
+    echo "another copy that macOS could open instead: $other" >&2
+  fi
+done

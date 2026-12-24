@@ -5,11 +5,13 @@ State lives under ``data/`` and ``local/``, both gitignored (it holds personal d
 
 import json
 import os
+import re
 import tempfile
 from collections import Counter
 from collections.abc import Iterable
+from collections.abc import Set as AbstractSet
 from dataclasses import fields, is_dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -44,7 +46,14 @@ MAX_FORMER_IDS = 16  # aliases kept per item (newest first)
 DEFAULT_STATE_PATH = Path("data/state.json")
 DEFAULT_DISMISSED_PATH = Path("local/dismissed.json")
 
-_DATE_FIELDS = {"deadline", "first_seen", "last_checked", "source_snapshot", "page_changed"}
+_DATE_FIELDS = {
+    "deadline",
+    "first_seen",
+    "last_checked",
+    "source_snapshot",
+    "page_changed",
+    "starts",
+}
 _TUPLE_FIELDS = {
     "source_urls",
     "fields",
@@ -515,9 +524,9 @@ def _from_json(raw: dict[str, Any], today: date) -> Opportunity:
 # ---- file handling ----------------------------------------------------------------------
 
 
-def back_up_corrupt(path: Path, today: date, warnings: list[str]) -> None:
-    """Move an unusable file aside to ``<name>.corrupt-<date>`` (numeric suffix if taken)
-    and record a warning naming the backup."""
+def back_up_corrupt(path: Path, today: date, warnings: list[str]) -> Path:
+    """Move an unusable file aside to ``<name>.corrupt-<date>`` (numeric suffix if taken),
+    record a warning naming the backup, and return it."""
     stem = f"{path.name}.corrupt-{today.isoformat()}"
     backup = path.with_name(stem)
     n = 0
@@ -526,6 +535,7 @@ def back_up_corrupt(path: Path, today: date, warnings: list[str]) -> None:
         backup = path.with_name(f"{stem}.{n}")
     os.replace(path, backup)
     warnings.append(f"{path} was unreadable or corrupt; moved to {backup} and starting empty")
+    return backup
 
 
 def atomic_write_bytes(path: Path, data: bytes) -> None:
@@ -619,6 +629,12 @@ def identity_keys(is_lab: bool, source_urls: Iterable[str], contact_url: str | N
 
 def _url_keys(item: Opportunity) -> set[str]:
     return identity_keys(item.type is OppType.LAB, item.source_urls, item.contact_url)
+
+
+def is_dismissed(item: Opportunity, dismissed: AbstractSet[str]) -> bool:
+    """Whether the user dismissed ``item`` under its id or one it had before. A merged id never
+    counts: a dismissed copy must not hide the program."""
+    return item.id in dismissed or any(f in dismissed for f in item.former_ids)
 
 
 def _vanished(
@@ -735,6 +751,85 @@ def _former_ids(prev: Opportunity, cur: Opportunity) -> tuple[str, ...]:
     return tuple(ids)[:MAX_FORMER_IDS]
 
 
+_MOVED = r"(?:re-?scheduled|postponed|new date|date changed|moved)"
+_SAYS_MOVED = re.compile(rf"^\W*{_MOVED}\b\W*|[\s\-\u2013\u2014:(\[]+{_MOVED}\b\W*$", re.IGNORECASE)
+JUST_OVER = timedelta(days=7)  # so long a title may say that an event of before was moved
+
+
+def _name(item: Opportunity) -> str:
+    """The title without what says that it was moved ("RESCHEDULED: ")."""
+    return " ".join(_SAYS_MOVED.sub("", item.title).lower().split())
+
+
+def _one_each(items: Iterable[Opportunity]) -> dict[str, Opportunity]:
+    """The items by name, without those whose name another one has too."""
+    found = list(items)
+    count = Counter(_name(i) for i in found)
+    return {_name(i): i for i in found if count[_name(i)] == 1}
+
+
+def follow_moved(
+    items: list[Opportunity],
+    previous: Iterable[Opportunity],
+    read: AbstractSet[str],
+    today: date,
+) -> list[Opportunity]:
+    """``items`` with each event that was moved to another date recognised as the one it was. An
+    event's id has its date in it, so a moved one comes back as a new item, while the old one stays
+    beside it with the old date, or is gone; your star on it, and its reminder, stayed there.
+
+    The same event: one of that name was ahead of ``today`` in ``previous`` (or was to take place in
+    the last days, when the title says that it was moved), exactly one of that name was read now
+    (``read``: the ids that this run's sources gave), on the same page, and the old date is not among
+    them. A name with several dates repeats: each is left alone. The old id becomes a former id, so
+    your marks follow; a dismissal stays."""
+    events = [p for p in previous if p.type is OppType.EVENT and p.deadline]
+    ahead = _one_each(p for p in events if p.deadline and p.deadline > today)
+    recent = _one_each(p for p in events if p.deadline and p.deadline >= today - JUST_OVER)
+    now = _one_each(i for i in items if i.type is OppType.EVENT and i.id in read and i.deadline)
+    same: dict[str, Opportunity] = {}
+    for name, new in now.items():
+        old = ahead.get(name) or (recent.get(name) if _SAYS_MOVED.search(new.title) else None)
+        if old and old.id not in read and _url_keys(old) & _url_keys(new):
+            same[new.id] = old
+    gone = {old.id for old in same.values()}
+    return [
+        replace(
+            i,
+            former_ids=_former_ids(same[i.id], i),
+            first_seen=min(i.first_seen, same[i.id].first_seen),
+            new=False,
+            status=Status.DISMISSED if same[i.id].status is Status.DISMISSED else i.status,
+        )
+        if i.id in same
+        else i
+        for i in items
+        if i.id not in gone
+    ]
+
+
+def keep_marked(
+    items: list[Opportunity],
+    previous: Iterable[Opportunity],
+    marked: AbstractSet[str],
+    today: date,
+) -> list[Opportunity]:
+    """``items`` with the events that the user marked and no source lists any more, until their date:
+    one can be missing from a calendar once and come back with another date (``follow_moved``). The
+    date is unconfirmed then."""
+    here = {i for item in items for i in (item.id, *item.former_ids, *item.merged_ids)}
+    return items + [
+        replace(p, stale=True, new=False, deadline_kind=DeadlineKind.UNCONFIRMED)
+        for p in previous
+        if p.type is OppType.EVENT
+        and p.status is Status.ACTIVE
+        and p.id not in here
+        and p.deadline is not None
+        and p.deadline >= today
+        and not marked.isdisjoint((p.id, *p.former_ids, *p.merged_ids))
+    ]
+
+
 def carry_over(
     previous: list[Opportunity],
     current: list[Opportunity],
@@ -829,9 +924,8 @@ def carry_over(
         m = previous[claimed[ci]] if ci in claimed else None
         # matched through a merged id: only first_seen is handed over, never a dismissal
         via_merged = m is not None and m.id in c.merged_ids
-        is_dismissed = (
-            c.id in dismissed
-            or any(f in dismissed for f in c.former_ids)
+        gone = (
+            is_dismissed(c, dismissed)
             or c.status is Status.DISMISSED
             or (
                 m is not None
@@ -845,7 +939,7 @@ def carry_over(
                 new=m is None,
                 stale=False,
                 first_seen=c.first_seen if m is None else min(c.first_seen, m.first_seen),
-                status=Status.DISMISSED if is_dismissed else c.status,
+                status=Status.DISMISSED if gone else c.status,
                 former_ids=c.former_ids if m is None or via_merged else _former_ids(m, c),
                 merged_ids=c.merged_ids if m is None else _merged_ids(m, c),
             )

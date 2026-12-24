@@ -1,11 +1,9 @@
-"""Retake the README screenshots from the synthetic demo site (a tool, not a test).
+"""Pictures of the pages from the synthetic demo sites, to look at (a tool, not a test).
 
-    uv run python scripts/readme_shots.py docs/images         # the two pictures of the README
-    uv run python scripts/readme_shots.py /tmp/shots --all    # the other pages too, to look at
+    uv run python scripts/readme_shots.py /tmp/shots          # two of the public demo page
+    uv run python scripts/readme_shots.py /tmp/shots --all    # the other pages too, over ``tests/`` data
 
-The two pictures in the README show the public demo page (``scripts/demo_site.py``); its moving picture
-is recorded from the same page. The others (``--all``) show ``tests/`` data.
-
+The README's own pictures show the same demo page (``scripts/demo_site.py``) in the Mac app's window.
 Everything shown is invented: the labs and people of ``tests/research_fixture`` on Research, the
 ``tests/site_demo`` people (example.edu) on the other pages, a few stars and email
 stages seeded into a throwaway browser profile, kits and interest areas written to a temp folder.
@@ -376,7 +374,7 @@ def tell_work(data: dict) -> dict:
 
 
 def demo_shots(browser: Browser, page_dir: Path, out_dir: Path) -> None:
-    """The README's two pictures: a lab's details beside the list, and the programs that are worth it."""
+    """A lab's details beside the list, and the programs that are worth it."""
     day = date(2026, 12, 23)
     index = demo_site.build(page_dir, day)
     for name, tab, cell, keys in (

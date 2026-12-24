@@ -1,4 +1,4 @@
-"""Static site lantern: writes ``data.json`` and ``data.js`` next to the static UI.
+"""Static site generator: writes ``data.json`` and ``data.js`` next to the static UI.
 
 The UI (``STATIC_FILES`` in ``site/``) is committed; the data files are
 gitignored because they hold the user's personal results. ``data.js`` exists because a page
@@ -40,6 +40,7 @@ from atelier.models import (
 )
 from atelier.netguard import public_url
 from atelier.people_dedupe import namesakes
+from atelier.program_dates import program_start
 from atelier.reach import ReachConfig, annotate
 from atelier.research_contract import SCHEMA
 from atelier.search_index import build_blob
@@ -378,6 +379,10 @@ def build_payload(
         payload["failed"].append("Getting there")
         payload["warnings"].append(f"Getting there failed: {type(exc).__name__}: {exc}")
         annotate(payload["items"], None, None, payload["warnings"])
+    for item in payload["items"]:
+        if item.get("type") != "lab":
+            begins = program_start(item, now.date())
+            item["starts"] = begins.isoformat() if begins else None
     if worth is not None:
         try:
             payload["worth"] = annotate_worth(payload["items"], worth, now.date())

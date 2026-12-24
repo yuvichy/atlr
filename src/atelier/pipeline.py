@@ -85,6 +85,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from atelier import directory
+from atelier.apply_kits import list_kits
 from atelier.catalogue import (
     DEFAULT_OPP_TYPES,
     Catalogue,
@@ -126,6 +127,7 @@ from atelier.collectors.discovery import (
     DISCOVERY,
     Runner,
     RunnerError,
+    Step,
     ccrf_sources,
     discover,
     extract_from_page,
@@ -270,7 +272,7 @@ from atelier.researchers import (
     researchers_only,
     save_non_research,
 )
-from atelier.server import corrupt_tracking_files
+from atelier.server import corrupt_tracking_files, damage_note
 from atelier.site import lab_url as site_lab_url
 from atelier.site import write_site
 from atelier.state import (
@@ -278,10 +280,15 @@ from atelier.state import (
     atomic_write_json,
     back_up_corrupt,
     carry_over,
+    follow_moved,
+    is_dismissed,
+    keep_marked,
     load_dismissed,
     load_state,
     save_state,
 )
+from atelier.trip_grants import FILE_NAME as GRANTS_FILE
+from atelier.trip_grants import load_trip_grants
 from atelier.web_fallback import (
     import_research,
     make_fallback,
@@ -469,6 +476,11 @@ class Paths:
         return self.profile.with_name("reach.toml")
 
     @property
+    def grants(self) -> Path:
+        """What you could apply for to pay a trip (``grants.example.toml``)."""
+        return self.profile.with_name(GRANTS_FILE)
+
+    @property
     def writing(self) -> Path:
         """The private writing catalogue and application requirements (``GET /api/apply``)."""
         return self.profile.with_name("writing")
@@ -520,7 +532,8 @@ class Paths:
 class Env:
     """The outside world. ``client`` fetches pages and grant APIs (generic User-Agent),
     ``openalex`` talks to OpenAlex (``openalex_keyed``: it sends an API key, so the larger
-    budget applies); ``runner`` is the AI step (None: disabled, ``--no-ai``);
+    budget applies); ``runner`` is the AI step (None: disabled, ``--no-ai``), which gives
+    each step the tools it is listed with (``discovery.STEP_TOOLS``);
     ``links`` is the link checker's client (None: no link check, cached results still apply);
     ``clock`` is a monotonic clock (link-check spacing and time budget).
     ``setup_warnings`` (e.g. a key file readable by others) are shown on the Coverage tab.
@@ -544,12 +557,11 @@ class Env:
     clock: Callable[[], float] = time.monotonic
     fresh_client: Callable[[], httpx.Client] | None = None
     """A client that keeps no response bodies (the lab crawl reads thousands of pages)."""
-    web_runner: Callable[..., str] | None = None
-    """The web-enabled model call (WebFetch only, scoped per call to the item's host through its
-    ``allowed`` option) that ``atelier confirm`` uses for pages atlr cannot read itself
+    web_runner: Runner | None = None
+    """The runner ``atelier confirm`` uses for pages atlr cannot read itself
     (``atelier.web_fallback``); None: off."""
     one_liner_runner: Runner | None = None
-    """The no-tools runner on the ``one_liners`` model that writes one-liners in full runs and
+    """The runner on the ``one_liners`` model that writes one-liners in full runs and
     profile backfills; None: ``runner`` writes them (dry runs, tests)."""
     problems: list[Problem] = field(default_factory=list)
     """What this run could not use of the files you write (``opportunities.toml``): everything else
@@ -588,10 +600,9 @@ class GuardedRunner:
     """Wraps the AI runner. After ``MAX_CONSECUTIVE_AI_FAILURES`` failures in a row, or a
     missing ``claude`` binary, the AI step is unavailable for the rest of the run: every further
     call raises at once (so a signed-out ``claude`` costs two quick failures, not one per
-    batch). ``None`` gives a disabled runner (``--no-ai``). Keyword options of a call (the web
-    fallback's ``allowed``) are passed on to ``inner``."""
+    batch). ``None`` gives a disabled runner (``--no-ai``)."""
 
-    def __init__(self, inner: Callable[..., str] | None) -> None:
+    def __init__(self, inner: Runner | None) -> None:
         self._inner = inner
         self.enabled = inner is not None
         self.reason: str | None = None if inner is not None else "disabled (--no-ai)"
@@ -603,11 +614,11 @@ class GuardedRunner:
     def available(self) -> bool:
         return self.reason is None
 
-    def __call__(self, prompt: str, **options: Any) -> str:
+    def __call__(self, prompt: str, /, *, step: Step, host: str | None = None) -> str:
         if self._inner is None or self.reason is not None:
             raise RunnerError(f"AI unavailable: {self.reason}")
         try:
-            out = self._inner(prompt, **options)
+            out = self._inner(prompt, step=step, host=host)
         except RunnerError as exc:
             self.failures += 1
             self._streak += 1
@@ -881,10 +892,17 @@ def _add(target: list[str], *names: str) -> None:
             target.append(name)
 
 
+TRACKING_WARNING = "Your tracking file was unreadable"
+
+
 def _tracking_warnings(paths: Paths, warnings: list[str]) -> None:
+    if damage_note(
+        paths.tracking
+    ).exists():  # the server put the last good copy back, and the page says so itself
+        return
     for aside in corrupt_tracking_files(paths.tracking):
         warnings.append(
-            f"Your tracking file was unreadable and was moved to {aside}; restore it by hand "
+            f"{TRACKING_WARNING} and was moved to {aside}; restore it by hand "
             "or import an export, then delete that file."
         )
 
@@ -1015,10 +1033,23 @@ def _worth(paths: Paths, failed: list[str], warnings: list[str]) -> WorthInput |
             interests=tuple(i.label for i in fit.interests),
             facts=facts,
             marks=_marks(paths.tracking),
+            grants=load_trip_grants(paths.grants),  # what is wrong in it: _check_grants
+            kits=tuple(list_kits(paths.tracking.with_name("applications"))),
         )
 
     got, _ = _guard("Worth your time", read, None, failed, warnings)
     return got
+
+
+GRANTS_LABEL = "Your grants"
+
+
+def _check_grants(paths: Paths, warnings: list[str], problems: list[Problem]) -> None:
+    """What is wrong in ``local/grants.toml``: a warning on Coverage and a problem of the run, as in
+    ``opportunities.toml``. The grants that can be read are used."""
+    found = load_trip_grants(paths.grants).problems
+    warnings += [f"{GRANTS_LABEL}: {p.line()}" for p in found]
+    problems += found
 
 
 def _learned(paths: Paths) -> Path | None:
@@ -1529,6 +1560,7 @@ def _collect_catalogue(run: _Run, previous: Iterable[Opportunity]) -> Catalogue 
     change (a few due pages re-read per run through the polite fetcher; ``page_check``)."""
     run.step(FULL_STEPS[9])
     catalogue = load_opportunities(run.paths, run.failed, run.warnings, run.env.problems)
+    _check_grants(run.paths, run.warnings, run.env.problems)
     run.step(FULL_STEPS[10])
     if catalogue is None:
         if CATALOGUE_SOURCE in run.failed:
@@ -2211,7 +2243,6 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
             ranked,
             loaded,
             today,
-            profile=profile,
             budget=profile_budget if run.ai.available else 0,
             blocked_hosts=blocked_hosts(sources),
             warnings=run.warnings,
@@ -2265,6 +2296,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
         unavailable=unavailable,
         listing_urls=listing,
     )
+    items = follow_moved(items, previous, {i.id for i in run.items}, today)
     items = _tidy(items, today, listing, run.failed, run.warnings)
     items, cache = follow_former_ids(items, cache)
     items = _researched(paths, items, today, run.warnings, previous=previous)
@@ -2303,6 +2335,7 @@ def run_full(paths: Paths, env: Env, *, profile_budget: int = 60) -> Path:
     # Talks are linked again now that carry-over and status are final: past and unlisted
     # talks are dropped, and talks kept from a failed read still reach their speakers.
     items = link_talks(prune_events(prune_talks(apply_status(items, today), today), today))
+    items = keep_marked(items, previous, run.tracked or set(), today)
     run.step(FULL_STEPS[30])
     _check_links(paths, env, items, run.failed, run.warnings)
 
@@ -2692,8 +2725,9 @@ def _facts_step(
 
 
 def _stale_catalogue(warning: str) -> bool:
-    """A saved line about ``opportunities.toml``; each refresh reads the file again."""
-    return warning.startswith((f"{CATALOGUE_SOURCE}: ", f"{CATALOGUE_SOURCE} failed: "))
+    """A saved line about ``opportunities.toml`` or your grants; each refresh reads them again."""
+    said = (f"{CATALOGUE_SOURCE}: ", f"{CATALOGUE_SOURCE} failed: ", f"{GRANTS_LABEL}: ")
+    return warning.startswith(said)
 
 
 def _stale_facts(warning: str) -> bool:
@@ -2759,6 +2793,7 @@ def run_light(paths: Paths, env: Env) -> Path:
 
     env.log(LIGHT_STEPS[2])
     catalogue = load_opportunities(paths, failed, warnings, env.problems)
+    _check_grants(paths, warnings, env.problems)
     left_out: list[Opportunity] = []
     if catalogue is not None:
         changed = changed_pages(load_checks(paths.page_checks, warnings=warnings))
@@ -2792,6 +2827,7 @@ def run_light(paths: Paths, env: Env) -> Path:
     merged, _ = _fold_programs(merged, paths.program_dedupe_light, today, failed, warnings)
     found = {f.id: f for f in merged}
     unread = {i.id for i in left_out}
+    read_now = {*found, *(i.id for i in (*(talks or ()), *(events.items if events else ())))}
     items: list[Opportunity] = []
     for item in previous:
         again = found.pop(item.id, None)
@@ -2801,7 +2837,10 @@ def run_light(paths: Paths, env: Env) -> Path:
         if item.id in dismissed:
             item = replace(item, status=Status.DISMISSED)
         items.append(item)
-    items += [replace(f, new=True) for f in found.values()]
+    items += [
+        replace(f, new=True, status=Status.DISMISSED if is_dismissed(f, dismissed) else f.status)
+        for f in found.values()
+    ]
     items, people = join_people(items, [i for i in new.items if i.type is OppType.LAB])
     items += [
         replace(p, new=True, status=Status.DISMISSED if p.id in dismissed else p.status)
@@ -2814,11 +2853,13 @@ def run_light(paths: Paths, env: Env) -> Path:
         items = merge_talks(items, talks, dismissed=dismissed)
     if events is not None:
         items = merge_events(items, events.items, read=events.read, dismissed=dismissed)
+    items = follow_moved(items, previous, read_now, today)
     # State written before the faculty check existed: hide its unchecked OpenAlex-only people.
+    tracked = tracked_ids(paths.tracking, warnings)
     items, hidden = hide_unchecked(
         items,
         config=profile.faculty_check,
-        tracked=tracked_ids(paths.tracking, warnings),
+        tracked=tracked,
         today=today,
     )
 
@@ -2835,6 +2876,7 @@ def run_light(paths: Paths, env: Env) -> Path:
     items = rank(items, profile)
     env.log(LIGHT_STEPS[8])
     items = link_talks(prune_events(prune_talks(apply_status(items, today), today), today))
+    items = keep_marked(items, previous, tracked or set(), today)
     env.log(LIGHT_STEPS[9])
     _check_links(paths, env, items, failed, warnings)
     env.log(LIGHT_STEPS[10])
@@ -2858,7 +2900,12 @@ def run_light(paths: Paths, env: Env) -> Path:
         today=today,
         now=env.now,
         failed=failed,
-        drop=lambda w: _stale_link_summary(w) or _stale_facts(w) or _stale_catalogue(w),
+        drop=lambda w: (
+            _stale_link_summary(w)
+            or _stale_facts(w)
+            or _stale_catalogue(w)
+            or w.startswith(TRACKING_WARNING)
+        ),
     )
     save_last_run(paths.last_run, replace(last_run, light=today))
     return index
@@ -2885,7 +2932,6 @@ def run_profiles(paths: Paths, env: Env, *, budget: int) -> Path:
         items,
         cache,
         today,
-        profile=profile,
         budget=budget,
         blocked_hosts=blocked_hosts(sources),
         warnings=warnings,

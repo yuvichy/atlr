@@ -1,0 +1,56 @@
+# Money you can apply for to go to an event whose trip is not paid. Copy to local/grants.toml and put
+# your own school's grants in it: everything below is invented. Without the file nothing changes.
+#
+# A program that is about your interests and hidden only because you would pay the trip is shown when
+# one of these could pay for it and there is still time to apply (`[worth]` in fit.toml;
+# docs/DESIGN.md 70). What a page does not say is said as "may". A wrong value leaves out only its own grant,
+# and `atlr run`, `atlr health` and the Status page name it.
+
+[me]
+aid = "unknown"          # need-based financial aid: "yes", "no" or "unknown"
+roles = []               # what you do that a grant asks for (its `role`, word for word)
+presents_at = []         # events where you present research, by title or organizer
+used = []                # grants with `once = true` that you already got, by id
+
+[events]
+# Conferences by name. A research conference is one that asks for papers. A grant that pays
+# conferences, but not "academic_conference", is not named for one you would only attend. For
+# volunteers and contests there it is a question for its office, and does not bring the event back by
+# itself. A conference in neither list, and a "workshop" that is not among the professional ones, is
+# a "may".
+academic = ["Conference on Kite Physics"]
+professional = ["Kite Makers Forum"]
+
+[[grant]]
+id = "north-college-events"
+name = "North College Events Grant"
+url = "https://money.example.edu/events"
+amount = 240             # US dollars; or by place: { near = 60, home = 240, abroad = 640 }.
+                         # Leave it out when the page gives none
+exact = false            # true: this very sum, not "up to"
+covers = "trip"          # "trip": any cost of going; "flight": only the way there
+# What it pays, and what its page does not name and may be asked about: any form of
+# `atlr me facts --schema`, or workshop, volunteer (a shift at an event), academic_conference
+pays = ["course", "hackathon", "conference"]
+maybe = ["workshop"]
+maybe_places = ["abroad"]  # near, home or abroad: the page does not say whether they count
+# places = ["home"]        # only these
+# subjects = ["philosophy"] # only programs about one of these
+# own_school = true        # only programs your own school runs; false: never those
+# fee = false              # not for a program that charges a fee
+must = "accepted"        # "attend", "accepted" (the acceptance comes first) or "present"
+# years = [1, 2]           # class years it is for; class_of = [2034] for one class
+# aid = true               # only with need-based aid
+# role = "row for North College"   # only if you ...
+# events = ["Conference on Kite Physics"] # only for these events: a conference's own travel money
+# doubt = "it names no sum for a trip by train" # anything else it leaves open: a "may"
+# starts_from = 2034-02-10 # this round is for events that start from this day ...
+# starts_to = 2034-07-20   # ... to this one (write another [[grant]] for the next round)
+# Only what its page gives: without both lines the page says "no date given"
+last_day = 2034-05-19    # the last day of this round
+days_before = 10         # and at least so many days before the event
+# automatic = true         # nothing to apply for: it comes with the program
+once = false             # true: only once (see `used`)
+conditions = "The harbor office decides, and answers by letter."
+# source = "https://…"     # the page that says so, when it is not `url`
+asks = ["a plan of the trip", "the program of the event", "a line from a teacher"]

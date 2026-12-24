@@ -118,6 +118,7 @@ class Entry:
     apply_url: str | None = None
     apply_source: str | None = None
     rounds: tuple[Round, ...] = ()
+    starts: date | None = None
 
 
 @dataclass(frozen=True)
@@ -249,6 +250,16 @@ def _deadline(
     return value, DEADLINE_KINDS[kind]
 
 
+def _starts(raw: dict[str, Any], label: str) -> date | None:
+    """The day the program itself begins, where a page states it."""
+    value = raw.get("starts")
+    if value is None:
+        return None
+    if not isinstance(value, date) or not _is_day(value):
+        raise ValueError(f"{label}: starts must be a date (YYYY-MM-DD)")
+    return value
+
+
 def _apply_source(raw: dict[str, Any], label: str) -> str | None:
     """Where ``apply_url`` was found: "page" (on the official page, the default) or "search"
     (a web search, e.g. for a page that blocks automated reading)."""
@@ -310,6 +321,7 @@ def _entry(raw: object, n: int, types: tuple[OppTypeDef, ...] = DEFAULT_OPP_TYPE
         ),
         apply_source=_apply_source(raw, label),
         rounds=rounds,
+        starts=_starts(raw, label),
     )
 
 
@@ -510,6 +522,7 @@ def catalogue_items(
                 apply_url=e.apply_url,
                 apply_source=e.apply_source,
                 rounds=e.rounds,
+                starts=e.starts,
             )
         )
     return items
@@ -540,6 +553,7 @@ def refresh_entry(item: Opportunity, again: Opportunity) -> Opportunity:
         apply_url=again.apply_url,
         apply_source=again.apply_source,
         rounds=again.rounds,
+        starts=again.starts,
     )
 
 

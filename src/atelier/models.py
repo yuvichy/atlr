@@ -1,11 +1,14 @@
 """Core data models for the atelier pipeline."""
 
 import hashlib
+from collections.abc import Iterable
 from dataclasses import dataclass, replace
 from datetime import date, datetime
 from enum import StrEnum
 from typing import Literal
 from urllib.parse import urlsplit
+
+from atelier.person_names import looks_like_name, parse_lab
 
 
 class DeadlineKind(StrEnum):
@@ -535,7 +538,8 @@ class Opportunity:
     page, when known) with ``apply_source`` ("page": read on the official page; "search":
     found by a web search, e.g. for a page that blocks automated reading). ``rounds``: every round
     of a program that has several, in order; ``deadline`` is the next one still open
-    (``normalize.next_round``).
+    (``normalize.next_round``). ``starts``: the day the program itself begins, where the catalogue
+    states it; the page also gets the day that a record says in full (``program_dates.program_start``).
     Site-only fields, set when the site data is written (``atelier.recommend``) and never
     saved in the state: ``rec_level`` ("red": act this week, "yellow": worth a look, or None),
     ``rec_why`` (one-line reason), ``application`` (one of the user's chosen applications),
@@ -611,6 +615,7 @@ class Opportunity:
     apply_url: str | None = None
     apply_source: str | None = None
     rounds: tuple[Round, ...] = ()
+    starts: date | None = None
     reading: PageReading | None = None
     assessment: "Assessment | None" = None
 
@@ -720,6 +725,61 @@ def opportunity_id(
     if type is OppType.EVENT and date is not None:
         return make_id(title, date=date, scope=None if key_url else scope)
     return make_id(title, key_url=key_url, scope=scope)
+
+
+# ---- what a mail of the user's says ------------------------------------------------------
+
+
+def is_mail(source: str) -> bool:
+    """Whether a source is the user's inbox (``collectors.inbox.inbox_source``)."""
+    return source.startswith(("listserv", "inbox"))
+
+
+def from_mail(item: Opportunity) -> bool:
+    """Whether a mail of the user's names ``item``: its words may be that mail's words, so they
+    go to no model call that has web tools."""
+    return any(map(is_mail, item.sources))
+
+
+def only_mail(item: Opportunity) -> bool:
+    """Whether nothing but a mail of the user's names ``item``."""
+    return from_mail(item) and all(map(is_mail, item.sources))
+
+
+def given_name(item: Opportunity) -> str | None:
+    """What a person's record is called by a source other than a mail, None when only a mail names them.
+    Every search atlr sends out by a person's name, and every model call that has web tools, takes the
+    name from here."""
+    if not from_mail(item):
+        return item.contact_name or item.title
+    return None if only_mail(item) else item.contact_name
+
+
+# Sources whose records are people: what stands there is a name, however short or unusual.
+LISTS_PEOPLE = ("directory", "openalex", "reporter")
+
+
+def _persons_name(item: Opportunity) -> str | None:
+    """The person a record no mail made stands for: None for a lab that says no more than a surname."""
+    if item.contact_name:
+        return item.contact_name
+    lab = parse_lab(item.title)
+    if lab is not None:
+        return lab.pi.display if lab.pi is not None else None
+    listed = item.origin in LISTS_PEOPLE or looks_like_name(item.title)
+    return item.title if listed else None
+
+
+def named_apart_from_mail(merged: Opportunity, copies: Iterable[Opportunity]) -> Opportunity:
+    """``merged``, the record made of ``copies``, a person under the name that a source other than a mail
+    gives them. Every function that joins two records ends with this (``tests/test_mail_names.py`` finds
+    them all). So ``contact_name`` of somebody a mail names is never the mail's words, and it is all that
+    ``given_name`` takes of them."""
+    known = [c for c in copies if not from_mail(c) or (c.contact_name and not only_mail(c))]
+    if merged.type is not OppType.LAB or not known or not from_mail(merged):
+        return merged
+    name = next((n for c in known if (n := _persons_name(c))), None)
+    return replace(merged, title=name or known[0].title, contact_name=name)
 
 
 def make_opportunity(

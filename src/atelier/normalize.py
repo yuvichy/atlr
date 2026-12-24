@@ -17,6 +17,8 @@ from atelier.models import (
     OppType,
     Status,
     canonical_url,
+    named_apart_from_mail,
+    only_mail,
     round_to_show,
 )
 
@@ -237,7 +239,9 @@ def _merge_pair(base: Opportunity, dup: Opportunity, today: date | None = None) 
         apply_url=base.apply_url or dup.apply_url,
         apply_source=base.apply_source if base.apply_url else dup.apply_source,
         rounds=base.rounds or dup.rounds,
+        starts=base.starts or dup.starts,
     )
+    merged = named_apart_from_mail(merged, (base, dup))
     return with_claims(merged, (*claims_of(base), *claims_of(dup)), today)
 
 
@@ -246,10 +250,11 @@ def _merge_pair(base: Opportunity, dup: Opportunity, today: date | None = None) 
 _ORIGIN_PREFERENCE = ("directory", "catalogue", "parser", "openalex", "ai")
 
 
-def _identity_key(item: Opportunity) -> tuple[bool, int, str, str, str]:
+def _identity_key(item: Opportunity) -> tuple[bool, bool, int, str, str, str]:
     origin = item.origin if item.origin in _ORIGIN_PREFERENCE else "ai"
     return (
         not item.in_directory,
+        item.type is OppType.LAB and only_mail(item),  # a mail's record is nobody's own
         _ORIGIN_PREFERENCE.index(origin),
         item.id,
         item.type.value,
@@ -272,7 +277,7 @@ def _with_identity(merged: Opportunity, copies: list[Opportunity]) -> Opportunit
         # the other copies' ids, so tracking saved under any of them follows the program
         # this run's copies first: trimming keeps the newest ids
         former = _union(tuple(c.id for c in copies), former)
-    return replace(
+    named = replace(
         merged,
         id=best.id,
         type=best.type,
@@ -281,6 +286,7 @@ def _with_identity(merged: Opportunity, copies: list[Opportunity]) -> Opportunit
         former_ids=tuple(i for i in former if i != best.id)[:FORMER_IDS_CAP],
         merged_ids=tuple(i for i in merged.merged_ids if i != best.id)[:FORMER_IDS_CAP],
     )
+    return named_apart_from_mail(named, copies)
 
 
 # Query parameters that only track a click (mailing lists, ads, shares), never name a page.

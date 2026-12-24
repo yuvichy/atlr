@@ -45,6 +45,7 @@ from typing import Any, TextIO
 
 import httpx
 
+from atelier.apply_kits import list_kits
 from atelier.calendar_feed import CALENDAR_PATH
 from atelier.check import check_items, load_known
 from atelier.collectors.browser import (
@@ -82,7 +83,7 @@ from atelier.fields import load_fields
 from atelier.fit import load_fit
 from atelier.gcal_plan import build_plan, read_ledger, record_applied
 from atelier.inbox import Inbox
-from atelier.install import InstallConfig, Launchctl, install, uninstall
+from atelier.install import InstallConfig, Launchctl, agents_folder, install, uninstall
 from atelier.links import make_link_client
 from atelier.me.areas import FILE_NAME
 from atelier.me.evidence import select_people, stale_ids
@@ -147,8 +148,8 @@ from atelier.server import (
     AtelierServer,
     TrackingStore,
     feed_text,
-    load_items,
     make_server,
+    program_list,
     readable_state,
 )
 from atelier.smart_filters import EXPAND_TIMEOUT, SmartFilters
@@ -156,7 +157,7 @@ from atelier.state import atomic_write_bytes, load_dismissed, load_state, save_d
 from atelier.tls import ssl_context
 from atelier.views import FILE_NAME as VIEWS_FILE
 from atelier.views import load_views
-from atelier.web_fallback import WEB_TIMEOUT, WEB_TOOLS
+from atelier.web_fallback import WEB_TIMEOUT
 
 _ID = re.compile(r"[0-9a-f]{16}")
 # Commands that go on with the built-in models when local/models.toml is broken.
@@ -171,29 +172,27 @@ def real_env(args: argparse.Namespace) -> Env:
     """Real HTTP clients (generic User-Agent, TLS with the bundled intermediates; page GETs
     cached for the run; a separate link-check client; OpenAlex with the optional API key from
     ``OPENALEX_API_KEY`` or ``local/openalex_key``) and the sandboxed
-    ``claude`` runner (absolute path from ``--claude`` or PATH), unless ``--no-ai``."""
+    ``claude`` runner (absolute path from ``--claude`` or PATH), unless ``--no-ai``. The tools
+    of a call are those of its step (``discovery.STEP_TOOLS``), never set here."""
     runner = None
     if not getattr(args, "no_ai", False):
         executable = getattr(args, "claude", None) or shutil.which("claude") or "claude"
         extra: dict[str, Any] = {}
         if getattr(args, "model", None):
             extra["model"] = args.model
-        if getattr(args, "no_tools", False):
-            extra["tools"] = ()
         if getattr(args, "ai_timeout", None):
             extra["timeout"] = args.ai_timeout
         runner = partial(default_runner, executable=executable, **extra)
-    # One-liners get their own no-tools runner on the one_liners model, in every command.
+    # One-liners get their own runner on the one_liners model, in every command.
     lines_model = getattr(args, "one_liner_model", None) if runner is not None else None
     lines_runner = None
     if lines_model is not None:
-        lines_runner = partial(default_runner, executable=executable, model=lines_model, tools=())
+        lines_runner = partial(default_runner, executable=executable, model=lines_model)
     web_runner = None
     if runner is not None and getattr(args, "web", False):
         web_runner = partial(
             default_runner,
             executable=getattr(args, "claude", None) or shutil.which("claude") or "claude",
-            tools=WEB_TOOLS,
             model=args.web_model,
             timeout=WEB_TIMEOUT,
         )
@@ -278,7 +277,7 @@ class Hooks:
     )
     notify: Callable[[str, str], None] = osascript_notify
     runner_factory: Callable[[str, str], Runner] = field(
-        default=lambda exe, model: partial(default_runner, executable=exe, model=model, tools=())
+        default=lambda exe, model: partial(default_runner, executable=exe, model=model)
     )
     unblock: Callable[[Path, Path], dict[str, int]] = field(
         default=lambda root, registry: unblock(root, load_sources(registry), today=date.today())
@@ -363,7 +362,7 @@ def _dry_run(paths: Paths) -> int:
             now=now,
             client=httpx.Client(transport=transport, headers=headers),
             openalex=httpx.Client(transport=transport, headers=headers),
-            runner=lambda _prompt: "[]",
+            runner=lambda _prompt, **_options: "[]",
             delay=0.0,
             sleep=lambda _s: None,
             log=lambda step: print(f"  step: {step}"),
@@ -901,22 +900,18 @@ def _inbox_ingest(paths: Paths) -> Callable[[], dict[str, Any]]:
 
 
 def _expand_runner(args: argparse.Namespace, hooks: Hooks, model: str) -> Runner | None:
-    """The sandboxed ``claude`` runner for smart-filter expansion, with no tools and its own
+    """The sandboxed ``claude`` runner for smart-filter expansion, with its own
     short hard timeout; None (built-in fallback only) with ``--no-ai`` or when ``claude`` is not found."""
     if args.no_ai:
         return None
     executable = args.claude or hooks.which("claude")
     if executable is None:
         return None
-    # No tools at all: expansion needs no browsing (--tools "", web tools also denied).
-    return partial(
-        default_runner, executable=executable, timeout=EXPAND_TIMEOUT, tools=(), model=model
-    )
+    return partial(default_runner, executable=executable, timeout=EXPAND_TIMEOUT, model=model)
 
 
 def _me_runner_for(args: argparse.Namespace, hooks: Hooks) -> RunnerFor:
-    """Per model alias, a guarded ``claude`` runner with no tools (the materials and people go
-    in the prompt only); None with ``--no-ai`` or when ``claude`` is not found."""
+    """Per model alias, a guarded ``claude`` runner; None with ``--no-ai`` or when ``claude`` is not found."""
     executable = None if getattr(args, "no_ai", False) else args.claude or hooks.which("claude")
     if executable is None:
         return lambda model: None
@@ -1065,6 +1060,7 @@ def cmd_serve(args: argparse.Namespace, hooks: Hooks) -> int:
             meaning=meaning,
             weights_path=paths.tracking.parent / FILE_NAME,
             writing_dir=paths.writing,
+            agents=agents_folder(hooks.home),
         )
     except OSError as exc:
         return _err(f"could not listen on 127.0.0.1:{args.port}: {exc}")
@@ -1083,12 +1079,12 @@ def _cmd_gcal(args: argparse.Namespace, paths: Paths, store: TrackingStore) -> i
             done, gone = record_applied(ledger_path, Path(args.gcal_record))
             print(f"recorded {done} event(s) and {gone} removal(s) in {ledger_path}")
             return 0
-        plan = build_plan(
-            load_items(paths.site / "data.json"),
-            store.read(),
-            read_ledger(ledger_path),
-            _today_now()[0],
-        )
+        items, names, notice = program_list(paths.site / "data.json", store).read()
+        ledger = read_ledger(ledger_path)
+        kits = list_kits(paths.tracking.parent / "applications")
+        plan = build_plan(items, store.known(), ledger, _today_now()[0], names, kits)
+        if notice:
+            print(f"atelier: {notice}", file=sys.stderr)
     except (OSError, ValueError) as exc:
         return _err(f"could not do the Google Calendar sync step: {exc}")
     print(json.dumps(plan, indent=2, sort_keys=True))
@@ -1101,7 +1097,8 @@ def cmd_calendar(args: argparse.Namespace, hooks: Hooks) -> int:
     if args.gcal_plan or args.gcal_record:
         return _cmd_gcal(args, paths, store)
     try:
-        text = feed_text(paths.site / "data.json", store)
+        folder = paths.tracking.parent / "applications"
+        text = feed_text(program_list(paths.site / "data.json", store), store, folder)
     except (OSError, ValueError) as exc:
         return _err(f"could not build the calendar: {exc}")
     target = Path(args.write)
@@ -1349,7 +1346,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ol.add_argument("--chunk", type=int, default=60, help="people per save")
     ol.add_argument("--limit", type=int, help="stop after about this many new lines")
-    ol.set_defaults(func=cmd_one_liners, no_tools=True, model_steps={"model": "one_liners"})
+    ol.set_defaults(func=cmd_one_liners, model_steps={"model": "one_liners"})
 
     lab = sub.add_parser(
         "labcrawl",
@@ -1368,9 +1365,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="FILE",
         help="import researched lab sites ([[person]] TOML) instead of reading labs",
     )
-    lab.set_defaults(
-        func=cmd_labcrawl, no_tools=True, model=None, model_steps={"model": "labcrawl"}
-    )
+    lab.set_defaults(func=cmd_labcrawl, model=None, model_steps={"model": "labcrawl"})
 
     confirm = sub.add_parser(
         "confirm",
@@ -1437,7 +1432,6 @@ def build_parser() -> argparse.ArgumentParser:
     )
     confirm.set_defaults(
         func=cmd_confirm,
-        no_tools=True,
         ai_timeout=CALL_TIMEOUT,
         web=True,
         model_steps={"model": "page_reader", "web_model": "web_fallback"},
@@ -1496,7 +1490,7 @@ def build_parser() -> argparse.ArgumentParser:
     survey_import.add_argument(
         "--art", nargs="*", default=[], metavar="FILE", help="profiles of art professors (JSON)"
     )
-    survey_import.set_defaults(func=cmd_directory_import, no_tools=True)
+    survey_import.set_defaults(func=cmd_directory_import)
 
     check = sub.add_parser("check", help="verify every known.toml entry was found")
     check.add_argument("--known", help="known list (default: DATA/known.toml)")

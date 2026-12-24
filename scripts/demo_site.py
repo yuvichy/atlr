@@ -20,6 +20,7 @@ import hashlib
 import json
 import tempfile
 import tomllib
+from collections import Counter
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, time, timedelta
@@ -35,6 +36,7 @@ from atelier.kits import load_kit
 from atelier.models import (
     Assessment,
     DeadlineKind,
+    LabProfile,
     Opportunity,
     OppType,
     Perk,
@@ -43,6 +45,7 @@ from atelier.models import (
 from atelier.program_facts import clean_record
 from atelier.reach import Base, ReachConfig
 from atelier.research_contract import Lab, Member, PersonFacts, PersonLab, Role, lab_id
+from atelier.search_index import build_blob
 from atelier.server import validate_state
 from atelier.site import STATIC_DIR, STATIC_FILES, build_payload, data_js
 from atelier.worth import WorthInput, parse_worth
@@ -160,6 +163,21 @@ def page(text: str, top: str = "edu") -> str:
     return f"https://{slug(text)}.example.{top}/"
 
 
+def lab_pages(world: World) -> dict[str, str]:
+    """Each lab's address, short as real ones are, so that the details say it on one line: the first word
+    of its name, or its first two where another lab or a department has that word already."""
+    used = Counter(slug(row["name"]).split("-")[0] for row in world.labs)
+    used.update(slug(short) for short in world.departments.values())
+    used.update(slug(p.dept) for p in people_of(world).values() if p.dept)
+    out = {}
+    for row in world.labs:
+        words = row["name"].split()
+        out[row["name"]] = page(
+            words[0] if used[slug(row["name"]).split("-")[0]] == 1 else " ".join(words[:2])
+        )
+    return out
+
+
 def key(name: str) -> str:
     """A record's id, made from its name alone: a mark finds its row again after the next build."""
     return hashlib.sha256(f"demo:{name}".encode()).hexdigest()[:16]
@@ -189,13 +207,14 @@ class Person:
     fit: int | None = None
     why: str | None = None
     line: str | None = None
+    about: str | None = None  # what the lab they lead says of itself
 
 
 def people_of(world: World) -> dict[str, Person]:
     """Everybody by name. Somebody named twice (a member of one lab who leads another) is the first."""
     out: dict[str, Person] = {}
     for lab in world.labs:
-        for row in (*lab["leads"], *lab.get("people", ())):
+        for n, row in enumerate((*lab["leads"], *lab.get("people", ()))):
             person = Person(
                 name=row["name"],
                 field=lab["field"],
@@ -205,6 +224,7 @@ def people_of(world: World) -> dict[str, Person]:
                 fit=row.get("fit"),
                 why=row.get("why"),
                 line=row.get("line"),
+                about=lab["about"] if n < len(lab["leads"]) else None,
             )
             out.setdefault(person.name, person)
     for row in world.people:
@@ -215,8 +235,8 @@ def people_of(world: World) -> dict[str, Person]:
     return out
 
 
-def person_item(person: Person, day: date) -> Opportunity:
-    host = page(person.dept or person.name)
+def person_item(person: Person, day: date, departments: Row) -> Opportunity:
+    host = page(departments.get(person.dept or "", person.dept) or person.name)
     first = slug(person.name).split("-")[0]
     item = make_opportunity(
         type=OppType.LAB,
@@ -237,6 +257,27 @@ def person_item(person: Person, day: date) -> Opportunity:
         faculty_status="core",
         research_active=True,
     )
+
+
+def search_text(person: Person, item: Opportunity, fields: Mapping[str, str]) -> dict[str, str]:
+    """The words a smart filter looks through for somebody, made by the pipeline's own function from what
+    it has of a real person: the fields, the line and the summary of their work. Their row on the page gets
+    no such profile, for the page would call the summary written by AI."""
+    profile = LabProfile(
+        lab_url=None,
+        summary=person.about,
+        own_words=None,
+        own_words_url=None,
+        tags=tuple(fields[f] for f in (person.field, *person.others)),
+        undergrad_quote=None,
+        undergrad_quote_url=None,
+        undergrad_policy="not_mentioned",
+        strict_rule_quote=None,
+        strict_rule_url=None,
+        checked=item.last_checked,
+        one_liner=person.line,
+    )
+    return build_blob(replace(item, profile=profile))
 
 
 def rating(person: Person) -> dict[str, Any]:
@@ -279,10 +320,9 @@ def person_facts(
     }
 
 
-def lab_record(row: Row, home: str, day: date) -> Lab:
+def lab_record(row: Row, home: str, day: date, url: str) -> Lab:
     leads = [key(p["name"]) for p in row["leads"]]
     org, read = row.get("org", home), before(day, 3)
-    url = page(row["name"])
     code = row.get("undergrads")
     said, join = row.get("quote"), row.get("join")
     return {
@@ -553,7 +593,8 @@ def first_marks(world: World, labs: Iterable[Lab], day: date) -> dict[str, Any]:
 def payload(world: World, day: date, source: Path = SOURCE) -> dict[str, Any]:
     home = world.home
     everybody = people_of(world)
-    labs = [lab_record(row, home["name"], day) for row in world.labs]
+    pages = lab_pages(world)
+    labs = [lab_record(row, home["name"], day, pages[row["name"]]) for row in world.labs]
     directory = Directory(
         labs=tuple(labs),
         people={
@@ -565,9 +606,10 @@ def payload(world: World, day: date, source: Path = SOURCE) -> dict[str, Any]:
     rated = {key(p.name): rating(p) for p in everybody.values() if p.fit}
     rules = parse_worth({**world.worth, "on": True})
     base = Base(home["town"], home["lat"], home["lon"], cities=(home["town"],))
+    items = {key(p.name): person_item(p, day, world.departments) for p in everybody.values()}
     out: dict[str, Any] = build_payload(
         [
-            *(person_item(p, day) for p in everybody.values()),
+            *items.values(),
             *(program_item(row, day) for row in world.programs),
         ],
         coverage=[],
@@ -584,6 +626,10 @@ def payload(world: World, day: date, source: Path = SOURCE) -> dict[str, Any]:
             facts={key(row["name"]): {"facts": program_facts(row)} for row in world.programs},
         ),
     )
+    fields = {f["id"]: f["name"] for f in out["fields"]}
+    texts = {key(p.name): search_text(p, items[key(p.name)], fields) for p in everybody.values()}
+    for row in out["items"]:
+        row["search_blob"] = texts.get(row["id"], row["search_blob"])
     out["home"], out["partners"] = home["name"], list(home["partners"])
     out["field_aliases"] = {}  # what the fields were called once: nobody has saved a filter here
     out["demo"] = {

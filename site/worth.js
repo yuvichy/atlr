@@ -1,5 +1,6 @@
 // atlr: what is worth your time on Opportunities (DESIGN 64). The verdicts come with the data
-// (src/atelier/worth.py): each program has `worth` {rule: {show, why, group, tool}, back, note, …}.
+// (src/atelier/worth.py): each program has `worth` {rule: {show, why, group, tool}, back, note, …},
+// and `worth.grant` when a grant could pay the trip there (src/atelier/trip_grants.py, DESIGN 70).
 // Your own word (`worth` "show" or "hide" in its saved marks) wins over the rules, then what you
 // starred or started. This file says what is under the line, in which words, and draws the line,
 // the panel's part and the rows of Settings; app.js gives it the page (`make(kit)`).
@@ -15,7 +16,12 @@
   const REGION = typeof Intl.DisplayNames === "function" ? new Intl.DisplayNames(["en"], { type: "region" }) : null;
 
   // The rules' reasons as a person says them: "well known: Tern Labs" is "Tern Labs is well known".
+  // What a grant could pay stands after it, in words of its own.
   function said(why) {
+    const [, reason, grant] = /^(.*?)(; a grant (?:may pay|pays) .*)$/.exec(String(why || "")) || [];
+    return grant ? plainly(reason) + grant : plainly(why);
+  }
+  function plainly(why) {
     const text = String(why || "").replace(/\bin ([A-Z]{2})(?=$|,)/, (all, code) => {
       try {
         return "in " + REGION.of(code); // a country whose name the record does not give
@@ -129,22 +135,37 @@
       return words && words.length <= PRIZE_CHARS && /\d/.test(words) ? words : "$" + fmtN(p.usd) + " prize";
     }
 
+    // Where a contest is that is listed for its place, "" for every other row.
+    function placeOf(item) {
+      const v = on() && item.worth && item.worth.place ? verdict(item) : null;
+      return v && v.show && !part(item) ? item.worth.place : "";
+    }
+
     // The small words after a row's title. Under the line: what its heading there leaves out ("juniors
     // and seniors only", "back next year"). In the list: a contest's prize and what to know before you
     // count on it. Nothing while everything is listed. `there`: a column on screen says it already.
+    // `first`: a grant for the trip, then the place it is shown for; straight after the title, the
+    // grant always in the same place, and never cut.
     function rowWords(item, there) {
       const v = on() ? verdict(item) : null;
-      if (!v) return { under: false, words: [] };
+      if (!v) return { under: false, words: [], first: [] };
       if (part(item)) {
-        if (v.show) return { under: true, words: ["shown from now on"] }; // turned just now
+        if (v.show) return { under: true, words: ["shown from now on"], first: [] }; // turned just now
         const why = short(v.why);
         const back = v.by === "rules" ? item.worth.back : "";
         const same = v.by === "you" || v.tool || String(v.group).startsWith(why);
-        return { under: true, words: [same ? "" : why, back].filter(Boolean) };
+        return { under: true, words: [same ? "" : why, back].filter(Boolean), first: [] };
       }
       const won = there.prize ? "" : prize(item);
       const note = item.worth.note && !(there.trip && / trip$/.test(item.worth.note)) ? item.worth.note : "";
-      return { under: false, words: [v.show ? "" : "under the line from now on", won, note].filter(Boolean) };
+      const { grant } = item.worth;
+      const place = placeOf(item);
+      const named = place && !there.trip && !item.title.toLowerCase().includes(place.toLowerCase());
+      return {
+        under: false,
+        words: [v.show ? "" : "under the line from now on", won, note].filter(Boolean),
+        first: [grant ? grant.row : "", named ? "in " + place : ""].filter(Boolean),
+      };
     }
 
     // "under the line: small online hackathon", for ⌘K; "" for what the list holds.
@@ -171,6 +192,7 @@
         notes.push("by your rules: " + said(w.rule.why) + (w.back && !w.rule.show ? ", " + w.back : ""));
       else if (w.rule.show && w.back) notes.push(w.back);
       if (w.note) notes.push(w.note);
+      if (w.grant) notes.push(w.grant.rest); // a part is paid, and the reason must not sound like more
       if (notes.length) box.appendChild(el("p", "d-p dim", notes.join(" · ")));
       const p = el("p", "d-p d-keys");
       const b = kit.keyAct("w", v.show ? "hide this" : "show this", null);
@@ -178,6 +200,38 @@
       b.dataset.target = item.id;
       p.appendChild(b);
       box.appendChild(p);
+      return box;
+    }
+
+    // ---- a grant for the trip (DESIGN 70) ----------------------------------------------------------
+
+    const grant = (item) => (item && !item.manual && item.worth && ready() && item.worth.grant) || null;
+
+    const doubtful = (g) => "Not certain: " + g.doubts.join("; ");
+
+    // What a calendar says of it: the same doubts as the details (calendar_feed.py)
+    function grantNote(g) {
+      const what = g.amount ? g.amount + " of the " + g.covers : "a part of the " + g.covers + "; how much is not stated";
+      return "It " + (g.doubts.length ? "may pay " : "pays ") + what + "." + (g.doubts.length ? " " + doubtful(g) + "." : "");
+    }
+
+    // The details: which one and how much, by when, what is not certain, its conditions, what it asks
+    // for, and the others in a line each.
+    function grantPart(item) {
+      const g = grant(item);
+      if (!g) return null;
+      const box = el("div", "d-grant");
+      const line = (parts, cls) => box.appendChild(el("p", "d-p" + (cls || ""))).appendChild(kit.dotted(parts));
+      line([kit.pageLink(g.url, g.name), g.amount ? g.amount + (g.covers === "flight" ? " of the flight" : "") : "amount not stated"]);
+      if (g.automatic) line(["Nothing to apply for: it comes with the program"]);
+      else if (g.by) line(["Apply by " + kit.day(g.by), kit.daysLeft(g.by), el("span", "dim", g.by_why)]);
+      else if (g.by_why === "no date given") line(["Apply before it starts", el("span", "dim", g.by_why)]);
+      // nobody knows when that is: the words, no date
+      else line(["Apply " + g.by_why, g.until ? el("span", "dim", g.until) : ""].filter(Boolean));
+      if (g.doubts.length) line([doubtful(g)]);
+      line([g.conditions].concat(g.source ? [kit.pageLink(g.source, "the page that says so")] : []), " dim");
+      if (g.asks.length) line(["It asks for: " + g.asks.join(", ")]);
+      for (const other of g.also) line([["Or: ", kit.pageLink(other.url, other.name)], other.words], " dim");
       return box;
     }
 
@@ -301,7 +355,7 @@
     }
 
     return Object.freeze({
-      ready, on, part, verdict, started: (item) => Boolean(started(item, kit.rec(item.id))), turn, left, rowWords, jumpNote, panel, listed, rows, toggle, reveal,
+      ready, on, part, verdict, started: (item) => Boolean(started(item, kit.rec(item.id))), turn, left, placeOf, rowWords, jumpNote, panel, grant, grantNote, grantPart, listed, rows, toggle, reveal,
       word, options, choose, settingRows, takeBack,
       saved: () => ({ opened: Array.from(opened), query: shut.query, shut: Array.from(shut.keys) }),
       restore: (s) => {

@@ -731,6 +731,9 @@ kbd { font: 11px/1 var(--mono); border: 1px solid var(--rule); border-radius: 3p
 .st-alone { padding-top: 24px; }
 .st-note { margin: 16px 0 8px; padding: 0 10px; color: var(--ink-2); max-width: 80ch; line-height: 1.55; }
 .st-note.error { color: var(--red); }
+/* one quiet line on Status and To do: why less may be announced than you think */
+.st-note.remind-note { max-width: none; margin: 12px 0 0; color: var(--ink-3); }
+.remind-note + :not(.remind-note) { margin-top: 12px; }
 .st-problem + .st-problem { margin-top: 0; }
 /* P11: the first line says what the page watches (the last refresh) and how it stands */
 .st-note.st-top { margin-top: 12px; max-width: none; scroll-margin-top: 16px; }

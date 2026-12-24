@@ -495,20 +495,23 @@
 
   // ---- columns ----------------------------------------------------------------------------------
 
-  const CH = 7.83; // one character of the table's 13px mono
   const TW = 2; // the ▸ before a lab's name takes two of them
 
   // "What they work on" comes first (DESIGN 65): two lines of it hold what 9 in 10 labs say, about 60
   // characters a line at 1440. The name and the lead take what whole words of theirs need, on two lines
-  // too. SHARE: of what the fixed columns leave, [part, at least px, at most px].
+  // too. SHARE: of what the fixed columns leave, [part, at least px, at most px]. The most is Menlo's
+  // (7.83px a character); a wider font gets as many characters.
   const SHARE = {
     labs: { name: [0.271, 208, 316], dept: [0.18, 156, 192] },
     people: { name: [0.225, 184, 232], dept: [0.225, 168, 264] },
   };
-  const share = (room, [part, least, most]) => Math.max(least, Math.min(most, Math.round(room * part)));
+  const share = (room, [part, least, most], CH) =>
+    Math.max(least, Math.min(Math.ceil(most * Math.max(1, CH / 7.83)), Math.round(room * part)));
 
   function columns(ctx, recs) {
     const { avail, inner, panel, by, see, sort } = ctx;
+    // one character of the table's mono: SF Mono in the Mac app (8.04px) is wider than Menlo (7.83px)
+    const CH = (ctx.ch = kit.textPx("0"));
     const part = SHARE[see === "people" ? "people" : "labs"];
     // beside the open details, which name the lead, the words need the lead's room more
     const noDept = panel && inner < (see === "people" ? 1400 : 1700);
@@ -538,8 +541,8 @@
     // every lab's name counts, listed or not, so the columns stand still when you press g
     const longest = Math.max(...world().labs.map((l) => nameOf(l).length), 20);
     const room = left + base;
-    const name = Math.min(share(room, part.name), Math.ceil((longest + TW) * CH) + 18);
-    const dept = base && share(room, part.dept);
+    const name = Math.min(share(room, part.name, CH), Math.ceil((longest + TW) * CH) + 18);
+    const dept = base && share(room, part.dept, CH);
     ctx.words = Math.floor((room - name - dept - 16) / CH); // characters on a line of the words
     const col = (key, label, w) => {
       const c = COLS.find((x) => x.key === key);
@@ -605,7 +608,7 @@
     const td = kit.textCell("dept", "dept", "");
     const parts = [];
     const whole = []; // what the cell stands for, for a screen reader: every name and unit
-    const line = Math.floor((ctx.w.dept - 16) / CH);
+    const line = Math.floor((ctx.w.dept - 16) / ctx.ch);
     let room = line;
     // on a row of two lines the units may take the second, so no line ends on a dot
     const put = (node, chars, below) => {
@@ -766,7 +769,7 @@
   // One row. `at` says where it stands: {key, out, dept, also, copy, child, role, open, who}.
   function rowOf(r, at, ctx) {
     const lab = isLab(r) && !at.who;
-    const chars = Math.floor((ctx.w.name - 16) / CH) - TW - (at.child ? 2 : 0);
+    const chars = Math.floor((ctx.w.name - 16) / ctx.ch) - TW - (at.child ? 2 : 0);
     const beside = (ctx.w.dept ? "" : at.role) || (lab && kindBeside(r)) || "";
     const long = (at.who || nameOf(r)).length + (beside ? beside.length + 1 : 0) > chars;
     // a lab's name beside a person is never cut either: it takes the second line too
@@ -775,7 +778,7 @@
     const mark = mine ? markOf(r) : "";
     const units = mine ? unitsOf(r, world().home).join(", ").length + 3 : 0; // under it, not cut to "+1"
     const deep = Boolean(mine) &&
-      nameOf(mine).length + field + units + (mark ? mark.length + 3 : 0) > Math.floor((ctx.w.dept - 16) / CH); // prettier-ignore
+      nameOf(mine).length + field + units + (mark ? mark.length + 3 : 0) > Math.floor((ctx.w.dept - 16) / ctx.ch); // prettier-ignore
     const away = lab && ctx.w.dept && soleLeader(r) && kit.leaveOf(soleLeader(r));
     const said = !at.who && workOf(r).length > ctx.words; // the words take their second line
     at.two = long || deep || said || Boolean(away);

@@ -2,7 +2,8 @@
 // text and links, no app state: app.js decides which deadlines and when; nothing here opens a
 // page or saves a file.
 //
-//   event = {id, title, at: Date, exact: bool, unconfirmed: bool, happens: bool, url, note}
+//   event = {id, title, at: Date, exact: bool, unconfirmed: bool, happens: bool, url, note,
+//            whole: bool   the title says what is due, so no "deadline" follows it}
 //
 //   googleUrl(event)   Google Calendar's own "new event" page, filled in; you pick the account
 //                      and the calendar there, and save
@@ -31,7 +32,7 @@
   }
 
   function title(ev) {
-    const t = ev.title.slice(0, MAX_TITLE) + (ev.happens ? "" : " deadline");
+    const t = ev.title.slice(0, MAX_TITLE) + (ev.happens || ev.whole ? "" : " deadline");
     return ev.unconfirmed ? "~ " + t + " (date not confirmed)" : t;
   }
 

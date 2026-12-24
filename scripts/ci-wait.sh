@@ -4,7 +4,7 @@
 #   scripts/ci-wait.sh [--allow-ci-change] <branch>
 #
 # Exits 0 only when that run succeeds. On failure it prints the tail of the failed steps' log.
-# The full suite (≈6,000 tests, ~600 of them in headless Chromium) runs on GitHub's free
+# The full suite (about 12,000 tests, 2,400 of them in headless Chromium) runs on GitHub's free
 # runners instead of the laptop; see CONTRIBUTING.md ("How changes are merged").
 #
 # Two refusals keep "green" meaning what dev gets:

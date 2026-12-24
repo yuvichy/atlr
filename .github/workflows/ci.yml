@@ -67,7 +67,7 @@ jobs:
 
       # Ubuntu 24.04 blocks unprivileged user namespaces, which Chromium's sandbox needs. The
       # tests launch it sandboxed (and skip themselves if it will not start), so allow it here
-      # and fail loudly below rather than let ~900 browser tests skip silently.
+      # and fail loudly below rather than let 2,400 browser tests skip silently.
       - name: Allow Chromium's sandbox
         run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
 

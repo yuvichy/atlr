@@ -321,8 +321,8 @@ def match_thread(text: str, interests: Iterable[tuple[str, Iterable[str]]]) -> s
 def evidence_tier(evidence: Mapping[str, Any] | None) -> tuple[str, str] | None:
     """``(tier, reason)`` from an evidence rating (``atelier me evidence``), None without a fit.
     Fit 4-5 is core, 3 maybe, 1-2 off-topic; a person who builds AI (``ai_role`` "builds_ai",
-    as exported: a role the text did not back is "uncertain") moves up one tier, since machine
-    learning itself is one of the student's threads, so an ML researcher rated 3 is core and
+    as exported: a role the text did not back is "uncertain") moves up one tier: machine
+    learning counts as an interest of its own here, so an ML researcher rated 3 is core and
     one rated 2 is maybe. "studies_ai" gets no step: it covers law, policy and ethics, and a
     surgeon's "robotic-assisted" study could pass for it. The keyword tier is only the
     fallback: it calls a robotic surgeon core on the word "robotic" and an ML professor maybe."""
